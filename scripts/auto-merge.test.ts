@@ -13,9 +13,10 @@ import { parse } from 'yaml';
  * computes it again from the PR's changed files against `.github/risk-tiers.json` of the default
  * branch, and the stricter of the two decides. A file list GitHub cut short, or one it could not
  * give, is high. The workflow hands the PR, its files, its combined status and its check runs, as
- * `gh` prints them, to `scripts/auto-merge.mjs`, which answers enable, disable or none; a high-tier
- * PR waits for the permit agent's `permit` status. The script runs here as the workflow runs it: a
- * node process reading files.
+ * `gh` prints them, to `scripts/auto-merge.mjs`, which answers enable, disable or none.
+ * devstation-2dgv.114 (the user's decision 2026-12-26): three tiers, and only a critical PR waits for
+ * the user; a high one merges itself on green checks and the verifier's APPROVE, as a low one does.
+ * The script runs here as the workflow runs it: a node process reading files.
  */
 const SCRIPTS = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(SCRIPTS, 'auto-merge.mjs');
@@ -26,7 +27,7 @@ const dir = mkdtempSync(join(tmpdir(), 'auto-merge-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 /**
- * devstation-4x42.248: `verifier` and `permit` count only from the chord-verifier App. The statuses
+ * devstation-4x42.248: `verifier` counts only from the chord-verifier App. The statuses
  * are the head's list as GitHub gives it (`.../commits/<sha>/statuses`), each with its creator.
  * RECORDED is a real one: PR #11's head, where the harness posted `risk-tier` and `verifier` with
  * the agents' token (xerus-chord-bot), the token an agent could forge them with. An App's status
@@ -67,7 +68,13 @@ const status = (
 ): Status => ({ ...RECORDED[0], context, state, description, id: ++nextId, creator });
 // The harness posts the tier with the agents' token; it needs no trust (it only makes it stricter).
 const tierLow = status('risk-tier', 'success', 'low', TOKEN_USER);
-const tierHigh = status('risk-tier', 'success', 'high: label area:db', TOKEN_USER);
+const tierHigh = status(
+  'risk-tier',
+  'success',
+  'high: 783 counted lines changed, more than max_changed_lines 300',
+  TOKEN_USER
+);
+const tierCritical = status('risk-tier', 'success', 'critical: label area:db', TOKEN_USER);
 const approve = status('verifier', 'success', 'APPROVE, round 1');
 const green: Run[] = [
   { name: 'lint, typecheck, test (Linux)', status: 'completed', conclusion: 'success' },
@@ -79,7 +86,14 @@ const small: File[] = [{ filename: 'src/main/core/lanes/lane.ts', changes: 12 }]
 
 /** files: the PR's file list as the workflow writes it (one JSON object a line); null: gh gave none.
  *  statuses: the head's, written as the workflow writes them (one JSON object a line). */
-function run(p: object, statuses: object[], runs: Run[], files: File[] | null, extra: string[]) {
+function run(
+  p: object,
+  statuses: object[],
+  runs: Run[],
+  files: File[] | null,
+  extra: string[],
+  tiers = TIERS
+) {
   writeFileSync(join(dir, 'pr.json'), JSON.stringify(p));
   writeFileSync(join(dir, 'status.jsonl'), statuses.map((s) => JSON.stringify(s)).join('\n'));
   writeFileSync(
@@ -89,7 +103,7 @@ function run(p: object, statuses: object[], runs: Run[], files: File[] | null, e
   rmSync(join(dir, 'files.jsonl'), { force: true });
   if (files)
     writeFileSync(join(dir, 'files.jsonl'), files.map((f) => JSON.stringify(f)).join('\n'));
-  const args = ['--sha', SHA, '--base', 'main', '--tiers', TIERS];
+  const args = ['--sha', SHA, '--base', 'main', '--tiers', tiers];
   for (const [flag, file] of [
     ['--pr', 'pr.json'],
     ['--files', 'files.jsonl'],
@@ -109,8 +123,13 @@ function decide(p: object, statuses: object[], runs: Run[], files: File[] | null
   return JSON.parse(r.stdout) as { action: string; reason: string };
 }
 
-const waitsForPermit = (why: string) =>
-  `high tier (${why}): waits for the permit agent's approval (status permit)`;
+/** The block of a critical PR: the user merges it (devstation-2dgv.114). */
+const critical = (why: string) => `critical (${why}): the user merges`;
+/** The enable of a high PR: it merges itself, as a low one does (devstation-2dgv.114). */
+const highEnables = (why: string) => ({
+  action: 'enable',
+  reason: `high tier (${why}), every check green, verifier APPROVE`,
+});
 
 describe('auto-merge of a low-tier PR (devstation-4x42.57)', () => {
   it('enables auto-merge for a low tier PR with green checks and an APPROVE verdict', () => {
@@ -123,35 +142,56 @@ describe('auto-merge of a low-tier PR (devstation-4x42.57)', () => {
     expect(decide(on, [tierLow, approve], green).action).toBe('none');
   });
 
-  it('a high tier PR waits for the permit status', () => {
-    const waits = decide(pr(), [tierHigh, approve], green);
-    expect(waits).toEqual({ action: 'none', reason: waitsForPermit('label area:db') });
+  // PR 47 (devstation-mg6u.99) waited two days with every check green and the verifier's APPROVE,
+  // only for its 783 lines: a high PR now merges itself.
+  it('a high tier PR with green checks and an APPROVE verdict enables auto-merge', () => {
+    expect(decide(pr(), [tierHigh, approve], green)).toEqual(
+      highEnables('783 counted lines changed, more than max_changed_lines 300')
+    );
     const on = pr({ autoMergeRequest: { mergeMethod: 'MERGE' } });
-    expect(decide(on, [tierHigh, approve], green).action).toBe('disable');
-    const permit = status('permit', 'success', 'granted');
-    expect(decide(pr(), [tierHigh, approve, permit], green)).toEqual({
-      action: 'enable',
-      reason: 'high tier with a permit, every check green, verifier APPROVE',
-    });
+    expect(decide(on, [tierHigh, approve], green).action).toBe('none');
+    // High is not a pass on the checks: a red one still turns auto-merge off.
+    const red: Run[] = [
+      ...green.slice(0, 2),
+      { name: 'leak scan', status: 'completed', conclusion: 'failure' },
+    ];
+    expect(decide(on, [tierHigh, approve], red).action).toBe('disable');
   });
 
-  it('a posted low tier on a head touching src/main/db is blocked', () => {
+  it('a critical tier PR is blocked for the user, whatever else is green', () => {
+    expect(decide(pr(), [tierCritical, approve], green)).toEqual({
+      action: 'none',
+      reason: critical('label area:db'),
+    });
+    const on = pr({ autoMergeRequest: { mergeMethod: 'MERGE' } });
+    expect(decide(on, [tierCritical, approve], green)).toEqual({
+      action: 'disable',
+      reason: critical('label area:db'),
+    });
+    // No status opens it: not the App's permit, which no tier reads now.
+    const permit = status('permit', 'success', 'granted');
+    expect(decide(pr(), [tierCritical, approve, permit], green).action).toBe('none');
+  });
+
+  it('a posted low tier on a head touching src/main/db is critical', () => {
     const db: File[] = [...small, { filename: 'src/main/db/schema.ts', changes: 1 }];
     const r = decide(pr({ changedFiles: 2 }), [tierLow, approve], green, db);
     expect(r).toEqual({
       action: 'none',
-      reason: waitsForPermit('src/main/db/** matched src/main/db/schema.ts'),
+      reason: critical('src/main/db/** matched src/main/db/schema.ts'),
     });
-    // A rename out of a high path is still a change to it.
+    // A posted high does not lower it either.
+    expect(decide(pr({ changedFiles: 2 }), [tierHigh, approve], green, db).action).toBe('none');
+    // A rename out of a critical path is still a change to it.
     const moved: File[] = [
       { filename: 'src/main/x.ts', previous_filename: 'src/main/db/x.ts', changes: 0 },
     ];
     expect(decide(pr(), [tierLow, approve], green, moved).reason).toBe(
-      waitsForPermit('src/main/db/** matched src/main/db/x.ts')
+      critical('src/main/db/** matched src/main/db/x.ts')
     );
   });
 
-  it('a PR changing the tier list, a workflow or the decision script is high tier', () => {
+  it('a PR changing the tier list, a workflow or the decision script is critical', () => {
     for (const filename of [
       '.github/risk-tiers.json',
       '.github/workflows/ci.yml',
@@ -159,13 +199,33 @@ describe('auto-merge of a low-tier PR (devstation-4x42.57)', () => {
     ]) {
       const r = decide(pr(), [tierLow, approve], green, [{ filename, changes: 1 }]);
       expect(r.action, filename).toBe('none');
-      expect(r.reason, filename).toMatch(/^high tier \(.* matched /);
+      expect(r.reason, filename).toMatch(/^critical \(.* matched .*\): the user merges$/);
+    }
+  });
+
+  it('every path the decision named critical before 2dgv.114 is critical in the list', () => {
+    const { critical_paths: listed } = JSON.parse(readFileSync(TIERS, 'utf8')) as {
+      critical_paths: string[];
+    };
+    for (const [filename, glob] of [
+      ['drizzle/0001_init.sql', 'drizzle/**'],
+      ['server/src/db/migrations/0002_flags.sql', 'server/src/db/migrations/**'],
+      ['src/main/core/pty/spawn.ts', 'src/main/core/pty/**'],
+      ['src/main/core/ssh/client.ts', 'src/main/core/ssh/**'],
+      ['src/main/core/updates/service.ts', 'src/main/core/updates/**'],
+      ['server/src/middleware/auth.ts', 'server/src/middleware/auth.ts'],
+      ['server/src/access/work-items.ts', 'server/src/access/**'],
+      ['src/main/core/account/session.ts', 'src/main/core/account/**'],
+    ]) {
+      expect(listed, glob).toContain(glob);
+      const r = decide(pr(), [tierLow, approve], green, [{ filename, changes: 1 }]);
+      expect(r.reason, filename).toBe(critical(`${glob} matched ${filename}`));
     }
   });
 
   // devstation-4x42.181: an Electron bump is a few package.json lines and the lockfile; a dependency
   // or runtime upgrade is high by its path, root or nested, whatever its size.
-  it('a PR changing a dependency manifest or the runtime pin is high tier', () => {
+  it('a PR changing a dependency manifest or the runtime pin is high tier, and merges itself', () => {
     for (const [filename, glob] of [
       ['package.json', '**/package.json'],
       ['server/package.json', '**/package.json'],
@@ -176,10 +236,7 @@ describe('auto-merge of a low-tier PR (devstation-4x42.57)', () => {
       ['.nvmrc', '**/.nvmrc'],
     ]) {
       const r = decide(pr(), [tierLow, approve], green, [{ filename, changes: 1 }]);
-      expect(r, filename).toEqual({
-        action: 'none',
-        reason: waitsForPermit(`${glob} matched ${filename}`),
-      });
+      expect(r, filename).toEqual(highEnables(`${glob} matched ${filename}`));
     }
   });
 
@@ -189,21 +246,42 @@ describe('auto-merge of a low-tier PR (devstation-4x42.57)', () => {
     expect(decide(pr(), [tierLow, approve], green, lines(max)).action).toBe('enable');
     // The lockfile's lines are not counted; its path alone makes the PR high (devstation-4x42.181).
     const lock: File[] = [...lines(max), { filename: 'pnpm-lock.yaml', changes: max * 4 }];
-    expect(decide(pr({ changedFiles: 2 }), [tierLow, approve], green, lock).reason).toBe(
-      waitsForPermit('**/pnpm-lock.yaml matched pnpm-lock.yaml')
+    expect(decide(pr({ changedFiles: 2 }), [tierLow, approve], green, lock)).toEqual(
+      highEnables('**/pnpm-lock.yaml matched pnpm-lock.yaml')
     );
-    expect(decide(pr(), [tierLow, approve], green, lines(max + 1)).reason).toBe(
-      waitsForPermit(`${max + 1} counted lines changed, more than max_changed_lines ${max}`)
+    expect(decide(pr(), [tierLow, approve], green, lines(max + 1))).toEqual(
+      highEnables(`${max + 1} counted lines changed, more than max_changed_lines ${max}`)
     );
   });
 
-  it('a truncated or unreadable file list is high tier', () => {
+  it('a truncated or unreadable file list is critical', () => {
     expect(decide(pr({ changedFiles: 3001 }), [tierLow, approve], green).reason).toBe(
-      waitsForPermit('the file list holds 1 of 3001 changed files')
+      critical('the file list holds 1 of 3001 changed files')
     );
     expect(decide(pr(), [tierLow, approve], green, null).reason).toBe(
-      waitsForPermit('the file list could not be read')
+      critical('the file list could not be read')
     );
+  });
+
+  // A list from before 2dgv.114 names no critical path: read as it is, every PR would be high at
+  // most and merge itself, the database's included. It is refused, so nothing is enabled.
+  it('refuses a tier list without critical_paths', () => {
+    const { critical_paths: _, ...old } = JSON.parse(readFileSync(TIERS, 'utf8'));
+    const file = join(dir, 'tiers-without-critical.json');
+    writeFileSync(file, JSON.stringify(old));
+    const db: File[] = [{ filename: 'src/main/db/schema.ts', changes: 1 }];
+    const r = run(pr(), [tierLow, approve], green, db, ['--trusted-creator', TRUSTED], file);
+    expect(r.status).toBe(2);
+    expect(r.stdout).toBe('');
+    expect(r.stderr).toContain('critical_paths');
+  });
+
+  it('refuses a posted tier that is not low, high or critical', () => {
+    const odd = status('risk-tier', 'success', 'medium: who knows', TOKEN_USER);
+    expect(decide(pr(), [odd, approve], green)).toEqual({
+      action: 'none',
+      reason: "risk-tier status reads 'medium: who knows', not low, high or critical",
+    });
   });
 
   it('a failed check blocks the merge and turns auto-merge off', () => {
@@ -252,10 +330,11 @@ describe('auto-merge of a low-tier PR (devstation-4x42.57)', () => {
   });
 
   // A glob that matches nothing guards nothing: the .56 decision's auth* globs matched no file.
-  it('every high path of the tier list matches a tracked file', () => {
-    const { high_paths: highPaths } = JSON.parse(readFileSync(TIERS, 'utf8')) as {
-      high_paths: string[];
-    };
+  it('every critical and high path of the tier list matches a tracked file', () => {
+    const { critical_paths: criticalPaths, high_paths: highPathsOnly } = JSON.parse(
+      readFileSync(TIERS, 'utf8')
+    ) as { critical_paths: string[]; high_paths: string[] };
+    const highPaths = [...criticalPaths, ...highPathsOnly];
     const app = join(SCRIPTS, '..');
     const listed = spawnSync('git', ['ls-files'], { cwd: app, encoding: 'utf8' });
     expect(listed.status).toBe(0);
@@ -354,7 +433,7 @@ describe('auto-merge of a low-tier PR (devstation-4x42.57)', () => {
   });
 });
 
-describe('verifier and permit count only from the chord-verifier App (devstation-4x42.248)', () => {
+describe('the verifier counts only from the chord-verifier App (devstation-4x42.248)', () => {
   const tokenApprove = (over: Partial<Status> = {}) => ({
     ...RECORDED.find((s) => s.context === 'verifier')!,
     ...over,
@@ -370,13 +449,10 @@ describe('verifier and permit count only from the chord-verifier App (devstation
       action: 'none',
       reason: 'no verifier status on the head yet',
     });
-    // With the App's verdict the head is judged: its posted tier was high, so it waits for a
-    // permit, which the App's opens.
-    expect(decide(pr(), [...RECORDED, approve], green).reason).toBe(
-      waitsForPermit('31878 counted lines changed, more than max_changed_lines 300')
+    // With the App's verdict the head is judged: its posted tier was high, so it merges itself.
+    expect(decide(pr(), [...RECORDED, approve], green)).toEqual(
+      highEnables('31878 counted lines changed, more than max_changed_lines 300')
     );
-    const permit = status('permit', 'success', 'granted');
-    expect(decide(pr(), [...RECORDED, approve, permit], green).action).toBe('enable');
   });
 
   it('a forged success posted after the App verdict leaves the App verdict standing', () => {
@@ -404,39 +480,28 @@ describe('verifier and permit count only from the chord-verifier App (devstation
     expect(decide(pr(), [second, tierLow, first], green).action).toBe('enable');
   });
 
-  it('a permit the agents token posted does not open a high tier', () => {
-    const forgedPermit = status('permit', 'success', 'granted', TOKEN_USER);
-    expect(decide(pr(), [tierHigh, approve, forgedPermit], green)).toEqual({
-      action: 'none',
-      reason: waitsForPermit('label area:db'),
-    });
-    const appPermit = status('permit', 'success', 'granted');
-    expect(decide(pr(), [tierHigh, approve, appPermit], green).action).toBe('enable');
-  });
-
-  it('a low tier posted after a high one leaves the head high (devstation-4x42.270)', () => {
-    // The recorded head's tier is high; the agents' token then posts low on the same head.
+  it('a low tier posted after a critical one leaves the head critical (devstation-4x42.270)', () => {
+    // The agents' token posts low on a head the harness posted critical.
     const forgedLow = status('risk-tier', 'success', 'low', TOKEN_USER);
-    const recordedHigh = waitsForPermit(
-      '31878 counted lines changed, more than max_changed_lines 300'
-    );
-    expect(decide(pr(), [...RECORDED, approve, forgedLow], green)).toEqual({
+    expect(decide(pr(), [tierCritical, approve, forgedLow], green)).toEqual({
       action: 'none',
-      reason: recordedHigh,
+      reason: critical('label area:db'),
     });
     // Whatever the list order, and with auto-merge already on, it is turned off.
     const on = pr({ autoMergeRequest: { mergeMethod: 'MERGE' } });
-    expect(decide(on, [forgedLow, approve, ...RECORDED], green)).toEqual({
+    expect(decide(on, [forgedLow, approve, tierCritical], green)).toEqual({
       action: 'disable',
-      reason: recordedHigh,
+      reason: critical('label area:db'),
     });
-    // Each posted high reason counts, and the permit still opens it.
-    const label = status('risk-tier', 'success', 'high: label area:db', TOKEN_USER);
-    expect(decide(pr(), [tierLow, label, forgedLow, approve], green).reason).toBe(
-      waitsForPermit('label area:db')
+    // A posted high after it does not lower it either, and each posted critical reason counts.
+    const migration = status('risk-tier', 'success', 'critical: drizzle/** matched drizzle/1.sql');
+    expect(
+      decide(pr(), [tierCritical, migration, tierHigh, forgedLow, approve], green).reason
+    ).toBe(critical('label area:db; drizzle/** matched drizzle/1.sql'));
+    // The recorded head's posted high stays high: a later low does not make it low.
+    expect(decide(pr(), [...RECORDED, approve, forgedLow], green)).toEqual(
+      highEnables('31878 counted lines changed, more than max_changed_lines 300')
     );
-    const permit = status('permit', 'success', 'granted');
-    expect(decide(pr(), [label, forgedLow, approve, permit], green).action).toBe('enable');
   });
 
   it('refuses to decide without the trusted creator or from a status it cannot read', () => {
