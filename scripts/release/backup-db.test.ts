@@ -1,5 +1,13 @@
-import { spawn, execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync, mkdirSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -31,7 +39,12 @@ function bashPath(): string {
 }
 const BASH = bashPath();
 
-interface Seen { method: string; url: string; auth: string; body: Buffer }
+interface Seen {
+  method: string;
+  url: string;
+  auth: string;
+  body: Buffer;
+}
 let server: Server;
 let endpoint: string;
 let seen: Seen[] = [];
@@ -49,8 +62,15 @@ function readBody(req: IncomingMessage): Promise<Buffer> {
 beforeAll(async () => {
   server = createServer(async (req, res) => {
     const body = await readBody(req);
-    seen.push({ method: req.method ?? '', url: req.url ?? '', auth: String(req.headers.authorization ?? ''), body });
-    if (!String(req.headers.authorization ?? '').startsWith(`AWS4-HMAC-SHA256 Credential=${KEY_ID}/`)) {
+    seen.push({
+      method: req.method ?? '',
+      url: req.url ?? '',
+      auth: String(req.headers.authorization ?? ''),
+      body,
+    });
+    if (
+      !String(req.headers.authorization ?? '').startsWith(`AWS4-HMAC-SHA256 Credential=${KEY_ID}/`)
+    ) {
       res.writeHead(403).end();
       return;
     }
@@ -58,7 +78,9 @@ beforeAll(async () => {
       stored.set(req.url ?? '', body);
       res.writeHead(200).end();
     } else if (req.method === 'HEAD' && stored.has(req.url ?? '')) {
-      res.writeHead(200, { 'Content-Length': String(headSize(stored.get(req.url ?? '')!.length)) }).end();
+      res
+        .writeHead(200, { 'Content-Length': String(headSize(stored.get(req.url ?? '')!.length)) })
+        .end();
     } else {
       res.writeHead(404).end();
     }
@@ -82,20 +104,36 @@ function box(dumpBody: string): { env: NodeJS.ProcessEnv; dumpArgs: string; curl
   dir = mkdtempSync(join(tmpdir(), 'backup-db-'));
   const bin = join(dir, 'bin');
   mkdirSync(bin);
-  writeFileSync(join(dir, 'server.env'),
-    'NODE_ENV=x\nDATABASE_URL="postgresql://chord:pw@ep-damp-boat-b93joipl-pooler.c-7.eu-central-1.aws.neon.tech/devstation?sslmode=require"\n');
-  writeFileSync(join(dir, 'backup.env'),
-    `R2_ACCOUNT_ID=acc1\nR2_BACKUP_BUCKET=chord-backups\nR2_BACKUP_KEY_ID=${KEY_ID}\nR2_BACKUP_SECRET=${SECRET}\n`);
+  writeFileSync(
+    join(dir, 'server.env'),
+    'NODE_ENV=x\nDATABASE_URL="postgresql://chord:pw@ep-damp-boat-b93joipl-pooler.c-7.eu-central-1.aws.neon.tech/devstation?sslmode=require"\n'
+  );
+  writeFileSync(
+    join(dir, 'backup.env'),
+    `R2_ACCOUNT_ID=acc1\nR2_BACKUP_BUCKET=chord-backups\nR2_BACKUP_KEY_ID=${KEY_ID}\nR2_BACKUP_SECRET=${SECRET}\n`
+  );
   const dumpArgs = join(dir, 'pg_dump.args');
   const curlArgs = join(dir, 'curl.args');
-  const write = (name: string, text: string) => { writeFileSync(join(bin, name), text); chmodSync(join(bin, name), 0o755); };
+  const write = (name: string, text: string) => {
+    writeFileSync(join(bin, name), text);
+    chmodSync(join(bin, name), 0o755);
+  };
   // pg_dump: records its argv and writes the body to --file=
-  write('pg_dump', `#!/usr/bin/env bash\nprintf '%s\\n' "$@" >"${slash(dumpArgs)}"\n` +
-    `for a in "$@"; do case $a in --file=*) printf '%s' '${dumpBody}' >"\${a#--file=}";; esac; done\n`);
+  write(
+    'pg_dump',
+    `#!/usr/bin/env bash\nprintf '%s\\n' "$@" >"${slash(dumpArgs)}"\n` +
+      `for a in "$@"; do case $a in --file=*) printf '%s' '${dumpBody}' >"\${a#--file=}";; esac; done\n`
+  );
   // pg_restore --list: a custom-format dump starts with PGDMP
-  write('pg_restore', `#!/usr/bin/env bash\n[ "$1" = --list ] && [ "$(head -c 5 "$2")" = PGDMP ]\n`);
+  write(
+    'pg_restore',
+    `#!/usr/bin/env bash\n[ "$1" = --list ] && [ "$(head -c 5 "$2")" = PGDMP ]\n`
+  );
   const realCurl = execFileSync(BASH, ['-lc', 'command -v curl'], { encoding: 'utf8' }).trim();
-  write('curl', `#!/usr/bin/env bash\nprintf '%s\\n' "$@" >>"${slash(curlArgs)}"\nexec "${realCurl}" "$@"\n`);
+  write(
+    'curl',
+    `#!/usr/bin/env bash\nprintf '%s\\n' "$@" >>"${slash(curlArgs)}"\nexec "${realCurl}" "$@"\n`
+  );
   const env = {
     ...process.env,
     CHORD_ENV_FILE: slash(join(dir, 'server.env')),
@@ -127,7 +165,9 @@ describe('backup-db.sh (devstation-mg6u.6)', { timeout: 60_000 }, () => {
     expect(r.code, r.out).toBe(0);
     const put = seen.find((s) => s.method === 'PUT');
     expect(put?.url).toMatch(/^\/chord-backups\/db\/\d{4}-\d{2}-\d{2}T\d{6}Z\.dump$/);
-    expect(put?.auth).toMatch(new RegExp(`^AWS4-HMAC-SHA256 Credential=${KEY_ID}/\\d{8}/auto/s3/aws4_request`));
+    expect(put?.auth).toMatch(
+      new RegExp(`^AWS4-HMAC-SHA256 Credential=${KEY_ID}/\\d{8}/auto/s3/aws4_request`)
+    );
     expect(put?.body.toString()).toBe('PGDMP-custom-format-bytes');
     expect(seen.some((s) => s.method === 'HEAD' && s.url === put?.url)).toBe(true);
     expect(r.out).toMatch(/uploaded db\/.*\.dump \(25 bytes\)/);
