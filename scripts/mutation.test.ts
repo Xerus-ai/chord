@@ -106,6 +106,18 @@ describe('test:mutation ranges (2dgv.115)', () => {
     expect(r.stdout.trim().split(/\r?\n/)).toEqual(['src/a.ts:5-5']);
   });
 
+  // A user git config may rename the diff prefixes ('+++ w/...'): the ranges are still found.
+  it('finds the changed lines whatever prefixes the user config gives the diff', () => {
+    const dir = repo({ 'src/a.ts': lines(3) });
+    git(dir, 'config', 'diff.mnemonicPrefix', 'true');
+    const a = lines(3).split('\n');
+    a[1] = 'export const v2 = 20;';
+    put(dir, { 'src/a.ts': a.join('\n') });
+    const r = run(dir, '--changed', 'HEAD', '--break', '50', '--list');
+    expect(r.status, r.stdout + r.stderr).toBe(0);
+    expect(r.stdout.trim().split(/\r?\n/)).toEqual(['src/a.ts:2-2']);
+  });
+
   it('exits 0 with nothing to mutate when no source line changed, without running Stryker', () => {
     const dir = repo({ 'src/a.ts': lines(2), 'src/a.test.ts': lines(2) });
     put(dir, { 'src/a.test.ts': lines(3) });

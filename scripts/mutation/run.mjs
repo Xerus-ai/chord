@@ -51,6 +51,9 @@ export function changedRanges(cwd, base) {
     '--no-color',
     '--no-renames',
     '--no-ext-diff',
+    // Fixed prefixes: diff.mnemonicPrefix or diff.noprefix would otherwise drop every hunk.
+    '--src-prefix=a/',
+    '--dst-prefix=b/',
     fork,
     '--',
     'src',
