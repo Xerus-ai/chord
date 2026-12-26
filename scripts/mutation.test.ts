@@ -89,6 +89,23 @@ describe('test:mutation ranges (2dgv.115)', () => {
     );
   });
 
+  // The base (origin/main) moves on after the branch: its new commits are not the change.
+  it('measures the change from its fork point, not from where the base has moved since', () => {
+    const dir = repo({ 'src/a.ts': lines(6) });
+    git(dir, 'checkout', '-q', '-b', 'upstream');
+    const up = lines(6).split('\n');
+    up[0] = 'export const v1 = 10;';
+    put(dir, { 'src/a.ts': up.join('\n') });
+    git(dir, 'commit', '-q', '-am', 'upstream moves on');
+    git(dir, 'checkout', '-q', 'main');
+    const mine = lines(6).split('\n');
+    mine[4] = 'export const v5 = 50;';
+    put(dir, { 'src/a.ts': mine.join('\n') });
+    const r = run(dir, '--changed', 'upstream', '--break', '50', '--list');
+    expect(r.status, r.stdout + r.stderr).toBe(0);
+    expect(r.stdout.trim().split(/\r?\n/)).toEqual(['src/a.ts:5-5']);
+  });
+
   it('exits 0 with nothing to mutate when no source line changed, without running Stryker', () => {
     const dir = repo({ 'src/a.ts': lines(2), 'src/a.test.ts': lines(2) });
     put(dir, { 'src/a.test.ts': lines(3) });

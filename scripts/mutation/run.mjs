@@ -4,8 +4,9 @@
 //
 //   pnpm run test:mutation --changed <base> --break <score> [--list]
 //
-// The changed lines of non-test source under src/ and server/src (`git diff -U0 <base>`, the
-// working tree against the base, plus untracked files whole) go to Stryker as `--mutate file:a-b`
+// The changed lines of non-test source under src/ and server/src (`git diff -U0` of the working
+// tree against the fork point of HEAD and <base>, `git merge-base`, so commits the base gained
+// after the branch are never the change; plus untracked files whole) go to Stryker as `--mutate file:a-b`
 // ranges, run through stryker.config.mjs. Every surviving mutant is printed and written to
 // survivors.txt beside the JSON report; the run exits 1 when the score on those lines (killed or
 // timed out, over those plus survived and not covered) is below --break. No changed source line:
@@ -38,10 +39,11 @@ function git(cwd, ...args) {
   return r.stdout;
 }
 
-/** `file:a-b` for each run of changed lines of non-test source since base. */
+/** `file:a-b` for each run of changed lines of non-test source since its fork point from base. */
 export function changedRanges(cwd, base) {
   const out = [];
   let path = null;
+  const fork = git(cwd, 'merge-base', 'HEAD', base).trim();
   const diff = git(
     cwd,
     'diff',
@@ -49,7 +51,7 @@ export function changedRanges(cwd, base) {
     '--no-color',
     '--no-renames',
     '--no-ext-diff',
-    base,
+    fork,
     '--',
     'src',
     'server/src'
