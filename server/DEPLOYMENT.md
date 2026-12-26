@@ -410,8 +410,11 @@ no-op when the database is already current.
 ## 11. Backups
 
 Everything the server keeps is in Postgres, Hocuspocus documents included
-(since migration 0006, `server/src/hocuspocus.ts`); `/opt/chord/shared/hocuspocus`
-only matters for a no-database dev run. Two copies exist (devstation-mg6u.6):
+(since migration 0006, `server/src/hocuspocus.ts`), except legacy `.yjs`
+documents and version snapshots in `/opt/chord/shared/hocuspocus` from before it:
+a database server imports each one only when it is first opened. On
+chord-sync-1 that folder was empty on 2026-12-26; whenever it holds a file the
+nightly run uploads it too. Two copies exist (devstation-mg6u.6):
 
 - **Neon's restore window**: 7 days of history on the `chord` project
   (`history_retention_seconds` 604800). A bad migration or a bad write: restore
@@ -420,7 +423,9 @@ only matters for a no-database dev run. Two copies exist (devstation-mg6u.6):
   later) runs `/opt/chord/bin/backup-db.sh` as root: `pg_dump --format=custom`
   of `DATABASE_URL` (direct host, not the pooler), checked with
   `pg_restore --list`, uploaded to the private R2 bucket `chord-backups` as
-  `db/<UTC stamp>.dump`, then its size read back. The bucket expires objects
+  `db/<UTC stamp>.dump` (with `db/<UTC stamp>.hocuspocus.tar.gz` when that folder
+  holds files), each size read back. The database password reaches pg_dump as
+  `PGPASSWORD`, never on its command line. The bucket expires objects
   after 14 days. Check the last run: `systemctl status chord-backup.service`,
   `journalctl -u chord-backup.service -n 20`.
 
