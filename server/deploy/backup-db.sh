@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Nightly dump of the chord database to R2 (devstation-mg6u.6), run as root by
 # chord-backup.service (chord-backup.timer). Since ARCH-3a the Hocuspocus
-# documents live in Postgres too (server/src/hocuspocus.ts), so this one dump
-# is the off-Neon copy of everything the server keeps.
+# documents live in Postgres too (server/src/hocuspocus.ts), so the dump holds
+# everything the server keeps except legacy files in shared/hocuspocus, which
+# go beside it as a tarball (below).
 #
 #   DATABASE_URL     from /opt/chord/shared/.env (Neon's -pooler host becomes the
 #                    direct one: pg_dump does not go through PgBouncer). Its password
-#                    reaches pg_dump as PGPASSWORD, never in argv
+#                    reaches pg_dump as PGPASSWORD, never in argv; a URL without
+#                    user:password@ (a ?password= query, say) is refused, not dumped
 #   R2_ACCOUNT_ID, R2_BACKUP_BUCKET, R2_BACKUP_KEY_ID, R2_BACKUP_SECRET
 #                    from /etc/chord/backup.env (root 600; a key for that bucket only)
 #
@@ -52,7 +54,8 @@ if [[ $direct_url =~ $url_re ]]; then
   db_password=$(printf '%b' "${BASH_REMATCH[3]//%/\\x}")
   direct_url=${BASH_REMATCH[1]}${BASH_REMATCH[2]}@${BASH_REMATCH[4]}
 else
-  db_password=
+  echo "backup-db: DATABASE_URL in $env_file is not scheme://user:password@host/db; refusing to put it in pg_dump's arguments" >&2
+  exit 2
 fi
 account=$(read_var R2_ACCOUNT_ID "$backup_env")
 bucket=$(read_var R2_BACKUP_BUCKET "$backup_env")

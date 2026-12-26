@@ -26,8 +26,11 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HERE, '..', '..', 'server', 'deploy', 'backup-db.sh');
 const KEY_ID = 'k1d0000000000000000000000000abcd';
 const SECRET = 's3cr3t'.repeat(10) + 'ffff';
-// A made-up password, built from parts so no key-shaped literal sits in the file.
-const DB_PASSWORD = ['test', 'db', 'password', '42'].join('-');
+// A made-up password, built from parts so no key-shaped literal sits in the file. The URL carries
+// it percent-encoded (%40 is @), as a connection string must; pg_dump must get it decoded.
+const DB_PASSWORD_ENCODED = ['test', 'db', 'p%40ss', '42'].join('-');
+const DB_PASSWORD = DB_PASSWORD_ENCODED.replace('%40', '@');
+const DB_HOST = 'ep-damp-boat-b93joipl-pooler.c-7.eu-central-1.aws.neon.tech/devstation';
 const slash = (p: string) => p.replace(/\\/g, '/');
 
 function bashPath(): string {
@@ -102,7 +105,10 @@ afterEach(() => {
 
 /** A box-like layout: the server's .env, backup.env, the stand-ins, and the real curl behind a
  *  wrapper that logs its argv (BACKUP_CURL: Git Bash puts its own bin dirs ahead of any PATH). */
-function box(dumpBody: string): {
+function box(
+  dumpBody: string,
+  databaseUrl = `postgresql://chord:${DB_PASSWORD_ENCODED}@${DB_HOST}?sslmode=require`
+): {
   env: NodeJS.ProcessEnv;
   dumpArgs: string;
   dumpPassword: string;
@@ -112,10 +118,7 @@ function box(dumpBody: string): {
   dir = mkdtempSync(join(tmpdir(), 'backup-db-'));
   const bin = join(dir, 'bin');
   mkdirSync(bin);
-  writeFileSync(
-    join(dir, 'server.env'),
-    `NODE_ENV=x\nDATABASE_URL="postgresql://chord:${DB_PASSWORD}@ep-damp-boat-b93joipl-pooler.c-7.eu-central-1.aws.neon.tech/devstation?sslmode=require"\n`
-  );
+  writeFileSync(join(dir, 'server.env'), `NODE_ENV=x\nDATABASE_URL="${databaseUrl}"\n`);
   writeFileSync(
     join(dir, 'backup.env'),
     `R2_ACCOUNT_ID=acc1\nR2_BACKUP_BUCKET=chord-backups\nR2_BACKUP_KEY_ID=${KEY_ID}\nR2_BACKUP_SECRET=${SECRET}\n`
@@ -226,10 +229,29 @@ describe('backup-db.sh (devstation-mg6u.6)', { timeout: 60_000 }, () => {
   it('gives pg_dump the database password through PGPASSWORD, never in its arguments', async () => {
     // Bug caught (review round 1, P1): the full DATABASE_URL in pg_dump's argv, so any user on the
     // box reads the production credential from /proc while the dump runs.
+    // Also (devstation-mg6u.105): the password used as written in the URL, still percent-encoded,
+    // so a password holding @ or : never authenticates.
     const { env, dumpArgs, dumpPassword } = box('PGDMP-z');
     expect((await runScript(env)).code).toBe(0);
-    expect(readFileSync(dumpArgs, 'utf8')).not.toContain(DB_PASSWORD);
+    const args = readFileSync(dumpArgs, 'utf8');
+    expect(args).not.toContain(DB_PASSWORD);
+    expect(args).not.toContain(DB_PASSWORD_ENCODED);
     expect(readFileSync(dumpPassword, 'utf8')).toBe(DB_PASSWORD);
+  });
+
+  it('refuses a DATABASE_URL without user:password@ before pg_dump runs', async () => {
+    // Bug caught (devstation-mg6u.105): a password in a ?password= query is not matched, so pg_dump
+    // ran with an empty PGPASSWORD and the whole URL, password included, in its argv.
+    const { env, dumpArgs } = box(
+      'PGDMP-q',
+      `postgresql://chord@${DB_HOST}?sslmode=require&password=${DB_PASSWORD_ENCODED}`
+    );
+    const r = await runScript(env);
+    expect(r.code).not.toBe(0);
+    expect(r.out).toMatch(/DATABASE_URL/);
+    expect(r.out).not.toContain(DB_PASSWORD_ENCODED);
+    expect(existsSync(dumpArgs)).toBe(false);
+    expect(seen.filter((s) => s.method === 'PUT')).toEqual([]);
   });
 
   it('uploads a shared/hocuspocus folder holding files beside the dump; an empty one adds nothing', async () => {
@@ -251,7 +273,11 @@ describe('backup-db.sh (devstation-mg6u.6)', { timeout: 60_000 }, () => {
       `/chord-backups/db/${stamp}.dump`,
       `/chord-backups/db/${stamp}.hocuspocus.tar.gz`,
     ]);
-    const tar = seen.find((s) => s.url.endsWith('.tar.gz'))!.body;
-    expect(tar.subarray(0, 2).toString('hex')).toBe('1f8b');
+    // Also (devstation-mg6u.105): an archive that is gzip but empty, or holds the files under a
+    // path a restore into shared/hocuspocus would not find.
+    writeFileSync(join(dir, 'hp.tar.gz'), seen.find((s) => s.url.endsWith('.tar.gz'))!.body);
+    mkdirSync(join(dir, 'out'));
+    execFileSync(BASH, ['-c', 'tar -xzf hp.tar.gz -C out'], { cwd: dir });
+    expect(readFileSync(join(dir, 'out', 'doc-1.yjs'), 'utf8')).toBe('legacy-yjs-bytes');
   });
 });
