@@ -5,21 +5,23 @@
 // (`gh api --paginate .../commits/<sha>/statuses`, one JSON object a line, each with its creator)
 // and its check runs (`.../check-runs`) to files; this prints one JSON line {action, reason}:
 //   enable   auto-merge is off, and the PR is open into the base at this head, every check run
-//            succeeded, the verifier's status is success, and the risk tier is low (or high with
-//            the permit agent's status success)
-//   disable  auto-merge is on and something blocks: a failed check, a failed verdict, a high tier
-//            without a permit
+//            succeeded, the verifier's status is success, and the risk tier is low or high
+//   disable  auto-merge is on and something blocks: a failed check, a failed verdict, a critical
+//            tier
 //   none     nothing to do now, with why (a check still runs, a status is missing, already on)
-// The tier is the stricter of two: the `risk-tier` status the harness posts (`low` or
-// `high: <why>`), and the one computed here from the PR's files against `--tiers`, the default
-// branch's .github/risk-tiers.json, since the agents hold the token that posts statuses. A file
-// list GitHub cut short (fewer files than changedFiles) or could not give is high. Bad input
-// exits 2, so nothing is enabled.
-// The verifier's and the permit's statuses count only from `--trusted-creator`, the login GitHub
-// gives the chord-verifier App's statuses (`chord-verifier[bot]`, devstation-4x42.248): the agents'
-// token can post any context, so a status of those contexts from any other identity is absent.
-// The tier's status needs no such trust: it can only make the computed tier stricter, and every
-// one on the head counts, so a `high` stays high whatever is posted after it (devstation-4x42.270).
+// Three tiers (devstation-2dgv.114, the user's decision 2026-12-26): only a critical PR waits for
+// the user, who merges it; low and high merge themselves. The tier is the strictest of two: every
+// `risk-tier` status the harness posts (`low`, `high: <why>` or `critical: <why>`), and the one
+// computed here from the PR's files against `--tiers`, the default branch's
+// .github/risk-tiers.json, since the agents hold the token that posts statuses. A file list
+// GitHub cut short (fewer files than changedFiles) or could not give is critical; a tier list
+// without critical_paths exits 2. Bad input exits 2, so nothing is enabled.
+// The verifier's status counts only from `--trusted-creator`, the login GitHub gives the
+// chord-verifier App's statuses (`chord-verifier[bot]`, devstation-4x42.248): the agents' token can
+// post any context, so a status of that context from any other identity is absent. The tier's
+// status needs no such trust: it can only make the computed tier stricter, and every one on the
+// head counts, so a `critical` stays critical whatever is posted after it (devstation-4x42.270).
+// `--permit-context` is still accepted from the workflow's call; no tier waits for a permit now.
 import { existsSync, readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 
@@ -48,7 +50,7 @@ function readStatuses(file) {
   }
 }
 
-/** context -> the newest status of it, where a guarded context (verifier, permit) counts only a
+/** context -> the newest status of it, where a guarded context (the verifier) counts only a
  *  status whose creator is the trusted login (devstation-4x42.248). Newest is the highest id:
  *  GitHub numbers statuses in the order they are created. */
 export function latestStatuses(list, trusted, guarded) {
@@ -88,26 +90,32 @@ function globRegex(glob) {
   return new RegExp(`^${out}$`);
 }
 
-/** Why the PR's own change is high tier; empty when it is low. */
+/** { critical, high }: why the PR's own change is of each tier; both empty when it is low. */
 export function computedTier(tiers, files, changedFiles) {
-  if (files === null) return ['the file list could not be read'];
-  const because = [];
+  if (files === null) return { critical: ['the file list could not be read'], high: [] };
+  const critical = [];
+  const high = [];
   if (files.length < changedFiles)
-    because.push(`the file list holds ${files.length} of ${changedFiles} changed files`);
+    critical.push(`the file list holds ${files.length} of ${changedFiles} changed files`);
   const paths = files.flatMap((f) => [f.filename, f.previous_filename].filter(Boolean));
-  for (const glob of tiers.high_paths) {
-    const re = globRegex(glob);
-    const hit = paths.find((p) => re.test(p));
-    if (hit) because.push(`${glob} matched ${hit}`);
+  for (const [globs, out] of [
+    [tiers.critical_paths, critical],
+    [tiers.high_paths, high],
+  ]) {
+    for (const glob of globs) {
+      const re = globRegex(glob);
+      const hit = paths.find((p) => re.test(p));
+      if (hit) out.push(`${glob} matched ${hit}`);
+    }
   }
   const uncounted = tiers.uncounted.map(globRegex);
   const counted = files.filter((f) => !uncounted.some((re) => re.test(f.filename)));
   const lines = counted.reduce((n, f) => n + (Number(f.changes) || 0), 0);
   if (lines > tiers.max_changed_lines)
-    because.push(
+    high.push(
       `${lines} counted lines changed, more than max_changed_lines ${tiers.max_changed_lines}`
     );
-  return because;
+  return { critical, high };
 }
 
 /** The latest run of each check name, without the workflow's own jobs. */
@@ -122,7 +130,7 @@ function latestRuns(runs, ignored) {
 }
 
 /** { ok } | { block } | { wait }, each with why. tierPosts: every `risk-tier` status on the head,
- *  not only the newest: any creator may post one, so a later `low` must not undo a `high`
+ *  not only the newest: any creator may post one, so a later `low` must not undo a `critical`
  *  (devstation-4x42.270). A tier can only get stricter on a head; a new head starts over. */
 function judge(pr, statuses, tierPosts, runs, computed, opts) {
   if (pr.state !== 'OPEN') return { wait: `the PR is ${String(pr.state).toLowerCase()}` };
@@ -143,26 +151,25 @@ function judge(pr, statuses, tierPosts, runs, computed, opts) {
   if (latest.length === 0) return { wait: 'no check run on the head yet' };
   const running = latest.find((r) => r.status !== 'completed');
   if (running) return { wait: `check ${running.name} is ${running.status}` };
-  const postedWhy = new Set();
+  const posted = { critical: new Set(), high: new Set() };
   for (const post of tierPosts) {
-    const posted = String(post.description);
-    const level = posted.split(':')[0].trim();
-    if (level !== 'low' && level !== 'high')
-      return { block: `${opts.tier} status reads '${posted}', neither low nor high` };
-    if (level === 'high') postedWhy.add(posted.slice('high:'.length).trim() || 'posted high');
+    const text = String(post.description);
+    const level = text.split(':')[0].trim();
+    if (level !== 'low' && level !== 'high' && level !== 'critical')
+      return { block: `${opts.tier} status reads '${text}', not low, high or critical` };
+    if (level !== 'low')
+      posted[level].add(text.slice(level.length + 1).trim() || `posted ${level}`);
   }
-  const because = [...postedWhy, ...computed];
-  if (because.length === 0) return { ok: 'low tier, every check green, verifier APPROVE' };
-  if (statuses.get(opts.permit)?.state === 'success')
-    return { ok: 'high tier with a permit, every check green, verifier APPROVE' };
-  const why = because.join('; ');
-  return {
-    block: `high tier (${why}): waits for the permit agent's approval (status ${opts.permit})`,
-  };
+  const critical = [...posted.critical, ...computed.critical];
+  if (critical.length > 0) return { block: `critical (${critical.join('; ')}): the user merges` };
+  const high = [...posted.high, ...computed.high];
+  if (high.length > 0)
+    return { ok: `high tier (${high.join('; ')}), every check green, verifier APPROVE` };
+  return { ok: 'low tier, every check green, verifier APPROVE' };
 }
 
 export function decide(pr, statusList, checks, computed, opts) {
-  const statuses = latestStatuses(statusList, opts.trusted, [opts.verifier, opts.permit]);
+  const statuses = latestStatuses(statusList, opts.trusted, [opts.verifier]);
   const tierPosts = statusList.filter((s) => s.context === opts.tier);
   const verdict = judge(pr, statuses, tierPosts, checks.check_runs ?? [], computed, opts);
   const on = pr.autoMergeRequest != null;
@@ -177,9 +184,10 @@ export function decide(pr, statusList, checks, computed, opts) {
 function readTiers(file) {
   const tiers = readJson(file);
   const listed = (k) => Array.isArray(tiers[k]) && tiers[k].every((g) => typeof g === 'string');
-  if (!listed('high_paths') || !listed('uncounted') || !Number.isInteger(tiers.max_changed_lines))
+  const lists = ['critical_paths', 'high_paths', 'uncounted'];
+  if (!lists.every(listed) || !Number.isInteger(tiers.max_changed_lines))
     fail(
-      `${file} needs high_paths and uncounted (lists of globs) and max_changed_lines (a number)`
+      `${file} needs critical_paths, high_paths and uncounted (lists of globs) and max_changed_lines (a number)`
     );
   return tiers;
 }
@@ -202,7 +210,7 @@ function main() {
     },
   });
   const required = ['sha', 'pr', 'files', 'status', 'checks', 'tiers', 'base'];
-  required.push('tier-context', 'verifier-context', 'permit-context', 'trusted-creator');
+  required.push('tier-context', 'verifier-context', 'trusted-creator');
   const missing = required.filter((k) => !values[k]);
   if (missing.length) fail(`missing --${missing.join(', --')}`);
   const opts = {
@@ -210,7 +218,6 @@ function main() {
     base: values.base,
     tier: values['tier-context'],
     verifier: values['verifier-context'],
-    permit: values['permit-context'],
     trusted: values['trusted-creator'],
     ignore: values['ignore-check'],
   };
