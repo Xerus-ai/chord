@@ -1,0 +1,151 @@
+import { spawnSync } from 'node:child_process';
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, describe, expect, it } from 'vitest';
+
+/**
+ * devstation-2dgv.115: `pnpm run test:mutation --changed <base> --break <score>` is gate verify's
+ * check that the tests of a change test it. It passes the changed lines of non-test source under
+ * src/ and server/src (git diff -U0 against the base, plus new files) to Stryker as
+ * `--mutate file:a-b` ranges, prints every surviving mutant and exits 1 when the score on those
+ * lines is below --break. These run the script as gate verify does, a node process in a git repo;
+ * the break cases run real Stryker on a toy project through the app's own stryker.config.mjs.
+ */
+const SCRIPTS = dirname(fileURLToPath(import.meta.url));
+const APP = join(SCRIPTS, '..');
+const RUN = join(SCRIPTS, 'mutation', 'run.mjs');
+const dirs: string[] = [];
+const links: string[] = [];
+afterAll(() => {
+  // The link to the app's packages goes first, by itself, so removing a toy never reaches them.
+  for (const l of links) unlinkSync(l);
+  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+});
+
+const git = (cwd: string, ...args: string[]) => {
+  const r = spawnSync(
+    'git',
+    ['-c', 'user.name=t', '-c', 'user.email=t@t.invalid', '-c', 'core.autocrlf=false', ...args],
+    { cwd, encoding: 'utf8' }
+  );
+  if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
+  return r.stdout.trim();
+};
+const repo = (files: Record<string, string>) => {
+  const dir = mkdtempSync(join(tmpdir(), 'mutation-run-'));
+  dirs.push(dir);
+  put(dir, files);
+  git(dir, 'init', '-q', '-b', 'main');
+  git(dir, 'add', '.');
+  git(dir, 'commit', '-q', '-m', 'base');
+  return dir;
+};
+const put = (dir: string, files: Record<string, string>) => {
+  for (const [rel, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, rel)), { recursive: true });
+    writeFileSync(join(dir, rel), text);
+  }
+};
+const run = (cwd: string, ...args: string[]) =>
+  spawnSync('node', [RUN, ...args], { cwd, encoding: 'utf8', timeout: 400_000 });
+const lines = (n: number, from = 1) =>
+  Array.from({ length: n }, (_, i) => `export const v${from + i} = ${from + i};`).join('\n') + '\n';
+
+describe('test:mutation ranges (2dgv.115)', () => {
+  it('passes the changed lines of non-test source under src/ and server/src as file:a-b ranges', () => {
+    const dir = repo({
+      'src/a.ts': lines(12),
+      'src/a.test.ts': lines(3),
+      'server/src/b.ts': lines(4),
+      'docs/readme.md': 'one\n',
+    });
+    // a.ts: lines 3-4 replaced, line 10 replaced; b.ts: a line added at the end; c.ts new (3 lines).
+    const a = lines(12).split('\n');
+    a[2] = 'export const v3 = 30;';
+    a[3] = 'export const v4 = 40;';
+    a[9] = 'export const v10 = 100;';
+    put(dir, {
+      'src/a.ts': a.join('\n'),
+      'src/a.test.ts': lines(4),
+      'server/src/b.ts': lines(5),
+      'src/renderer/c.ts': lines(3),
+      'src/main/_testing/fixture.ts': lines(2),
+      'docs/readme.md': 'two\n',
+    });
+    const r = run(dir, '--changed', 'HEAD', '--break', '50', '--list');
+    expect(r.status, r.stdout + r.stderr).toBe(0);
+    expect(r.stdout.trim().split(/\r?\n/).sort()).toEqual(
+      ['server/src/b.ts:5-5', 'src/a.ts:3-4', 'src/a.ts:10-10', 'src/renderer/c.ts:1-3'].sort()
+    );
+  });
+
+  it('exits 0 with nothing to mutate when no source line changed, without running Stryker', () => {
+    const dir = repo({ 'src/a.ts': lines(2), 'src/a.test.ts': lines(2) });
+    put(dir, { 'src/a.test.ts': lines(3) });
+    const r = run(dir, '--changed', 'HEAD', '--break', '50');
+    expect(r.status, r.stdout + r.stderr).toBe(0);
+    expect(r.stdout).toContain('nothing to mutate');
+    expect(r.stdout).not.toMatch(/score/);
+  });
+
+  it('refuses to run without a break', () => {
+    const dir = repo({ 'src/a.ts': lines(2) });
+    const r = run(dir, '--changed', 'HEAD');
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain('--break');
+  });
+});
+
+// A toy project linked to the app's packages, mutated through the app's stryker.config.mjs. The
+// change adds isSmall; the weak test calls it and asserts nothing, the strong one asserts the
+// boundary every Stryker mutant of `x <= 3` moves.
+describe('test:mutation break (2dgv.115)', () => {
+  const CLAMP =
+    'export function clamp(x: number, low: number, high: number): number {\n  if (x < low) return low;\n  if (x > high) return high;\n  return x;\n}\n';
+  const IS_SMALL = '\nexport function isSmall(x: number): boolean {\n  return x <= 3;\n}\n';
+  const WEAK =
+    "import { expect, it } from 'vitest';\nimport { isSmall } from './calc';\n\nit('runs', () => {\n  isSmall(2);\n  expect(true).toBe(true);\n});\n";
+  const STRONG =
+    "import { expect, it } from 'vitest';\nimport { isSmall } from './calc';\n\nit('draws the line at 3', () => {\n  expect(isSmall(3)).toBe(true);\n  expect(isSmall(4)).toBe(false);\n});\n";
+  const toy = (test: string) => {
+    const dir = repo({
+      'package.json': '{ "name": "toy", "private": true, "type": "module" }\n',
+      'vitest.config.ts':
+        "import { defineConfig } from 'vitest/config';\n\nexport default defineConfig({ test: { include: ['src/**/*.test.ts'] } });\n",
+      '.gitignore': 'node_modules\nreports/\n.stryker-tmp/\n',
+      'src/calc.ts': CLAMP,
+      'src/calc.test.ts': test,
+    });
+    copyFileSync(join(APP, 'stryker.config.mjs'), join(dir, 'stryker.config.mjs'));
+    symlinkSync(join(APP, 'node_modules'), join(dir, 'node_modules'), 'junction');
+    links.push(join(dir, 'node_modules'));
+    put(dir, { 'src/calc.ts': CLAMP + IS_SMALL });
+    return dir;
+  };
+
+  it('exits 1 below the break and prints every survivor of the changed lines', () => {
+    const r = run(toy(WEAK), '--changed', 'HEAD', '--break', '50');
+    expect(r.status, r.stdout + r.stderr).toBe(1);
+    expect(r.stdout).toMatch(/^mutation: score 0% \(0 of \d+ killed\), break 50%$/m);
+    expect(r.stdout).toMatch(/^survived src\/calc\.ts:8 /m);
+    // clamp did not change: no mutant of lines 1-5.
+    expect(r.stdout).not.toMatch(/^survived src\/calc\.ts:[1-5] /m);
+  }, 420_000);
+
+  it('exits 0 when the tests kill the mutants of the changed lines', () => {
+    const r = run(toy(STRONG), '--changed', 'HEAD', '--break', '50');
+    expect(r.status, r.stdout + r.stderr).toBe(0);
+    expect(r.stdout).toMatch(/^mutation: score 100% \((\d+) of \1 killed\), break 50%$/m);
+    expect(r.stdout).not.toMatch(/^survived/m);
+  }, 420_000);
+});
