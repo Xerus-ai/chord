@@ -23,6 +23,10 @@
 #     bin/), releases/, shared/ (.env, release.env, deploy.log), shared/hocuspocus
 #   - ./deploy.sh at /opt/chord/bin/deploy.sh, ./chord-sync.service, and the
 #     sudoers line letting deploy restart that one unit
+#   - the nightly database dump to R2 (devstation-mg6u.6): postgresql-client-17
+#     (PGDG), ./backup-db.sh at /opt/chord/bin/backup-db.sh, ./chord-backup.service
+#     and ./chord-backup.timer (enabled); its key file /etc/chord/backup.env (root
+#     600) is placed by the operator (server/DEPLOYMENT.md)
 # The server starts once /opt/chord/shared/.env exists and a release is live
 # (deploy.sh). .env is provided by the operator (design F19), never by a repo.
 set -Eeuo pipefail
@@ -73,6 +77,18 @@ if ! dpkg -s caddy >/dev/null 2>&1; then
   apt-get update -q
   apt-get install -y -q caddy
   note "caddy installed"
+fi
+
+# pg_dump and pg_restore at the server's major version (Neon runs Postgres 17).
+if ! dpkg -s postgresql-client-17 >/dev/null 2>&1; then
+  if [ ! -f /etc/apt/sources.list.d/pgdg.sources ] && [ ! -f /etc/apt/sources.list.d/pgdg.list ]; then
+    apt-get install -y -q postgresql-common
+    /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+    note "pgdg apt repo"
+  fi
+  apt-get update -q
+  apt-get install -y -q postgresql-client-17
+  note "postgresql-client-17 installed"
 fi
 
 # --- node and pnpm ----------------------------------------------------------
@@ -139,6 +155,8 @@ fi
 
 # --- files from this folder -------------------------------------------------
 install_file "$here/deploy.sh" /opt/chord/bin/deploy.sh 755 root:root || true
+install_file "$here/backup-db.sh" /opt/chord/bin/backup-db.sh 755 root:root || true
+ensure_dir /etc/chord 700 root:root
 
 sudoers_tmp=$(mktemp)
 cp "$here/sudoers-chord-deploy" "$sudoers_tmp"
@@ -194,6 +212,21 @@ fi
 if ! systemctl is-enabled --quiet chord-sync.service 2>/dev/null; then
   systemctl enable chord-sync.service
   note "chord-sync enabled"
+fi
+backup_units=0
+install_file "$here/chord-backup.service" /etc/systemd/system/chord-backup.service 644 root:root && backup_units=1
+install_file "$here/chord-backup.timer" /etc/systemd/system/chord-backup.timer 644 root:root && backup_units=1
+[ "$backup_units" = 0 ] || systemctl daemon-reload
+if ! systemctl is-enabled --quiet chord-backup.timer 2>/dev/null; then
+  systemctl enable --now chord-backup.timer
+  note "chord-backup.timer enabled"
+fi
+if [ ! -f /etc/chord/backup.env ]; then
+  echo "bootstrap: the nightly backup waits for /etc/chord/backup.env (operator, server/DEPLOYMENT.md)"
+elif [ "$(stat -c '%a %U:%G' /etc/chord/backup.env)" != "600 root:root" ]; then
+  chown root:root /etc/chord/backup.env
+  chmod 600 /etc/chord/backup.env
+  note "/etc/chord/backup.env is root:root 600"
 fi
 
 caddy_new=$(mktemp)

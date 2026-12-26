@@ -1,0 +1,17 @@
+# The nightly database dump to R2 (devstation-mg6u.6), installed by bootstrap.sh
+# and started by chord-backup.timer. Root reads /opt/chord/shared/.env and
+# /etc/chord/backup.env (root 600); the dump stays in a private temp dir.
+[Unit]
+Description=Chord database backup to R2
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/chord/bin/backup-db.sh
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+UMask=0077
+TimeoutStartSec=30min
