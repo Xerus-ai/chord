@@ -445,6 +445,13 @@ bootstrap.sh (which sets its mode). bootstrap.sh says when it is missing.
 3. Compare `select count(*)` of every table in `public` between the branch and
    production; they match up to writes made since the dump.
 4. Delete the branch.
+5. If the same night has a `db/<UTC stamp>.hocuspocus.tar.gz`, check it lists
+   with `tar -tzf <file>`. To restore it for real (after a lost or rebuilt box),
+   stop `chord-sync`, extract it into the legacy folder and give it back to
+   the service user:
+   `tar -xzf <file> -C /opt/chord/shared/hocuspocus && chown -R chord:chord /opt/chord/shared/hocuspocus`,
+   then start `chord-sync`. Each document is imported into Postgres when it is
+   next opened.
 
 The last drill's result is in `.command-center/proofs/devstation-mg6u.6/`
 (harness repo).
