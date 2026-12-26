@@ -406,3 +406,45 @@ no-op when the database is already current.
   from Postgres from then on (`server/src/hocuspocus.ts`). If you're
   migrating an *existing* instance, copy that folder over before first
   boot. A fresh install has no such folder and doesn't need one.
+
+## 11. Backups
+
+Everything the server keeps is in Postgres, Hocuspocus documents included
+(since migration 0006, `server/src/hocuspocus.ts`), except legacy `.yjs`
+documents and version snapshots in `/opt/chord/shared/hocuspocus` from before it:
+a database server imports each one only when it is first opened. On
+chord-sync-1 that folder was empty on 2026-12-26; whenever it holds a file the
+nightly run uploads it too. Two copies exist (devstation-mg6u.6):
+
+- **Neon's restore window**: 7 days of history on the `chord` project
+  (`history_retention_seconds` 604800). A bad migration or a bad write: restore
+  or branch from a time inside the window.
+- **A nightly dump off Neon**: `chord-backup.timer` (02:30 UTC, up to 15 min
+  later) runs `/opt/chord/bin/backup-db.sh` as root: `pg_dump --format=custom`
+  of `DATABASE_URL` (direct host, not the pooler), checked with
+  `pg_restore --list`, uploaded to the private R2 bucket `chord-backups` as
+  `db/<UTC stamp>.dump` (with `db/<UTC stamp>.hocuspocus.tar.gz` when that folder
+  holds files), each size read back. The database password reaches pg_dump as
+  `PGPASSWORD`, never on its command line. The bucket expires objects
+  after 14 days. Check the last run: `systemctl status chord-backup.service`,
+  `journalctl -u chord-backup.service -n 20`.
+
+**The key file.** `/etc/chord/backup.env` (root:root 600) holds
+`R2_ACCOUNT_ID`, `R2_BACKUP_BUCKET`, `R2_BACKUP_KEY_ID`, `R2_BACKUP_SECRET`: an
+R2 key limited to object read/write on `chord-backups`. The operator copies it
+from their machine without printing it, for example
+`scp ~/.chord-backup.env root@<host>:/etc/chord/backup.env`, then re-runs
+bootstrap.sh (which sets its mode). bootstrap.sh says when it is missing.
+
+**Restore drill** (run after any change to the backup, and before trusting it):
+
+1. Download the newest `db/*.dump` with the same key (any S3 client, endpoint
+   `https://<account>.r2.cloudflarestorage.com`).
+2. Create a throwaway Neon branch with an empty database and restore into it:
+   `pg_restore --no-owner --no-privileges --dbname=<branch direct URL> <file>`.
+3. Compare `select count(*)` of every table in `public` between the branch and
+   production; they match up to writes made since the dump.
+4. Delete the branch.
+
+The last drill's result is in `.command-center/proofs/devstation-mg6u.6/`
+(harness repo).
