@@ -70,6 +70,35 @@ jobs:
           path: screenshots/vitest
           if-no-files-found: ignore
 
+  # Mutation testing of the PR's changed lines (Stryker, scripts/mutation/run.mjs), in parallel with
+  # the other jobs: it moved here from the laptop's gate verify (the fast path, devstation-2dgv.132).
+  # It fails below the threshold harness.json mutation.threshold sets for the gate (50).
+  mutation:
+    name: mutation (Linux)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Git identity for suites that commit in temporary repositories
+        run: |
+          git config --global user.name "chord-ci"
+          git config --global user.email "ci@chord.invalid"
+      - name: Mutants of the changed lines
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          pnpm run build:protocol
+          pnpm run test:mutation --changed "$BASE" --break 50
+
   windows-build:
     name: build (Windows)
     runs-on: windows-2025
