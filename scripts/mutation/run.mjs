@@ -179,8 +179,7 @@ async function main(argv, cwd) {
       stdio: 'inherit',
     });
   const r = stryker();
-  if (r.status !== 0)
-    throw new Refusal(`Stryker exited ${r.status ?? r.signal} without a report at ${reportFile}`);
+  if (r.status !== 0) throw new Refusal(`Stryker exited ${r.status ?? r.signal}`);
   // No test reaches the changed files (allowEmpty): Stryker ends without a report. That is
   // untested code, so its mutants are listed through the command runner, which runs no test, and
   // each reads as not covered.
@@ -207,27 +206,47 @@ async function main(argv, cwd) {
   if (uncovered)
     for (const { mutants } of Object.values(report.files))
       for (const m of mutants) if (m.status === 'Survived') m.status = 'NoCoverage';
-  const { killed, total, survivors, errors, unmeasured } = judge(report, ranges);
-  for (const u of [...errors, ...unmeasured]) console.log(u);
-  if (errors.length)
-    throw new Refusal(
-      `${errors.length} mutants on the changed lines ended in a runtime error (above): the tests could not judge them`
-    );
-  if (total === 0) {
-    console.log('mutation: nothing to mutate (Stryker found no mutant on the changed lines)');
-    return 0;
-  }
-  writeAtomic(join(dirname(reportFile), 'survivors.txt'), survivors.map((s) => `${s}\n`).join(''));
-  for (const s of survivors) console.log(s);
-  console.log(
-    `mutation: score ${Math.floor((killed * 100) / total)}% (${killed} of ${total} killed), break ${a.break}%`
+  const judged = judge(report, ranges);
+  writeAtomic(
+    join(dirname(reportFile), 'survivors.txt'),
+    judged.survivors.map((s) => `${s}\n`).join('')
   );
+  const { code, lines } = decide(judged, a.break);
+  for (const l of lines) (code === 2 ? console.error : console.log)(l);
   console.log(`mutation: report ${reportFile}`);
-  if (killed * 100 >= a.break * total) return 0;
-  console.log(
+  return code;
+}
+
+/** The exit code and the lines to print for a judged report: 2 when a mutant on the changed
+ *  lines ended in a runtime error (the tests could not judge it), 0 with nothing to mutate or at
+ *  or above the break, else 1. */
+export function decide({ killed, total, survivors, errors, unmeasured }, breakAt) {
+  const lines = [...errors, ...unmeasured];
+  if (errors.length)
+    return {
+      code: 2,
+      lines: [
+        ...lines,
+        `mutation: ${errors.length} mutants on the changed lines ended in a runtime error (above): the tests could not judge them`,
+      ],
+    };
+  if (total === 0)
+    return {
+      code: 0,
+      lines: [
+        ...lines,
+        'mutation: nothing to mutate (Stryker found no mutant on the changed lines)',
+      ],
+    };
+  lines.push(
+    ...survivors,
+    `mutation: score ${Math.floor((killed * 100) / total)}% (${killed} of ${total} killed), break ${breakAt}%`
+  );
+  if (killed * 100 >= breakAt * total) return { code: 0, lines };
+  lines.push(
     'mutation: below the break: strengthen the tests that should kill each survivor above, then the code if it is still below'
   );
-  return 1;
+  return { code: 1, lines };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
-import { judge } from './mutation/run.mjs';
+import { decide, judge } from './mutation/run.mjs';
 
 /**
  * devstation-2dgv.115: `pnpm run test:mutation --changed <base> --break <score>` is gate verify's
@@ -150,6 +150,43 @@ describe('test:mutation ranges (2dgv.115)', () => {
     const j = judge(report, ['src/a.ts:1-3']);
     expect(j).toMatchObject({ killed: 1, total: 1, survivors: [] });
     expect(j.errors).toEqual(['error src/a.ts:2 B: x']);
+  });
+
+  // PR #55 review: a runtime error on the changed lines fails the run (exit 2), naming it.
+  it('fails the run with exit 2 when a mutant on the changed lines ended in a runtime error', () => {
+    const judged = {
+      killed: 3,
+      total: 3,
+      survivors: [],
+      errors: ['error src/a.ts:2 B: x'],
+      unmeasured: [],
+    };
+    const { code, lines: out } = decide(judged, 50);
+    expect(code).toBe(2);
+    expect(out[0]).toBe('error src/a.ts:2 B: x');
+    expect(out.at(-1)).toContain('1 mutants on the changed lines ended in a runtime error');
+    expect(decide({ ...judged, errors: [] }, 50).code).toBe(0);
+  });
+
+  // PR #55 review: a mutant outside this run's ranges is not this change's: it takes no part.
+  it('leaves a mutant outside the ranges out of the score', () => {
+    const at = (line: number, status: string) => ({
+      status,
+      mutatorName: 'A',
+      replacement: 'x',
+      location: { start: { line } },
+    });
+    const report = {
+      files: {
+        'src/a.ts': { mutants: [at(2, 'Survived'), at(9, 'Killed')] },
+        'src/b.ts': { mutants: [at(2, 'Killed')] },
+      },
+    };
+    expect(judge(report, ['src/a.ts:1-3'])).toMatchObject({
+      killed: 0,
+      total: 1,
+      survivors: ['survived src/a.ts:2 A: x'],
+    });
   });
 });
 
