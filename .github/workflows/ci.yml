@@ -1,4 +1,4 @@
-# Linux runs the full gate (lint, typecheck, test); Windows only proves the
+# Linux runs the full gate (lint, typecheck, test, in parallel jobs); Windows only proves the
 # app still builds there (electron-vite, no packaging), since a Windows
 # runner is slower and costs more minutes.
 # Every job names its runner image (devstation-0ttv): ubuntu-latest moved to 26.04, where the
@@ -27,8 +27,44 @@ env:
   CI: '1'
 
 jobs:
-  linux:
-    name: lint, typecheck, test (Linux)
+  # The Linux gate runs as four parallel jobs (the fast path, devstation-2dgv.132): lint, typecheck,
+  # the node test projects and the browser project, each on its own runner. The required check
+  # keeps its name ('lint, typecheck, test (Linux)', the main ruleset's and merge.required_checks'):
+  # the `linux` job below passes only when all four passed.
+  lint:
+    name: lint (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run lint
+        env:
+          # eslint's typed linting passes at 2 GB and runs out at 1.5 GB; Node's default old
+          # space on the runner is about 2 GB, so on the default the step flips.
+          NODE_OPTIONS: --max-old-space-size=4096
+
+  typecheck:
+    name: typecheck (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run typecheck
+
+  test-node:
+    name: test node projects (Linux)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -43,25 +79,39 @@ jobs:
         run: |
           git config --global user.name "chord-ci"
           git config --global user.email "ci@chord.invalid"
-      - name: Chromium for the vitest browser project
-        run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm run lint
-        env:
-          # eslint's typed linting passes at 2 GB and runs out at 1.5 GB; Node's default old
-          # space on the runner is about 2 GB, so on the default the step flips.
-          NODE_OPTIONS: --max-old-space-size=4096
-      - run: pnpm run typecheck
       - name: Test
-        # Every vitest project except `node-codex`: those suites drive the
-        # installed, logged-in `codex app-server`, which CI does not have.
+        # Every node vitest project except `node-codex`: those suites drive the installed,
+        # logged-in `codex app-server`, which CI does not have.
         run: |
           pnpm run build:protocol
           pnpm exec vitest run \
             --project node \
             --project node-lane-runs \
             --project node-solo \
-            --project server \
-            --project browser
+            --project server
+
+  test-browser:
+    name: test browser project (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Git identity for suites that commit in temporary repositories
+        run: |
+          git config --global user.name "chord-ci"
+          git config --global user.email "ci@chord.invalid"
+      - name: Chromium for the vitest browser project
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Test
+        run: |
+          pnpm run build:protocol
+          pnpm exec vitest run --project browser
       - name: Failing browser-test screenshots
         if: failure()
         uses: actions/upload-artifact@v4
@@ -69,6 +119,20 @@ jobs:
           name: vitest-screenshots
           path: screenshots/vitest
           if-no-files-found: ignore
+
+  linux:
+    name: lint, typecheck, test (Linux)
+    needs: [lint, typecheck, test-node, test-browser]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every Linux gate job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "lint, typecheck, test-node, test-browser: $RESULTS"
+          for r in $RESULTS; do [ "$r" = success ] || exit 1; done
 
   # Mutation testing of the PR's changed lines (Stryker, scripts/mutation/run.mjs), in parallel with
   # the other jobs: it moved here from the laptop's gate verify (the fast path, devstation-2dgv.132).
