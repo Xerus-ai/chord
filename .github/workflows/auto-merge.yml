@@ -1,15 +1,18 @@
-# GitHub merges a low-risk PR by itself (devstation-4x42.57). Two commit statuses on a PR head
-# decide it with the checks: `risk-tier` (low, or high: <why>), which the harness posts, and
+# GitHub merges a low- or high-risk PR by itself (devstation-4x42.57, 2dgv.114). Three commit
+# statuses on a PR head decide it with the checks: `risk-tier` (low, high: <why> or critical: <why>)
+# and `harness-verdict` (verify-run.py's verdict, devstation-2dgv.131), which the harness posts, and
 # `verifier` (the fresh-context review's verdict, which the main ruleset requires), which the
 # chord-verifier App posts from verifier.yml (devstation-4x42.248). When a status arrives or CI
 # completes, scripts/auto-merge.mjs decides from the PR, its files, the head's statuses with their
-# creators and its check runs. `verifier` and `permit` count only from chord-verifier[bot]: the
-# agents' token can post any context, so the same context from another identity is absent.
+# creators and its check runs. `verifier` counts only from chord-verifier[bot], and a success of
+# `harness-verdict` only from the creator .github/risk-tiers.json harness_verdict names: the
+# agents' token can post any context, so the same context from another identity is absent; a
+# failed `harness-verdict` from anyone blocks the head.
 # The tier is not taken on trust: the script computes it again from the PR's changed files and
 # lines against .github/risk-tiers.json, both as they are on the default branch, and the stricter
-# tier wins; a file list GitHub cuts short or cannot give is high. A low-tier PR with every check
-# green and an APPROVE verdict gets auto-merge, so GitHub merges it once the ruleset is satisfied;
-# a high-tier PR waits for the permit agent's `permit` status; a red check or a failed verdict
+# tier wins; a file list GitHub cuts short or cannot give is critical. A low or high PR with every
+# check green and both verdicts APPROVE gets auto-merge, so GitHub merges it once the ruleset is
+# satisfied; a critical PR waits for the user; a red check or a failed verdict
 # turns auto-merge off. A new push turns it off too, so every head is decided again on its own
 # statuses. status, workflow_run and pull_request_target run this file and the script as they are
 # on the default branch: no PR code runs with this token. Needs the repository's "Allow auto-merge".
