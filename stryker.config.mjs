@@ -11,6 +11,12 @@ export default {
   testRunner: 'vitest',
   vitest: { configFile: 'vitest.config.ts', related: true },
   coverageAnalysis: 'perTest',
+  // One runner: the app's suites hold fixed ports (the browser stand-in at 63410, the lane-run
+  // block at 50000), so a second runner's setup collides and its mutants read as errors or kills.
+  concurrency: 1,
+  // No test reaching the change (a types-only file, untested code) is a result, not a crash: the
+  // mutants then read as not covered.
+  allowEmpty: true,
   reporters: ['json', 'clear-text'],
   jsonReporter: { fileName: 'reports/mutation/mutation.json' },
   tempDirName: '.stryker-tmp',

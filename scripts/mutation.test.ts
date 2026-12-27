@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
+import { judge } from './mutation/run.mjs';
 
 /**
  * devstation-2dgv.115: `pnpm run test:mutation --changed <base> --break <score>` is gate verify's
@@ -133,6 +134,23 @@ describe('test:mutation ranges (2dgv.115)', () => {
     expect(r.status).toBe(2);
     expect(r.stderr).toContain('--break');
   });
+
+  // PR #53 review: a mutant whose runner failed is no verdict on the tests. It is reported and
+  // left out of the score, never silently dropped.
+  it('reports a mutant that ended in a runtime error and leaves it out of the score', () => {
+    const at = (line: number, status: string, mutatorName: string) => ({
+      status,
+      mutatorName,
+      replacement: 'x',
+      location: { start: { line } },
+    });
+    const report = {
+      files: { 'src/a.ts': { mutants: [at(2, 'Killed', 'A'), at(2, 'RuntimeError', 'B')] } },
+    };
+    const j = judge(report, ['src/a.ts:1-3']);
+    expect(j).toMatchObject({ killed: 1, total: 1, survivors: [] });
+    expect(j.errors).toEqual(['error src/a.ts:2 B: x']);
+  });
 });
 
 // A toy project linked to the app's packages, mutated through the app's stryker.config.mjs. The
@@ -211,5 +229,35 @@ describe('test:mutation break (2dgv.115)', () => {
     const r = run(dir, '--changed', 'HEAD', '--break', '50');
     expect(r.status, r.stdout + r.stderr).toBe(0);
     expect(r.stdout).toMatch(/^mutation: score 100% \((\d+) of \1 killed\), break 50%$/m);
+  }, 840_000);
+
+  // PR #53 review: Stryker's runners share the machine's ports. A global setup that holds one
+  // fixed port, as the app's browser stand-in does, must not collide between runners.
+  it('runs the tests of one mutant at a time, so a fixed-port global setup never collides', () => {
+    const port = 40_000 + Math.floor(Math.random() * 20_000);
+    const dir = toy(STRONG);
+    put(dir, {
+      'vitest.config.ts':
+        "import { defineConfig } from 'vitest/config';\n\nexport default defineConfig({ test: { include: ['src/**/*.test.ts'], globalSetup: ['global-setup.ts'] } });\n",
+      'global-setup.ts': `import { createServer } from 'node:net';\n\nexport default async function () {\n  const server = createServer();\n  await new Promise<void>((resolve, reject) => {\n    server.once('error', reject);\n    server.listen(${port}, '127.0.0.1', () => resolve());\n  });\n  return () => new Promise<void>((resolve) => server.close(() => resolve()));\n}\n`,
+    });
+    const r = run(dir, '--changed', 'HEAD', '--break', '50');
+    expect(r.status, r.stdout + r.stderr).toBe(0);
+    expect(r.stdout).toMatch(/^mutation: score 100% \((\d+) of \1 killed\), break 50%$/m);
+    expect(r.stdout).not.toMatch(/^error /m);
+  }, 840_000);
+
+  // PR #53 review: a change no test reaches is untested code, not a crash: its mutants are listed
+  // as not covered and the score is 0.
+  it('lists the mutants of a change no test reaches as not covered', () => {
+    const dir = toy(STRONG);
+    put(dir, {
+      'src/calc.ts': CLAMP,
+      'src/lonely.ts': 'export function lonely(x: number): boolean {\n  return x > 1;\n}\n',
+    });
+    const r = run(dir, '--changed', 'HEAD', '--break', '50');
+    expect(r.status, r.stdout + r.stderr).toBe(1);
+    expect(r.stdout).toMatch(/^survived \(no coverage\) src\/lonely\.ts:2 /m);
+    expect(r.stdout).toMatch(/^mutation: score 0% \(0 of \d+ killed\), break 50%$/m);
   }, 840_000);
 });

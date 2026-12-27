@@ -26,6 +26,8 @@ const TEST =
 const HUNK = /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/;
 const KILLED = new Set(['Killed', 'Timeout']);
 const ALIVE = new Set(['Survived', 'NoCoverage']);
+// Not a verdict on the tests: the runner failed (RuntimeError) or the mutant was not run.
+const UNMEASURED = new Set(['RuntimeError', 'CompileError', 'Ignored', 'Pending']);
 
 class Refusal extends Error {}
 
@@ -117,22 +119,30 @@ export function judge(report, ranges) {
   const within = byFile(ranges);
   let killed = 0;
   const survivors = [];
+  const errors = [];
+  const unmeasured = [];
   for (const [name, { mutants }] of Object.entries(report.files)) {
     const file = name.split('\\').join('/');
     for (const m of mutants) {
       const line = m.location.start.line;
       if (!(within[file] ?? []).some(([a, b]) => line >= a && line <= b)) continue;
+      const shown = `${file}:${line} ${m.mutatorName}: ${String(m.replacement).split(/\s+/).join(' ')}`;
+      if (m.status === 'RuntimeError') errors.push(`error ${shown}`);
+      else if (UNMEASURED.has(m.status)) unmeasured.push(`not measured (${m.status}) ${shown}`);
       if (KILLED.has(m.status)) killed++;
       else if (ALIVE.has(m.status)) {
         const tag = m.status === 'NoCoverage' ? 'survived (no coverage)' : 'survived';
-        const where = `${file.split('\\').join('/')}:${m.location.start.line}`;
-        survivors.push(
-          `${tag} ${where} ${m.mutatorName}: ${String(m.replacement).split(/\s+/).join(' ')}`
-        );
+        survivors.push(`${tag} ${shown}`);
       }
     }
   }
-  return { killed, total: killed + survivors.length, survivors: survivors.sort() };
+  return {
+    killed,
+    total: killed + survivors.length,
+    survivors: survivors.sort(),
+    errors: errors.sort(),
+    unmeasured: unmeasured.sort(),
+  };
 }
 
 function writeAtomic(file, text) {
@@ -163,13 +173,46 @@ async function main(argv, cwd) {
   );
   const bin = join(dirname(core), JSON.parse(readFileSync(core, 'utf8')).bin.stryker);
   console.log(`mutation: ${ranges.length} changed ranges since ${a.changed}`);
-  const r = spawnSync(process.execPath, [bin, 'run', configFile, '--mutate', ranges.join(',')], {
-    cwd,
-    stdio: 'inherit',
-  });
-  if (r.status !== 0 || !existsSync(reportFile))
+  const stryker = (...extra) =>
+    spawnSync(process.execPath, [bin, 'run', configFile, '--mutate', ranges.join(','), ...extra], {
+      cwd,
+      stdio: 'inherit',
+    });
+  const r = stryker();
+  if (r.status !== 0)
     throw new Refusal(`Stryker exited ${r.status ?? r.signal} without a report at ${reportFile}`);
-  const { killed, total, survivors } = judge(JSON.parse(readFileSync(reportFile, 'utf8')), ranges);
+  // No test reaches the changed files (allowEmpty): Stryker ends without a report. That is
+  // untested code, so its mutants are listed through the command runner, which runs no test, and
+  // each reads as not covered.
+  let uncovered = false;
+  if (!existsSync(reportFile)) {
+    console.log(
+      'mutation: no test reaches the changed lines: listing their mutants as not covered'
+    );
+    const none = stryker(
+      '--testRunner',
+      'command',
+      '--commandRunner.command',
+      'node -e 0',
+      '--coverageAnalysis',
+      'off'
+    );
+    if (none.status !== 0 || !existsSync(reportFile))
+      throw new Refusal(
+        `Stryker exited ${none.status ?? none.signal} without a report at ${reportFile}`
+      );
+    uncovered = true;
+  }
+  const report = JSON.parse(readFileSync(reportFile, 'utf8'));
+  if (uncovered)
+    for (const { mutants } of Object.values(report.files))
+      for (const m of mutants) if (m.status === 'Survived') m.status = 'NoCoverage';
+  const { killed, total, survivors, errors, unmeasured } = judge(report, ranges);
+  for (const u of [...errors, ...unmeasured]) console.log(u);
+  if (errors.length)
+    throw new Refusal(
+      `${errors.length} mutants on the changed lines ended in a runtime error (above): the tests could not judge them`
+    );
   if (total === 0) {
     console.log('mutation: nothing to mutate (Stryker found no mutant on the changed lines)');
     return 0;
