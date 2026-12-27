@@ -146,6 +146,11 @@ describe('test:mutation break (2dgv.115)', () => {
     "import { expect, it } from 'vitest';\nimport { isSmall } from './calc';\n\nit('runs', () => {\n  isSmall(2);\n  expect(true).toBe(true);\n});\n";
   const STRONG =
     "import { expect, it } from 'vitest';\nimport { isSmall } from './calc';\n\nit('draws the line at 3', () => {\n  expect(isSmall(3)).toBe(true);\n  expect(isSmall(4)).toBe(false);\n});\n";
+  const VIA_HELPER =
+    "import { it } from 'vitest';\nimport { check } from '../test-support/check';\nimport { isSmall } from './calc';\n\nit('draws the line at 3', () => {\n  check(isSmall);\n});\n";
+  const WEAK_CHECK = 'export function check(f: (x: number) => boolean): void {\n  f(2);\n}\n';
+  const STRONG_CHECK =
+    "import { expect } from 'vitest';\n\nexport function check(f: (x: number) => boolean): void {\n  expect(f(3)).toBe(true);\n  expect(f(4)).toBe(false);\n}\n";
   const toy = (test: string) => {
     const dir = repo({
       'package.json': '{ "name": "toy", "private": true, "type": "module" }\n',
@@ -177,4 +182,34 @@ describe('test:mutation break (2dgv.115)', () => {
     expect(r.stdout).toMatch(/^mutation: score 100% \((\d+) of \1 killed\), break 50%$/m);
     expect(r.stdout).not.toMatch(/^survived/m);
   }, 420_000);
+
+  // PR #53 review: a second run in one repo must score this run's lines only. isSmall lands, then
+  // only clamp changes, which the strong test never calls: its mutants survive and nothing of
+  // the first run's kills may count.
+  it('scores only the lines this run changed, on a second run in one repo', () => {
+    const dir = toy(STRONG);
+    expect(run(dir, '--changed', 'HEAD', '--break', '50').status).toBe(0);
+    git(dir, 'commit', '-q', '-am', 'isSmall lands');
+    put(dir, {
+      'src/calc.ts': (CLAMP + IS_SMALL).replace(
+        'if (x < low) return low;',
+        'if (x <= low) return low;'
+      ),
+    });
+    const r = run(dir, '--changed', 'HEAD', '--break', '50');
+    expect(r.status, r.stdout + r.stderr).toBe(1);
+    expect(r.stdout).toMatch(/^mutation: score 0% \(0 of \d+ killed\), break 50%$/m);
+    expect(r.stdout).not.toMatch(/^survived( \(no coverage\))? src\/calc\.ts:8 /m);
+  }, 840_000);
+
+  // PR #53 review: a test helper strengthened between two runs is seen on the second.
+  it('sees a test helper edited between two runs in one repo', () => {
+    const dir = toy(VIA_HELPER);
+    put(dir, { 'test-support/check.ts': WEAK_CHECK });
+    expect(run(dir, '--changed', 'HEAD', '--break', '50').status).toBe(1);
+    put(dir, { 'test-support/check.ts': STRONG_CHECK });
+    const r = run(dir, '--changed', 'HEAD', '--break', '50');
+    expect(r.status, r.stdout + r.stderr).toBe(0);
+    expect(r.stdout).toMatch(/^mutation: score 100% \((\d+) of \1 killed\), break 50%$/m);
+  }, 840_000);
 });

@@ -19,7 +19,7 @@ pids
 # Coverage directory used by tools like istanbul
 coverage/
 
-# Mutation testing (stryker.config.mjs): reports, the incremental file and the sandbox
+# Mutation testing (stryker.config.mjs): its reports and sandbox
 reports/mutation/
 .stryker-tmp/
 

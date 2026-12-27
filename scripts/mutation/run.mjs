@@ -102,12 +102,26 @@ function parse(argv) {
   return { ...a, break: score };
 }
 
-/** Score, survivors and counts of a Stryker JSON report. */
-export function judge(report) {
+/** {file: [[a, b]]} of `file:a-b` ranges. */
+function byFile(ranges) {
+  const out = {};
+  for (const r of ranges) {
+    const m = /^(.*):(\d+)-(\d+)$/.exec(r);
+    (out[m[1]] ??= []).push([Number(m[2]), Number(m[3])]);
+  }
+  return out;
+}
+
+/** Score, survivors and counts of a Stryker JSON report, over the mutants inside ranges only. */
+export function judge(report, ranges) {
+  const within = byFile(ranges);
   let killed = 0;
   const survivors = [];
-  for (const [file, { mutants }] of Object.entries(report.files)) {
+  for (const [name, { mutants }] of Object.entries(report.files)) {
+    const file = name.split('\\').join('/');
     for (const m of mutants) {
+      const line = m.location.start.line;
+      if (!(within[file] ?? []).some(([a, b]) => line >= a && line <= b)) continue;
       if (KILLED.has(m.status)) killed++;
       else if (ALIVE.has(m.status)) {
         const tag = m.status === 'NoCoverage' ? 'survived (no coverage)' : 'survived';
@@ -155,7 +169,7 @@ async function main(argv, cwd) {
   });
   if (r.status !== 0 || !existsSync(reportFile))
     throw new Refusal(`Stryker exited ${r.status ?? r.signal} without a report at ${reportFile}`);
-  const { killed, total, survivors } = judge(JSON.parse(readFileSync(reportFile, 'utf8')));
+  const { killed, total, survivors } = judge(JSON.parse(readFileSync(reportFile, 'utf8')), ranges);
   if (total === 0) {
     console.log('mutation: nothing to mutate (Stryker found no mutant on the changed lines)');
     return 0;
