@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
+import { decide, judge } from './mutation/run.mjs';
 
 /**
  * devstation-2dgv.115: `pnpm run test:mutation --changed <base> --break <score>` is gate verify's
@@ -133,6 +134,60 @@ describe('test:mutation ranges (2dgv.115)', () => {
     expect(r.status).toBe(2);
     expect(r.stderr).toContain('--break');
   });
+
+  // PR #53 review: a mutant whose runner failed is no verdict on the tests. It is reported and
+  // left out of the score, never silently dropped.
+  it('reports a mutant that ended in a runtime error and leaves it out of the score', () => {
+    const at = (line: number, status: string, mutatorName: string) => ({
+      status,
+      mutatorName,
+      replacement: 'x',
+      location: { start: { line } },
+    });
+    const report = {
+      files: { 'src/a.ts': { mutants: [at(2, 'Killed', 'A'), at(2, 'RuntimeError', 'B')] } },
+    };
+    const j = judge(report, ['src/a.ts:1-3']);
+    expect(j).toMatchObject({ killed: 1, total: 1, survivors: [] });
+    expect(j.errors).toEqual(['error src/a.ts:2 B: x']);
+  });
+
+  // PR #55 review: a runtime error on the changed lines fails the run (exit 2), naming it.
+  it('fails the run with exit 2 when a mutant on the changed lines ended in a runtime error', () => {
+    const judged = {
+      killed: 3,
+      total: 3,
+      survivors: [],
+      errors: ['error src/a.ts:2 B: x'],
+      unmeasured: [],
+    };
+    const { code, lines: out } = decide(judged, 50);
+    expect(code).toBe(2);
+    expect(out[0]).toBe('error src/a.ts:2 B: x');
+    expect(out.at(-1)).toContain('1 mutants on the changed lines ended in a runtime error');
+    expect(decide({ ...judged, errors: [] }, 50).code).toBe(0);
+  });
+
+  // PR #55 review: a mutant outside this run's ranges is not this change's: it takes no part.
+  it('leaves a mutant outside the ranges out of the score', () => {
+    const at = (line: number, status: string) => ({
+      status,
+      mutatorName: 'A',
+      replacement: 'x',
+      location: { start: { line } },
+    });
+    const report = {
+      files: {
+        'src/a.ts': { mutants: [at(2, 'Survived'), at(9, 'Killed')] },
+        'src/b.ts': { mutants: [at(2, 'Killed')] },
+      },
+    };
+    expect(judge(report, ['src/a.ts:1-3'])).toMatchObject({
+      killed: 0,
+      total: 1,
+      survivors: ['survived src/a.ts:2 A: x'],
+    });
+  });
 });
 
 // A toy project linked to the app's packages, mutated through the app's stryker.config.mjs. The
@@ -146,6 +201,11 @@ describe('test:mutation break (2dgv.115)', () => {
     "import { expect, it } from 'vitest';\nimport { isSmall } from './calc';\n\nit('runs', () => {\n  isSmall(2);\n  expect(true).toBe(true);\n});\n";
   const STRONG =
     "import { expect, it } from 'vitest';\nimport { isSmall } from './calc';\n\nit('draws the line at 3', () => {\n  expect(isSmall(3)).toBe(true);\n  expect(isSmall(4)).toBe(false);\n});\n";
+  const VIA_HELPER =
+    "import { it } from 'vitest';\nimport { check } from '../test-support/check';\nimport { isSmall } from './calc';\n\nit('draws the line at 3', () => {\n  check(isSmall);\n});\n";
+  const WEAK_CHECK = 'export function check(f: (x: number) => boolean): void {\n  f(2);\n}\n';
+  const STRONG_CHECK =
+    "import { expect } from 'vitest';\n\nexport function check(f: (x: number) => boolean): void {\n  expect(f(3)).toBe(true);\n  expect(f(4)).toBe(false);\n}\n";
   const toy = (test: string) => {
     const dir = repo({
       'package.json': '{ "name": "toy", "private": true, "type": "module" }\n',
@@ -177,4 +237,64 @@ describe('test:mutation break (2dgv.115)', () => {
     expect(r.stdout).toMatch(/^mutation: score 100% \((\d+) of \1 killed\), break 50%$/m);
     expect(r.stdout).not.toMatch(/^survived/m);
   }, 420_000);
+
+  // PR #53 review: a second run in one repo must score this run's lines only. isSmall lands, then
+  // only clamp changes, which the strong test never calls: its mutants survive and nothing of
+  // the first run's kills may count.
+  it('scores only the lines this run changed, on a second run in one repo', () => {
+    const dir = toy(STRONG);
+    expect(run(dir, '--changed', 'HEAD', '--break', '50').status).toBe(0);
+    git(dir, 'commit', '-q', '-am', 'isSmall lands');
+    put(dir, {
+      'src/calc.ts': (CLAMP + IS_SMALL).replace(
+        'if (x < low) return low;',
+        'if (x <= low) return low;'
+      ),
+    });
+    const r = run(dir, '--changed', 'HEAD', '--break', '50');
+    expect(r.status, r.stdout + r.stderr).toBe(1);
+    expect(r.stdout).toMatch(/^mutation: score 0% \(0 of \d+ killed\), break 50%$/m);
+    expect(r.stdout).not.toMatch(/^survived( \(no coverage\))? src\/calc\.ts:8 /m);
+  }, 840_000);
+
+  // PR #53 review: a test helper strengthened between two runs is seen on the second.
+  it('sees a test helper edited between two runs in one repo', () => {
+    const dir = toy(VIA_HELPER);
+    put(dir, { 'test-support/check.ts': WEAK_CHECK });
+    expect(run(dir, '--changed', 'HEAD', '--break', '50').status).toBe(1);
+    put(dir, { 'test-support/check.ts': STRONG_CHECK });
+    const r = run(dir, '--changed', 'HEAD', '--break', '50');
+    expect(r.status, r.stdout + r.stderr).toBe(0);
+    expect(r.stdout).toMatch(/^mutation: score 100% \((\d+) of \1 killed\), break 50%$/m);
+  }, 840_000);
+
+  // PR #53 review: Stryker's runners share the machine's ports. A global setup that holds one
+  // fixed port, as the app's browser stand-in does, must not collide between runners.
+  it('runs the tests of one mutant at a time, so a fixed-port global setup never collides', () => {
+    const port = 40_000 + Math.floor(Math.random() * 20_000);
+    const dir = toy(STRONG);
+    put(dir, {
+      'vitest.config.ts':
+        "import { defineConfig } from 'vitest/config';\n\nexport default defineConfig({ test: { include: ['src/**/*.test.ts'], globalSetup: ['global-setup.ts'] } });\n",
+      'global-setup.ts': `import { createServer } from 'node:net';\n\nexport default async function () {\n  const server = createServer();\n  await new Promise<void>((resolve, reject) => {\n    server.once('error', reject);\n    server.listen(${port}, '127.0.0.1', () => resolve());\n  });\n  return () => new Promise<void>((resolve) => server.close(() => resolve()));\n}\n`,
+    });
+    const r = run(dir, '--changed', 'HEAD', '--break', '50');
+    expect(r.status, r.stdout + r.stderr).toBe(0);
+    expect(r.stdout).toMatch(/^mutation: score 100% \((\d+) of \1 killed\), break 50%$/m);
+    expect(r.stdout).not.toMatch(/^error /m);
+  }, 840_000);
+
+  // PR #53 review: a change no test reaches is untested code, not a crash: its mutants are listed
+  // as not covered and the score is 0.
+  it('lists the mutants of a change no test reaches as not covered', () => {
+    const dir = toy(STRONG);
+    put(dir, {
+      'src/calc.ts': CLAMP,
+      'src/lonely.ts': 'export function lonely(x: number): boolean {\n  return x > 1;\n}\n',
+    });
+    const r = run(dir, '--changed', 'HEAD', '--break', '50');
+    expect(r.status, r.stdout + r.stderr).toBe(1);
+    expect(r.stdout).toMatch(/^survived \(no coverage\) src\/lonely\.ts:2 /m);
+    expect(r.stdout).toMatch(/^mutation: score 0% \(0 of \d+ killed\), break 50%$/m);
+  }, 840_000);
 });
