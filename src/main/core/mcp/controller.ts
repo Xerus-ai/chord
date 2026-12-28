@@ -4,6 +4,7 @@ import { createRPCController } from '@shared/ipc/rpc';
 import type { McpProvidersResponse, McpServer } from '@shared/mcp/types';
 import { localDependencyManager } from '@main/core/dependencies/dependency-manager';
 import { log } from '@main/lib/logger';
+import { mcpArgSchemas } from './controller-args';
 import { mcpService } from './services/McpService';
 import { agentSupportsHttp, getAllMcpAgentIds } from './utils/config-paths';
 
@@ -20,7 +21,7 @@ function mapProviders(agentIds: string[]): McpProvidersResponse[] {
   });
 }
 
-export const mcpController = createRPCController({
+const handlers = {
   loadAll: async () => {
     try {
       const data = await mcpService.loadAll();
@@ -69,4 +70,6 @@ export const mcpController = createRPCController({
       return { success: false, error: error instanceof Error ? error.message : String(error) };
     }
   },
-});
+};
+
+export const mcpController = createRPCController(handlers, mcpArgSchemas);

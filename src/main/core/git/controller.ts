@@ -5,9 +5,10 @@ import { TooManyFilesChangedError } from '@main/core/git/impl/status-parser';
 import { resolveWorkspace } from '@main/core/projects/utils';
 import { log } from '@main/lib/logger';
 import { capture } from '@main/lib/telemetry';
+import { gitArgSchemas } from './controller-args';
 import { workingTreeProcedures } from './working-tree-procedures';
 
-export const gitController = createRPCController({
+const handlers = {
   getFullStatus: async (projectId: string, workspaceId: string) => {
     try {
       const env = resolveWorkspace(projectId, workspaceId);
@@ -297,4 +298,6 @@ export const gitController = createRPCController({
       return err({ type: 'git_error' as const, message: String(e) });
     }
   },
-});
+};
+
+export const gitController = createRPCController(handlers, gitArgSchemas);

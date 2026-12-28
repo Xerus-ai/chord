@@ -231,4 +231,18 @@ describe('McpService.loadAll', () => {
     expect(installed[0].transport).toBe('stdio');
     expect(installed[0].providers.sort()).toEqual(['claude', 'cursor']);
   });
+
+  // The form sends env and headers back as loaded, and a save takes text only.
+  it('reads the numbers and booleans of a hand-written config as text', async () => {
+    const local = { command: 'npx', env: { PORT: 3000, DEBUG: false, KEY: 'k' } };
+    const hosted = { type: 'http', url: 'https://example.com', headers: { 'X-Version': 2 } };
+    await fs.writeFile(claudeJson(), JSON.stringify({ mcpServers: { local, hosted } }));
+
+    const { installed } = await service.loadAll();
+
+    expect(installed.map(({ env, headers }) => ({ env, headers }))).toEqual([
+      { env: { PORT: '3000', DEBUG: 'false', KEY: 'k' }, headers: undefined },
+      { env: undefined, headers: { 'X-Version': '2' } },
+    ]);
+  });
 });

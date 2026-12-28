@@ -4,6 +4,7 @@ import { askScriptApproval } from '@main/core/workspaces/ask-script-approval';
 import { log } from '@main/lib/logger';
 import { archiveWorktree } from './archive-worktree';
 import { listArchivedLanes } from './archived-lanes';
+import { worktreesArgSchemas } from './controller-args';
 import { deleteWorktree } from './delete-worktree';
 import { readWorktreeCommittedChanges } from './lane-committed-changes';
 import { readLaneSetupLog, runLaneSetup } from './lane-setup';
@@ -18,7 +19,7 @@ import {
 import { findWorktreeRow } from './worktree-lookup';
 import { resolveWorktreeProjectId } from './worktree-project-id';
 
-export const worktreesController = createRPCController({
+const handlers = {
   list: async (workItemId: string, opts?: { includeArchived?: boolean }) => {
     try {
       return ok({ worktrees: await listWorktrees(workItemId, opts ?? {}) });
@@ -138,4 +139,6 @@ export const worktreesController = createRPCController({
       return err({ type: 'worktree_error' as const, message: String(e) });
     }
   },
-});
+};
+
+export const worktreesController = createRPCController(handlers, worktreesArgSchemas);

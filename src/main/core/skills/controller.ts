@@ -3,8 +3,9 @@ import { getDetectedAgents, listProviderCommands } from '@main/core/skills/agent
 import { skillsService } from '@main/core/skills/SkillsService';
 import { findWorktreeRow, getPrimaryWorktreeRow } from '@main/core/worktrees/worktree-lookup';
 import { log } from '@main/lib/logger';
+import { skillsArgSchemas } from './controller-args';
 
-export const skillsController = createRPCController({
+const handlers = {
   getCatalog: async () => {
     try {
       const catalog = await skillsService.getCatalogIndex();
@@ -97,4 +98,6 @@ export const skillsController = createRPCController({
       return { success: false, error: error instanceof Error ? error.message : String(error) };
     }
   },
-});
+};
+
+export const skillsController = createRPCController(handlers, skillsArgSchemas);

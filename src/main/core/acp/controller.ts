@@ -6,8 +6,9 @@ import { respondToWorkItemPlan } from '@main/core/agent-sessions/respond-to-plan
 import { respondToWorkItemQuestion } from '@main/core/agent-sessions/respond-to-question';
 import { updateArtifactStatus } from '@main/core/artifacts/updateArtifactStatus';
 import { getActiveSession, getActiveSessions } from '@main/core/work-items/active-sessions';
+import { acpArgSchemas } from './controller-args';
 
-export const acpController = createRPCController({
+const handlers = {
   // The owner-click half of the shared answer path (respond-to-permission.ts)
   // — the same fan a delivered permission_response command uses, so the
   // local-resolution tap (stream item + cloud retraction) fires either way.
@@ -79,4 +80,6 @@ export const acpController = createRPCController({
   getSessionStatus: (workItemId: string) => {
     return ok({ active: getActiveSessions(workItemId).some((session) => session.chatHandle) });
   },
-});
+};
+
+export const acpController = createRPCController(handlers, acpArgSchemas);
