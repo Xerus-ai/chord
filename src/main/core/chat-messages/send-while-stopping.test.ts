@@ -10,8 +10,9 @@ import { laneEnvWithPathFirst } from '@main/core/acp/_testing/opencode-shim';
 import { removeDirSync } from '@main/lib/remove-dir-sync';
 
 /**
- * Stop takes a moment: the agent is told to stop, then waited for. A message
- * sent in that moment must reach the agent's next run, not vanish.
+ * Stop takes a moment: the agent is told to stop, then waited for. The sender of
+ * a message in that moment must hear it did not arrive, and sending it again
+ * once the chat has stopped must reach the agent.
  */
 vi.mock('electron', async () => {
   const { electronWithTestKeychain } = await import('@main/core/account/_testing/test-keychain');
@@ -103,14 +104,16 @@ describe('a message sent while its chat is being stopped', () => {
   it.each([
     ['targeted', 'targeted'],
     ['default', undefined],
-  ])('is answered by the next run (%s chat)', async (id, sessionId) => {
+  ])('is refused, and answered when sent again (%s chat)', async (id, sessionId) => {
     const workItemId = await startBusyChat(id);
+    const send = () => sendMessageToAgent({ workItemId, sessionId, content: 'one more thing' });
 
     const stopped = stopSession(id);
-    const sent = await sendMessageToAgent({ workItemId, sessionId, content: 'one more thing' });
+    expect(await send()).toMatchObject({ success: false, error: { type: 'chat_stopping' } });
     await stopped;
+    expect(getActiveSession(id)).toBeUndefined();
 
-    expect(sent).toMatchObject({ success: true });
+    expect(await send()).toMatchObject({ success: true });
     await vi.waitFor(() =>
       expect(answers(workItemId).some((text) => text.includes('one more thing'))).toBe(true)
     );
