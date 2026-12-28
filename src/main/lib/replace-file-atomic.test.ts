@@ -81,4 +81,22 @@ describe('replaceFileIfUnchanged', () => {
     expect((await fs.lstat(link)).isSymbolicLink()).toBe(true);
     expect(await fs.readFile(target, 'utf-8')).toBe('new');
   });
+
+  it.runIf(!isWindows)(
+    'reports the original error when removing the temp file fails too',
+    async () => {
+      // The target's name fits the 255-byte limit; the longer temp name does not, so both the
+      // write and the cleanup of the temp file fail with a real error.
+      const file = path.join(dir, 'x'.repeat(250));
+      await fs.writeFile(file, 'old');
+
+      const error = await replaceFileIfUnchanged(file, 'old', 'new').catch((err: unknown) => err);
+
+      expect(error).toBeInstanceOf(AggregateError);
+      const [cause, cleanup] = (error as AggregateError).errors;
+      expect(cause).toMatchObject({ code: 'ENAMETOOLONG', syscall: 'open' });
+      expect(cleanup).toMatchObject({ code: 'ENAMETOOLONG' });
+      expect(await fs.readFile(file, 'utf-8')).toBe('old');
+    }
+  );
 });

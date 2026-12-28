@@ -49,7 +49,8 @@ async function removeTempFileAfter(cause: unknown, tempPath: string): Promise<vo
   } catch (cleanupError: unknown) {
     throw new AggregateError(
       [cause, cleanupError],
-      `${cause instanceof Error ? cause.message : String(cause)} (and removing ${tempPath} failed)`
+      `${cause instanceof Error ? cause.message : String(cause)} (and removing ${tempPath} failed)`,
+      { cause }
     );
   }
 }
