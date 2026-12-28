@@ -1,5 +1,6 @@
 import * as fs from 'fs/promises';
 import path from 'path';
+import { isDeepStrictEqual } from 'util';
 import * as jsoncParser from 'jsonc-parser';
 import * as toml from 'smol-toml';
 import type { AgentMcpMeta, RawServerEntry, ServerMap } from '@shared/mcp/types';
@@ -137,8 +138,8 @@ export async function updateServers(meta: AgentMcpMeta, change: ServersChange): 
   for (let attempt = 1; attempt <= MAX_UPDATE_ATTEMPTS; attempt++) {
     const raw = await readFileIfExists(meta.configPath);
     const parsed = parseConfig(meta, raw);
-    const { servers: current, others } = locateServers(meta, parsed);
-    const servers = change(current);
+    const located = locateServers(meta, parsed);
+    const servers = change(located.servers);
     if (servers === null) return;
     // A blank existing file is most likely an agent's CLI mid-write (truncate, then write):
     // writing the template over it would lose everything the CLI is about to put back.
@@ -147,8 +148,8 @@ export async function updateServers(meta: AgentMcpMeta, change: ServersChange): 
     }
 
     const content = meta.isToml
-      ? serializeToml(meta, parsed, { ...others, ...servers })
-      : editJson(meta, raw, current, servers);
+      ? serializeToml(meta, parsed, { ...located.others, ...servers })
+      : editJson(meta, raw, located, servers);
     await fs.mkdir(path.dirname(meta.configPath), { recursive: true });
     if (await replaceFileIfUnchanged(meta.configPath, raw, content)) return;
     log.info(`${meta.configPath} changed while updating its MCP servers; re-applying`);
@@ -156,25 +157,40 @@ export async function updateServers(meta: AgentMcpMeta, change: ServersChange): 
   throw new McpConfigConflictError(meta.configPath, MAX_UPDATE_ATTEMPTS);
 }
 
-/** Edits only the entries that changed, so comments and formatting elsewhere survive. */
+/**
+ * Edits only the entries that changed; the rest of the file keeps its comments and formatting.
+ * The edited text is read back before it is returned, so a text edit that broke the file or
+ * did not take effect (duplicate keys) throws instead of being written.
+ */
 function editJson(
   meta: AgentMcpMeta,
   raw: string | undefined,
-  current: ServerMap,
+  { servers: current, others }: LocatedServers,
   servers: ServerMap
 ): string {
   let text = raw ?? JSON.stringify(meta.template, null, 2);
-  const setEntry = (name: string, entry: RawServerEntry | undefined): void => {
-    const edits = jsoncParser.modify(text, [...meta.serversPath, name], entry, {
+  const edit = (keyPath: string[], value: unknown): void => {
+    const edits = jsoncParser.modify(text, keyPath, value, {
       formattingOptions: { insertSpaces: true, tabSize: 2 },
     });
     text = jsoncParser.applyEdits(text, edits);
   };
+  const entries: ConfigObject = { ...others, ...current };
   for (const name of Object.keys(current)) {
-    if (!Object.hasOwn(servers, name)) setEntry(name, undefined);
+    if (Object.hasOwn(servers, name)) continue;
+    delete entries[name];
+    // Removing the only entry leaves a trailing comma behind, so the emptied object is written.
+    if (Object.keys(entries).length === 0) edit(meta.serversPath, {});
+    else edit([...meta.serversPath, name], undefined);
   }
   for (const [name, entry] of Object.entries(servers)) {
-    if (entry !== current[name]) setEntry(name, entry);
+    if (entry !== current[name]) edit([...meta.serversPath, name], entry);
+  }
+
+  const written = locateServers(meta, parseConfig(meta, text)).servers;
+  // Compared as JSON values: an undefined field is not written.
+  if (!isDeepStrictEqual(written, JSON.parse(JSON.stringify(servers)))) {
+    throw new McpConfigParseError(meta.configPath, 'its servers cannot be edited in place');
   }
   return text;
 }

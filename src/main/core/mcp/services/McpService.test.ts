@@ -125,6 +125,31 @@ describe('McpService.saveServer', () => {
     expect(await fs.readdir(home)).toEqual(['.claude.json']);
   });
 
+  it("keeps Codex's own HTTP entry, which Chord cannot write, when the server is edited", async () => {
+    const codexToml = path.join(home, '.codex', 'config.toml');
+    const original = '[mcp_servers.docs]\nurl = "https://example.com/mcp"\n';
+    await fs.mkdir(path.dirname(codexToml));
+    await fs.writeFile(codexToml, original);
+    const [docs] = (await service.loadAll()).installed;
+
+    await service.saveServer({ ...docs, providers: [...docs.providers, 'claude'] });
+
+    expect((await readJson(claudeJson())).mcpServers).toHaveProperty('docs');
+    expect(await fs.readFile(codexToml, 'utf-8')).toBe(original);
+  });
+
+  it('rejects adding an HTTP server to an agent that cannot hold one', async () => {
+    const save = service.saveServer({
+      name: 'docs',
+      transport: 'http',
+      url: 'https://example.com/mcp',
+      providers: ['codex'],
+    });
+
+    await expect(save).rejects.toThrow(/codex/);
+    expect(await fs.readdir(home)).toEqual([]);
+  });
+
   it('rejects an empty or unsafe server name', async () => {
     await expect(service.saveServer(stdioServer('', ['claude']))).rejects.toThrow(
       'Invalid server name'

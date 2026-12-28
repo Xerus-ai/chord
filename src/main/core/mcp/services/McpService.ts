@@ -97,6 +97,11 @@ export class McpService {
         if (!selectedProviders.has(meta.agentId)) return removeEntry(servers, server.name);
         const adaptedEntry = adaptForward(meta.adapter, { [server.name]: raw })[server.name];
         if (!adaptedEntry) {
+          // The agent holds an entry of a kind Chord reads but cannot write: it stays as it is.
+          if (Object.hasOwn(servers, server.name)) {
+            log.warn(`Kept the "${server.name}" MCP entry of ${meta.agentId}: cannot rewrite it`);
+            return null;
+          }
           throw new Error(`The ${meta.adapter} adapter produced no entry for "${server.name}"`);
         }
         return { ...servers, [server.name]: adaptedEntry };
