@@ -32,7 +32,8 @@ import { ProviderSelect } from './ProviderSelect';
 interface McpModalProps extends BaseModalProps {
   mode: McpModalMode;
   providers: McpProvidersResponse[];
-  onSave: (server: McpServer) => Promise<void>;
+  /** `deselected`: the agents the form opened with that the user took off the server. */
+  onSave: (server: McpServer, deselected: string[]) => Promise<void>;
   onRemove?: (serverName: string) => void;
 }
 
@@ -101,7 +102,8 @@ export const McpModal: React.FC<McpModalProps> = ({
           : undefined,
         providers: v.selectedProviders,
       };
-      await onSave(server);
+      const deselected = initial.providers.filter((id) => !v.selectedProviders.includes(id));
+      await onSave(server, deselected);
       onSuccess(server);
     } catch (e) {
       setSaveError(e instanceof Error ? e.message : String(e));

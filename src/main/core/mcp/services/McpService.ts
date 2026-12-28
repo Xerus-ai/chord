@@ -86,7 +86,12 @@ export class McpService {
     });
   }
 
-  async saveServer(server: McpServer): Promise<void> {
+  /**
+   * Write the server to its providers and remove it from the `deselected` agents. Any other agent
+   * keeps its own entry: `loadAll` leaves out an agent it could not read, so an agent missing from
+   * the providers may still have the server.
+   */
+  async saveServer(server: McpServer, deselected: readonly string[] = []): Promise<void> {
     if (!server.name || !/^[\w\-._]+$/.test(server.name)) {
       throw new Error(`Invalid server name: "${server.name}"`);
     }
@@ -101,7 +106,9 @@ export class McpService {
       const selectedProviders = new Set(server.providers);
       const raw = mcpServerToRaw(server);
       return this.updateEachAgent((meta, servers) => {
-        if (!selectedProviders.has(meta.agentId)) return removeEntry(servers, server.name);
+        if (!selectedProviders.has(meta.agentId)) {
+          return deselected.includes(meta.agentId) ? removeEntry(servers, server.name) : null;
+        }
         const adaptedEntry = adaptForward(meta.adapter, { [server.name]: raw })[server.name];
         if (!adaptedEntry) {
           // Chord cannot write this server for the agent. That is fine only when the agent's own

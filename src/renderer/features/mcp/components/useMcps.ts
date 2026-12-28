@@ -47,8 +47,12 @@ export function useMcps() {
   // ── Mutations ────────────────────────────────────────────────────────
 
   const saveMutation = useMutation({
-    mutationFn: async (payload: { server: McpServer; source: 'catalog' | 'custom' | null }) => {
-      const result = await rpc.mcp.saveServer(payload.server);
+    mutationFn: async (payload: {
+      server: McpServer;
+      deselected: string[];
+      source: 'catalog' | 'custom' | null;
+    }) => {
+      const result = await rpc.mcp.saveServer(payload.server, payload.deselected);
       if (!result.success) throw new Error(result.error ?? 'Failed to save server');
     },
     onSuccess: (_, payload) => {
@@ -67,8 +71,8 @@ export function useMcps() {
   });
 
   const saveServer = useCallback(
-    async (server: McpServer, source: 'catalog' | 'custom' | null = null) => {
-      await saveMutation.mutateAsync({ server, source });
+    async (server: McpServer, deselected: string[], source: 'catalog' | 'custom' | null = null) => {
+      await saveMutation.mutateAsync({ server, deselected, source });
     },
     [saveMutation]
   );

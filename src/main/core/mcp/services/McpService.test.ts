@@ -96,17 +96,48 @@ describe('McpService.saveServer', () => {
     expect((await readJson(cursorJson())).mcpServers).toHaveProperty('new-server');
   });
 
-  it('removes the server from agents no longer selected and creates no other files', async () => {
+  it('removes the server from the deselected agents and creates no other files', async () => {
     await fs.writeFile(
       claudeJson(),
       JSON.stringify({ mcpServers: { shared: { command: 'npx' }, other: { command: 'y' } } })
     );
 
-    await service.saveServer(stdioServer('shared', ['cursor']));
+    await service.saveServer(stdioServer('shared', ['cursor']), ['claude']);
 
     expect((await readJson(claudeJson())).mcpServers).toEqual({ other: { command: 'y' } });
     expect((await readJson(cursorJson())).mcpServers).toHaveProperty('shared');
     expect((await fs.readdir(home)).sort()).toEqual(['.claude.json', '.cursor']);
+  });
+
+  it('keeps the entry of an agent whose config was blank when the list was loaded', async () => {
+    const cursorConfig = JSON.stringify({
+      mcpServers: { shared: { command: 'cursor-only', env: { TOKEN: 'k' } } },
+    });
+    await fs.writeFile(
+      claudeJson(),
+      JSON.stringify({ mcpServers: { shared: { command: 'npx' } } })
+    );
+    await fs.mkdir(path.dirname(cursorJson()));
+    await fs.writeFile(cursorJson(), '');
+    const [listed] = (await service.loadAll()).installed;
+    expect(listed.providers).toEqual(['claude']);
+    await fs.writeFile(cursorJson(), cursorConfig);
+
+    await service.saveServer({ ...listed, command: 'bunx' }, []);
+
+    expect(await fs.readFile(cursorJson(), 'utf-8')).toBe(cursorConfig);
+    expect((await readJson(claudeJson())).mcpServers).toEqual({ shared: { command: 'bunx' } });
+  });
+
+  it('keeps the entry an agent already has when the same name is added to another', async () => {
+    const cursorConfig = JSON.stringify({ mcpServers: { shared: { command: 'cursor-only' } } });
+    await fs.mkdir(path.dirname(cursorJson()));
+    await fs.writeFile(cursorJson(), cursorConfig);
+
+    await service.saveServer(stdioServer('shared', ['claude']));
+
+    expect((await readJson(claudeJson())).mcpServers).toHaveProperty('shared');
+    expect(await fs.readFile(cursorJson(), 'utf-8')).toBe(cursorConfig);
   });
 
   it('saves to the selected agent when an agent not selected has a blank config', async () => {

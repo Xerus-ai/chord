@@ -32,9 +32,9 @@ const handlers = {
     }
   },
 
-  saveServer: async (server: McpServer) => {
+  saveServer: async (server: McpServer, deselected?: string[]) => {
     try {
-      await mcpService.saveServer(server);
+      await mcpService.saveServer(server, deselected);
       return { success: true };
     } catch (error) {
       log.error('Failed to save MCP server:', error);
