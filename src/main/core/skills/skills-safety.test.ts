@@ -147,3 +147,78 @@ describe('creating or installing a skill never replaces an agent entry Chord did
     expect(fs.readFileSync(blocker, 'utf-8')).toBe('a file');
   });
 });
+
+describe('uninstalling a skill deletes only a folder inside ~/.agentskills', () => {
+  it.each(['..', '../x', 'a/../..', '..\\Documents', '.chord', '.', ''])(
+    'rejects uninstallSkill(%j) and the home directory is intact',
+    async (skillId) => {
+      const victim = writeFile(path.join('Documents', 'thesis.txt'), 'years of work');
+      const sibling = writeFile(path.join('x', 'keep.txt'), 'keep');
+      const skills = await loadSkills();
+      await skills.initialize();
+
+      await expect(skills.uninstallSkill(skillId)).rejects.toThrow(/Invalid skill id/);
+
+      expect(fs.readFileSync(victim, 'utf-8')).toBe('years of work');
+      expect(fs.readFileSync(sibling, 'utf-8')).toBe('keep');
+      expect(fs.existsSync(path.join(skillsRoot(), '.chord'))).toBe(true);
+    }
+  );
+
+  it('rejects installSkill for a catalog entry whose id leaves ~/.agentskills', async () => {
+    const victim = writeFile(path.join('Documents', 'thesis.txt'), 'years of work');
+    writeCatalog('../Documents');
+    const skills = await loadSkills();
+
+    await expect(skills.installSkill('../Documents')).rejects.toThrow(/Invalid skill id/);
+
+    expect(fs.readFileSync(victim, 'utf-8')).toBe('years of work');
+  });
+
+  it('uninstalls a valid id: its folder and its agent link go', async () => {
+    fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
+    const skills = await loadSkills();
+    await skills.createSkill('mine', 'test');
+    const agentLink = path.join(home, '.claude', 'commands', 'mine');
+    expect(fs.lstatSync(agentLink).isSymbolicLink()).toBe(true);
+
+    await skills.uninstallSkill('mine');
+
+    expect(fs.existsSync(path.join(skillsRoot(), 'mine'))).toBe(false);
+    expect(fs.lstatSync(agentLink, { throwIfNoEntry: false })).toBeUndefined();
+  });
+
+  it('uninstalls a folder the user named outside the create rules', async () => {
+    writeFile(path.join('.agentskills', 'My_Skill v2', 'SKILL.md'), '---\nname: x\n---\n');
+    const skills = await loadSkills();
+
+    await skills.uninstallSkill('My_Skill v2');
+
+    expect(fs.existsSync(path.join(skillsRoot(), 'My_Skill v2'))).toBe(false);
+  });
+
+  it('leaves an agent link into a sibling of ~/.agentskills that shares its prefix', async () => {
+    const skills = await loadSkills();
+    await skills.createSkill('y', 'test');
+    const sibling = path.join(home, '.agentskills-other', 'y');
+    fs.mkdirSync(sibling, { recursive: true });
+    const foreignLink = link(path.join('.claude', 'commands', 'y'), sibling);
+
+    await skills.uninstallSkill('y');
+
+    expect(fs.existsSync(path.join(skillsRoot(), 'y'))).toBe(false);
+    expect(linkTarget(foreignLink)).toBe(sibling);
+  });
+
+  it('refuses a skill that lives only in an agent’s own folder', async () => {
+    const theirs = writeFile(
+      path.join('.claude', 'skills', 'theirs', 'SKILL.md'),
+      '---\nname: theirs\ndescription: d\n---\n'
+    );
+    const skills = await loadSkills();
+
+    await expect(skills.uninstallSkill('theirs')).rejects.toThrow(/not installed by Chord/);
+
+    expect(fs.existsSync(theirs)).toBe(true);
+  });
+});
