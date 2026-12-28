@@ -8,8 +8,8 @@ import {
   restoreCheckpointCommit,
 } from '@main/core/checkpoints/checkpoint-git';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
+import { discardWorkItemFileChanges, stageWorkItemFile } from '@main/core/work-items/file-revert';
 import { removeDirSync } from '@main/lib/remove-dir-sync';
-import { discardWorkItemFileChanges, stageWorkItemFile } from './file-revert';
 import { enqueueRepoIndexOp } from './git-index-queue';
 
 function git(cwd: string, ...args: string[]): string {

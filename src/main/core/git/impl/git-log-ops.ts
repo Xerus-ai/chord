@@ -12,8 +12,8 @@ import {
 import { DEFAULT_REMOTE_NAME } from '@shared/git-utils';
 import type { IExecutionContext } from '@main/core/execution-context/types';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
+import { parseNumstat } from '../numstat';
 import { readBranchPublication } from './git-branch-publication';
-import { parseNumstat } from './git-status-ops';
 import { mapStatus } from './git-utils';
 
 export async function getLog(

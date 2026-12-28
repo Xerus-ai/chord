@@ -1,10 +1,10 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { LocalExecutionContext } from '@main/core/execution-context/local-execution-context';
+import { enqueueRepoIndexOp } from '@main/core/git/git-index-queue';
 import { planPullRequestPush } from '@main/core/git/impl/pull-request-push';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
 import { findWorktreeRowByPath } from '@main/core/worktrees/worktree-lookup';
-import { enqueueRepoIndexOp } from './git-index-queue';
 import { recordGitOperationOutcome } from './git-operation-status';
 
 const execFileAsync = promisify(execFile);

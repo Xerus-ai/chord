@@ -2,9 +2,10 @@ import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { parseNumstat } from '@main/core/git/numstat';
+import { readUntrackedLineCounts } from '@main/core/git/untracked-line-counts';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
 import { existsInHead, getStagedPaths } from './file-revert';
-import { readUntrackedLineCounts } from './untracked-line-counts';
 
 const execFileAsync = promisify(execFile);
 
@@ -64,15 +65,11 @@ export async function readChangedFiles(repoPath: string): Promise<ChangedFile[]>
     'HEAD',
   ]);
 
-  const files = splitLines(numstatOut).map((line) => {
-    const [added, removed, name] = line.split('\t');
-    return {
-      name: name ?? '',
-      // Binary files report `-` for both counts.
-      added: added === '-' ? 0 : parseInt(added, 10),
-      removed: removed === '-' ? 0 : parseInt(removed, 10),
-    };
-  });
+  const files = [...parseNumstat(numstatOut)].map(([name, { additions, deletions }]) => ({
+    name,
+    added: additions,
+    removed: deletions,
+  }));
 
   const trackedNames = new Set(files.map((file) => file.name));
   for (const { name, added } of await readUntrackedLineCounts(repoPath)) {

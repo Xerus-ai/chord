@@ -1,7 +1,12 @@
+import { resolve } from 'node:path';
 import type { FullGitStatus, GitChange } from '@shared/git';
 import type { IExecutionContext } from '@main/core/execution-context/types';
 import type { FileSystemProvider } from '@main/core/fs/types';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
+import { log } from '@main/lib/logger';
+import { enqueueRepoIndexOp } from '../git-index-queue';
+import { parseNumstat, type NumstatCounts } from '../numstat';
+import { countAddedLines, countFileAddedLines } from '../untracked-line-counts';
 import { mapStatus, MAX_DIFF_CONTENT_BYTES } from './git-utils';
 import {
   MAX_STATUS_FILES,
@@ -10,24 +15,8 @@ import {
   type IFileStatus,
 } from './status-parser';
 
-export function parseNumstat(
-  stdout: string
-): Map<string, { additions: number; deletions: number }> {
-  const map = new Map<string, { additions: number; deletions: number }>();
-  for (const l of stdout
-    .trim()
-    .split('\n')
-    .filter((s) => s.trim())) {
-    const [addStr, delStr, ...pathParts] = l.split('\t');
-    const filePath = pathParts.join('\t');
-    if (!filePath) continue;
-    const existing = map.get(filePath) ?? { additions: 0, deletions: 0 };
-    existing.additions += addStr === '-' ? 0 : Number.parseInt(addStr ?? '0', 10) || 0;
-    existing.deletions += delStr === '-' ? 0 : Number.parseInt(delStr ?? '0', 10) || 0;
-    map.set(filePath, existing);
-  }
-  return map;
-}
+/** Paths as they are on disk: by default git quotes and octal-escapes a non-ASCII one. */
+const QUOTEPATH_OFF = ['-c', 'core.quotepath=false'];
 
 async function runStatusZ(ctx: IExecutionContext, parser: StatusParser): Promise<void> {
   await ctx.execStreaming(
@@ -41,10 +30,22 @@ async function runStatusZ(ctx: IExecutionContext, parser: StatusParser): Promise
   if (parser.tooManyFiles) throw new TooManyFilesChangedError();
 }
 
+/** The lines a new file adds, counted by the rule the Changes tab and the sidebar use. */
+async function readUntrackedAdditions(
+  ctx: IExecutionContext,
+  fs: FileSystemProvider,
+  filePath: string
+): Promise<number> {
+  if (ctx.supportsLocalSpawn) return countFileAddedLines(resolve(ctx.root ?? '', filePath));
+  const result = await fs.read(filePath, MAX_DIFF_CONTENT_BYTES);
+  return result.truncated ? 0 : countAddedLines(Buffer.from(result.content));
+}
+
 async function buildFullGitStatus(
+  ctx: IExecutionContext,
   entries: IFileStatus[],
-  stagedNumstat: Map<string, { additions: number; deletions: number }>,
-  unstagedNumstat: Map<string, { additions: number; deletions: number }>,
+  stagedNumstat: Map<string, NumstatCounts>,
+  unstagedNumstat: Map<string, NumstatCounts>,
   currentBranch: string | null,
   fs: FileSystemProvider
 ): Promise<FullGitStatus> {
@@ -78,11 +79,13 @@ async function buildFullGitStatus(
 
     if (additions === 0 && deletions === 0 && code.includes('?')) {
       try {
-        const result = await fs.read(filePath, MAX_DIFF_CONTENT_BYTES);
-        if (!result.truncated) {
-          additions = (result.content.match(/\n/g) ?? []).length;
-        }
-      } catch {}
+        additions = await readUntrackedAdditions(ctx, fs, filePath);
+      } catch (error) {
+        log.warn('[git] could not count the lines of a new file', {
+          filePath,
+          error: String(error),
+        });
+      }
     }
 
     // A new file is neither a change to a tracked file nor staged: its own
@@ -110,10 +113,12 @@ export async function loadFullStatus(
     const parser = new StatusParser();
     const [, stagedRes, unstagedRes, currentBranch] = await Promise.all([
       runStatusZ(ctx, parser),
-      ctx.exec(GIT_EXECUTABLE, ['diff', '--numstat', '--cached']).catch(() => ({
+      ctx.exec(GIT_EXECUTABLE, [...QUOTEPATH_OFF, 'diff', '--numstat', '--cached']).catch(() => ({
         stdout: '',
       })),
-      ctx.exec(GIT_EXECUTABLE, ['diff', '--numstat']).catch(() => ({ stdout: '' })),
+      ctx
+        .exec(GIT_EXECUTABLE, [...QUOTEPATH_OFF, 'diff', '--numstat'])
+        .catch(() => ({ stdout: '' })),
       getCurrentBranch(),
     ]);
 
@@ -125,6 +130,7 @@ export async function loadFullStatus(
     }
 
     return await buildFullGitStatus(
+      ctx,
       parser.status,
       stagedNumstat,
       unstagedNumstat,
@@ -207,38 +213,55 @@ export async function getUnstagedChanges(
   }
 }
 
+/**
+ * Every write below takes its turn on the checkout's index queue, with the
+ * Changes tab's, checkpoints' and Solo's writes to the same index.
+ */
+function queueIndexOp<T>(ctx: IExecutionContext, run: () => Promise<T>): Promise<T> {
+  return enqueueRepoIndexOp(ctx.root ?? '', run);
+}
+
 export async function stageFiles(ctx: IExecutionContext, filePaths: string[]): Promise<void> {
   if (filePaths.length === 0) return;
-  await ctx.exec(GIT_EXECUTABLE, ['add', '--', ...filePaths]);
+  await queueIndexOp(ctx, () => ctx.exec(GIT_EXECUTABLE, ['add', '--', ...filePaths]));
 }
 
 export async function stageAllFiles(ctx: IExecutionContext): Promise<void> {
-  await ctx.exec(GIT_EXECUTABLE, ['add', '-A']);
+  await queueIndexOp(ctx, () => ctx.exec(GIT_EXECUTABLE, ['add', '-A']));
 }
 
 export async function unstageFiles(ctx: IExecutionContext, filePaths: string[]): Promise<void> {
   if (filePaths.length === 0) return;
-  try {
-    await ctx.exec(GIT_EXECUTABLE, ['reset', 'HEAD', '--', ...filePaths]);
-  } catch {
-    for (const filePath of filePaths) {
-      try {
-        await ctx.exec(GIT_EXECUTABLE, ['reset', 'HEAD', '--', filePath]);
-      } catch {
-        await ctx.exec(GIT_EXECUTABLE, ['rm', '--cached', '--', filePath]);
+  await queueIndexOp(ctx, async () => {
+    try {
+      await ctx.exec(GIT_EXECUTABLE, ['reset', 'HEAD', '--', ...filePaths]);
+    } catch {
+      for (const filePath of filePaths) {
+        try {
+          await ctx.exec(GIT_EXECUTABLE, ['reset', 'HEAD', '--', filePath]);
+        } catch {
+          await ctx.exec(GIT_EXECUTABLE, ['rm', '--cached', '--', filePath]);
+        }
       }
     }
-  }
+  });
 }
 
 export async function unstageAllFiles(ctx: IExecutionContext): Promise<void> {
-  try {
-    await ctx.exec(GIT_EXECUTABLE, ['reset', 'HEAD']);
-  } catch {
-    // Repo may have no commits yet; ignore.
-  }
+  await queueIndexOp(ctx, async () => {
+    try {
+      await ctx.exec(GIT_EXECUTABLE, ['reset', 'HEAD']);
+    } catch {
+      // Repo may have no commits yet; ignore.
+    }
+  });
 }
 
+/**
+ * Drops every change to the files, staged and unstaged, as the Changes tab's
+ * discard does: one HEAD has goes back to HEAD, any other leaves the index
+ * and the disk.
+ */
 export async function revertFiles(
   ctx: IExecutionContext,
   fs: FileSystemProvider,
@@ -246,42 +269,54 @@ export async function revertFiles(
 ): Promise<void> {
   if (filePaths.length === 0) return;
 
-  let trackedPaths = new Set<string>();
-  try {
-    const { stdout } = await ctx.exec(GIT_EXECUTABLE, [
-      'ls-tree',
-      '--name-only',
-      'HEAD',
-      '--',
-      ...filePaths,
-    ]);
-    trackedPaths = new Set(stdout.trim().split('\n').filter(Boolean));
-  } catch {
-    // Empty repo — no HEAD yet, all files are untracked
-  }
-
-  const tracked = filePaths.filter((f) => trackedPaths.has(f));
-  const untracked = filePaths.filter((f) => !trackedPaths.has(f));
-
-  if (tracked.length > 0) {
-    await ctx.exec(GIT_EXECUTABLE, ['checkout', 'HEAD', '--', ...tracked]);
-  }
-
-  for (const filePath of untracked) {
+  await queueIndexOp(ctx, async () => {
+    let trackedPaths = new Set<string>();
     try {
-      const exists = await fs.exists(filePath);
-      if (exists) await fs.remove(filePath);
-    } catch {}
-  }
+      const { stdout } = await ctx.exec(GIT_EXECUTABLE, [
+        'ls-tree',
+        '-z',
+        '--name-only',
+        'HEAD',
+        '--',
+        ...filePaths,
+      ]);
+      trackedPaths = new Set(stdout.split('\0').filter(Boolean));
+    } catch {
+      // Empty repo — no HEAD yet, all files are untracked
+    }
+
+    const tracked = filePaths.filter((f) => trackedPaths.has(f));
+    const untracked = filePaths.filter((f) => !trackedPaths.has(f));
+
+    if (tracked.length > 0) {
+      await ctx.exec(GIT_EXECUTABLE, ['checkout', 'HEAD', '--', ...tracked]);
+    }
+    if (untracked.length === 0) return;
+    await ctx.exec(GIT_EXECUTABLE, [
+      'rm',
+      '--cached',
+      '--force',
+      '--ignore-unmatch',
+      '--',
+      ...untracked,
+    ]);
+    for (const filePath of untracked) {
+      if (!(await fs.exists(filePath))) continue;
+      const removed = await fs.remove(filePath);
+      if (!removed.success) throw new Error(`Could not remove ${filePath}: ${removed.error}`);
+    }
+  });
 }
 
 export async function revertAllFiles(ctx: IExecutionContext): Promise<void> {
-  try {
-    await ctx.exec(GIT_EXECUTABLE, ['reset', '--hard', 'HEAD']);
-  } catch {
-    // Repo may have no commits yet; ignore.
-  }
-  await ctx.exec(GIT_EXECUTABLE, ['clean', '-fd']);
+  await queueIndexOp(ctx, async () => {
+    try {
+      await ctx.exec(GIT_EXECUTABLE, ['reset', '--hard', 'HEAD']);
+    } catch {
+      // Repo may have no commits yet; ignore.
+    }
+    await ctx.exec(GIT_EXECUTABLE, ['clean', '-fd']);
+  });
 }
 
 /**

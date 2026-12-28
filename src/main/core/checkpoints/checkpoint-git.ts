@@ -4,8 +4,8 @@ import { rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { enqueueRepoIndexOp } from '@main/core/git/git-index-queue';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
-import { enqueueRepoIndexOp } from '@main/core/work-items/git-index-queue';
 
 const execFileAsync = promisify(execFile);
 

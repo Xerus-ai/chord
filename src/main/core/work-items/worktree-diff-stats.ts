@@ -2,10 +2,11 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { LaneCompareRef } from '@shared/git-settings';
 import type { SidebarDiffStats } from '@shared/sidebar-summaries';
+import { parseNumstat } from '@main/core/git/numstat';
+import { readUntrackedLineCounts } from '@main/core/git/untracked-line-counts';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
 import { log } from '@main/lib/logger';
 import type { WorkItemBranchInfo } from './resolve-branch-info';
-import { readUntrackedLineCounts } from './untracked-line-counts';
 
 const execFileAsync = promisify(execFile);
 
@@ -26,10 +27,9 @@ async function readNumstat(cwd: string, range: string): Promise<SidebarDiffStats
 
   let added = 0;
   let removed = 0;
-  for (const line of stdout.trim().split('\n').filter(Boolean)) {
-    const [a, r] = line.split('\t');
-    added += a === '-' ? 0 : parseInt(a!, 10);
-    removed += r === '-' ? 0 : parseInt(r!, 10);
+  for (const { additions, deletions } of parseNumstat(stdout).values()) {
+    added += additions;
+    removed += deletions;
   }
   return { added, removed };
 }
