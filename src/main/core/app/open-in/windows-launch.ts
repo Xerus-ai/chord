@@ -64,7 +64,7 @@ export async function launchOnWindows(
   launches: WindowsLaunch[],
   target: string
 ): Promise<void> {
-  await stat(target);
+  if (!(await stat(target)).isDirectory()) throw new Error(`Not a folder: ${target}`);
   let lastError: unknown = null;
   for (const launch of launches) {
     const file = launch.appAlias ? launch.program : await findInstalledCommand(launch.program);

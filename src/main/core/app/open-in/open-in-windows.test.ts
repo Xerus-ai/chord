@@ -102,6 +102,18 @@ describe.skipIf(isWindows)('openIn on a simulated Windows', () => {
     expect(windows.launched()).toBeNull();
   });
 
+  it('refuses a file, which Explorer would run instead of show', async () => {
+    windows.install('explorer.exe');
+    const file = join(windows.createFolder('repo'), 'setup.bat');
+    writeFileSync(file, '');
+
+    expect(await appController.openIn({ app: 'finder', path: file })).toEqual({
+      success: false,
+      error: `Not a folder: ${file}`,
+    });
+    expect(windows.launched()).toBeNull();
+  });
+
   it('gives Windows Terminal a folder with a semicolon as one folder', async () => {
     windows.install('wt.exe');
     // The bare name, as an app execution alias is started.
