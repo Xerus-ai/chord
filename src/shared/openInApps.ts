@@ -2,31 +2,47 @@ import { z } from 'zod';
 
 export type PlatformKey = 'darwin' | 'win32' | 'linux';
 
-/**
- * Argv-form launch attempt, executed via execFile — no shell, so no quoting
- * hazard. Required on Windows, where string openCommands route through
- * cmd.exe and interpolating a renderer-supplied path into that string is an
- * injection. `{{path_raw}}` is substituted per-argument; the target path is
- * also always passed as the child's cwd.
- */
-export type OpenArgvCommand = {
-  file: string;
-  args: string[];
-  /** explorer.exe exits 1 even on success — treat any exit as done. */
-  ignoreExitCode?: boolean;
+/** One way to open a folder on Windows: a program and its arguments, never a shell line. */
+export type WindowsLaunch = {
+  /** A program name, looked up on PATH. */
+  program: string;
+  args: (path: string) => string[];
+  /**
+   * The program is a Store app execution alias. Its file cannot be read like
+   * other files, so it is started by name instead of looked up.
+   */
+  appAlias?: boolean;
+  /** Start in the opened folder. The program must take the folder from there. */
+  inTarget?: boolean;
 };
 
-export type PlatformConfig = {
+type PlatformDisplay = {
+  label?: string;
+  iconPath?: string;
+};
+
+export type PosixPlatformConfig = PlatformDisplay & {
   openCommands?: string[];
-  /** Tried before openCommands; entries fall through on failure. */
-  openArgv?: OpenArgvCommand[];
   openUrls?: string[];
   checkCommands?: string[];
   bundleIds?: string[];
   appNames?: string[];
-  label?: string;
-  iconPath?: string;
 };
+
+export type WindowsPlatformConfig = PlatformDisplay & {
+  /** Tried in order; the first installed one opens the folder. */
+  launches: WindowsLaunch[];
+};
+
+type PlatformConfigs = {
+  darwin?: PosixPlatformConfig;
+  linux?: PosixPlatformConfig;
+  win32?: WindowsPlatformConfig;
+};
+
+const windowsEditor = (...programs: string[]): WindowsPlatformConfig => ({
+  launches: programs.map((program) => ({ program, args: (path) => [path] })),
+});
 
 type OpenInAppConfigShape = {
   id: string;
@@ -37,7 +53,7 @@ type OpenInAppConfigShape = {
   hideIfUnavailable?: boolean;
   autoInstall?: boolean;
   supportsRemote?: boolean;
-  platforms: Partial<Record<PlatformKey, PlatformConfig>>;
+  platforms: PlatformConfigs;
 };
 
 const ICON_PATHS = {
@@ -73,7 +89,7 @@ const _OPEN_IN_APPS = {
     platforms: {
       darwin: { openCommands: ['open {{path}}'] },
       win32: {
-        openArgv: [{ file: 'explorer.exe', args: ['{{path_raw}}'], ignoreExitCode: true }],
+        launches: [{ program: 'explorer', args: (path) => [path] }],
         label: 'Explorer',
         iconPath: ICON_PATHS.explorer,
       },
@@ -97,10 +113,7 @@ const _OPEN_IN_APPS = {
         checkCommands: ['cursor'],
         appNames: ['Cursor'],
       },
-      win32: {
-        openCommands: ['start "" cursor {{path}}'],
-        checkCommands: ['cursor'],
-      },
+      win32: windowsEditor('cursor'),
       linux: {
         openCommands: ['cursor {{path}}'],
         checkCommands: ['cursor'],
@@ -124,10 +137,7 @@ const _OPEN_IN_APPS = {
         bundleIds: ['com.microsoft.VSCode', 'com.microsoft.VSCodeInsiders'],
         appNames: ['Visual Studio Code'],
       },
-      win32: {
-        openCommands: ['start "" code {{path}}', 'start "" code-insiders {{path}}'],
-        checkCommands: ['code', 'code-insiders'],
-      },
+      win32: windowsEditor('code', 'code-insiders'),
       linux: {
         openCommands: ['code {{path}}', 'code-insiders {{path}}'],
         checkCommands: ['code', 'code-insiders'],
@@ -151,10 +161,7 @@ const _OPEN_IN_APPS = {
         bundleIds: ['com.vscodium'],
         appNames: ['VSCodium'],
       },
-      win32: {
-        openCommands: ['start "" codium {{path}}'],
-        checkCommands: ['codium'],
-      },
+      win32: windowsEditor('codium'),
       linux: {
         openCommands: ['codium {{path}}'],
         checkCommands: ['codium'],
@@ -177,10 +184,7 @@ const _OPEN_IN_APPS = {
         bundleIds: ['com.exafunction.windsurf'],
         appNames: ['Windsurf'],
       },
-      win32: {
-        openCommands: ['start "" windsurf {{path}}'],
-        checkCommands: ['windsurf'],
-      },
+      win32: windowsEditor('windsurf'),
       linux: {
         openCommands: ['windsurf {{path}}'],
         checkCommands: ['windsurf'],
@@ -213,12 +217,11 @@ const _OPEN_IN_APPS = {
     platforms: {
       darwin: { openCommands: ['open -a Terminal {{path}}'] },
       win32: {
-        openArgv: [
-          { file: 'wt', args: ['-d', '{{path_raw}}'] },
-          // The path never enters a command line here: `start` launches the
-          // new cmd window in the inherited cwd, which openInLocal sets to
-          // the target directory.
-          { file: 'cmd', args: ['/c', 'start', '', 'cmd', '/K'] },
+        launches: [
+          // `wt` reads `;` as the end of a command, `\;` as the character.
+          { program: 'wt', appAlias: true, args: (path) => ['-d', path.replaceAll(';', '\\;')] },
+          // `start` alone opens a new cmd window in the folder it runs in.
+          { program: 'cmd', inTarget: true, args: () => ['/c', 'start'] },
         ],
       },
       linux: {
@@ -331,10 +334,7 @@ const _OPEN_IN_APPS = {
         bundleIds: ['dev.kiro.desktop'],
         appNames: ['Kiro'],
       },
-      win32: {
-        openCommands: ['start "" kiro {{path}}'],
-        checkCommands: ['kiro'],
-      },
+      win32: windowsEditor('kiro'),
       linux: {
         openCommands: ['kiro {{path}}'],
         checkCommands: ['kiro'],
@@ -355,10 +355,7 @@ const _OPEN_IN_APPS = {
         checkCommands: ['antigravity'],
         appNames: ['Antigravity'],
       },
-      win32: {
-        openCommands: ['start "" antigravity {{path}}'],
-        checkCommands: ['antigravity'],
-      },
+      win32: windowsEditor('antigravity'),
       linux: {
         openCommands: ['antigravity {{path}}'],
         checkCommands: ['antigravity'],
@@ -376,10 +373,7 @@ const _OPEN_IN_APPS = {
         bundleIds: ['com.jetbrains.intellij'],
         appNames: ['IntelliJ IDEA'],
       },
-      win32: {
-        openCommands: ['idea64 {{path}}', 'idea {{path}}'],
-        checkCommands: ['idea64', 'idea'],
-      },
+      win32: windowsEditor('idea64', 'idea'),
       linux: {
         openCommands: ['idea {{path}}'],
         checkCommands: ['idea'],
@@ -397,10 +391,7 @@ const _OPEN_IN_APPS = {
         bundleIds: ['com.google.android.studio'],
         appNames: ['Android Studio'],
       },
-      win32: {
-        openCommands: ['studio64 {{path}}', 'studio {{path}}'],
-        checkCommands: ['studio64', 'studio'],
-      },
+      win32: windowsEditor('studio64', 'studio'),
       linux: {
         openCommands: ['studio {{path}}'],
         checkCommands: ['studio'],
@@ -418,10 +409,7 @@ const _OPEN_IN_APPS = {
         bundleIds: ['com.jetbrains.WebStorm'],
         appNames: ['WebStorm'],
       },
-      win32: {
-        openCommands: ['webstorm64 {{path}}', 'webstorm {{path}}'],
-        checkCommands: ['webstorm64', 'webstorm'],
-      },
+      win32: windowsEditor('webstorm64', 'webstorm'),
       linux: {
         openCommands: ['webstorm {{path}}'],
         checkCommands: ['webstorm'],
@@ -439,10 +427,7 @@ const _OPEN_IN_APPS = {
         bundleIds: ['com.jetbrains.pycharm'],
         appNames: ['PyCharm'],
       },
-      win32: {
-        openCommands: ['pycharm64 {{path}}', 'pycharm {{path}}'],
-        checkCommands: ['pycharm64', 'pycharm'],
-      },
+      win32: windowsEditor('pycharm64', 'pycharm'),
       linux: {
         openCommands: ['pycharm {{path}}'],
         checkCommands: ['pycharm'],
@@ -460,10 +445,7 @@ const _OPEN_IN_APPS = {
         bundleIds: ['com.jetbrains.rustrover'],
         appNames: ['RustRover'],
       },
-      win32: {
-        openCommands: ['rustrover64 {{path}}', 'rustrover {{path}}'],
-        checkCommands: ['rustrover64', 'rustrover'],
-      },
+      win32: windowsEditor('rustrover64', 'rustrover'),
       linux: {
         openCommands: ['rustrover {{path}}'],
         checkCommands: ['rustrover'],

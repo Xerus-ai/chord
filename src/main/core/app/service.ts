@@ -7,8 +7,8 @@ import {
   getResolvedLabel,
   OPEN_IN_APPS,
   type OpenInAppId,
-  type PlatformConfig,
   type PlatformKey,
+  type PosixPlatformConfig,
 } from '@shared/openInApps';
 import { getMainWindow } from '@main/app/window';
 import { db } from '@main/db/client';
@@ -23,6 +23,7 @@ import {
   buildRemoteTerminalExecArgs,
 } from '@main/utils/remoteOpenIn';
 import { checkCommand } from './check-command';
+import { launchOnWindows } from './open-in/windows-launch';
 import {
   checkMacApp,
   checkMacAppByName,
@@ -106,8 +107,9 @@ class AppService implements IInitializable, IDisposable {
     const availability: Record<string, boolean> = {};
 
     for (const openInApp of Object.values(OPEN_IN_APPS)) {
-      const platformConfig = openInApp.platforms[platform];
-      if (!platformConfig && !openInApp.alwaysAvailable) {
+      const windowsConfig = platform === 'win32' ? openInApp.platforms.win32 : undefined;
+      const posixConfig = platform === 'win32' ? undefined : openInApp.platforms[platform];
+      if (!windowsConfig && !posixConfig && !openInApp.alwaysAvailable) {
         availability[openInApp.id] = false;
         continue;
       }
@@ -117,24 +119,26 @@ class AppService implements IInitializable, IDisposable {
       }
       try {
         let isAvailable = false;
-        if (platformConfig?.bundleIds) {
-          for (const bundleId of platformConfig.bundleIds) {
+        if (posixConfig?.bundleIds) {
+          for (const bundleId of posixConfig.bundleIds) {
             if (await checkMacApp(bundleId)) {
               isAvailable = true;
               break;
             }
           }
         }
-        if (!isAvailable && platformConfig?.appNames) {
-          for (const appName of platformConfig.appNames) {
+        if (!isAvailable && posixConfig?.appNames) {
+          for (const appName of posixConfig.appNames) {
             if (await checkMacAppByName(appName)) {
               isAvailable = true;
               break;
             }
           }
         }
-        if (!isAvailable && platformConfig?.checkCommands) {
-          for (const cmd of platformConfig.checkCommands) {
+        const commands =
+          windowsConfig?.launches.map((launch) => launch.program) ?? posixConfig?.checkCommands;
+        if (!isAvailable && commands) {
+          for (const cmd of commands) {
             if (await checkCommand(cmd)) {
               isAvailable = true;
               break;
@@ -188,10 +192,9 @@ class AppService implements IInitializable, IDisposable {
     const appConfig = getAppById(appId);
     if (!appConfig) throw new Error('Invalid app ID');
 
-    const platformConfig = appConfig.platforms?.[platform];
     const label = getResolvedLabel(appConfig, platform);
 
-    if (!platformConfig && !appConfig.alwaysAvailable) {
+    if (!appConfig.platforms[platform] && !appConfig.alwaysAvailable) {
       throw new Error(`${label} is not available on this platform.`);
     }
 
@@ -200,7 +203,11 @@ class AppService implements IInitializable, IDisposable {
       return;
     }
 
-    await this.openInLocal({ label, target, platformConfig });
+    if (platform === 'win32') {
+      await launchOnWindows(label, appConfig.platforms.win32?.launches ?? [], target);
+      return;
+    }
+    await this.openInLocal({ label, target, platformConfig: appConfig.platforms[platform] });
   }
 
   private async openInRemote(args: {
@@ -322,7 +329,7 @@ class AppService implements IInitializable, IDisposable {
   private async openInLocal(args: {
     label: string;
     target: string;
-    platformConfig: PlatformConfig | undefined;
+    platformConfig: PosixPlatformConfig | undefined;
   }): Promise<void> {
     const { label, target, platformConfig } = args;
 
@@ -343,30 +350,14 @@ class AppService implements IInitializable, IDisposable {
       );
     }
 
-    // Argv-form attempts first: execFile never routes through a shell, which
-    // is what made string interpolation of {{path_raw}} on Windows (where
-    // exec means cmd.exe) an injection — `target` arrives from the renderer.
-    const argvAttempts = platformConfig?.openArgv ?? [];
-    let lastArgvError: unknown = null;
-    for (const attempt of argvAttempts) {
-      const args = attempt.args.map((a) => a.replace('{{path_raw}}', target));
-      try {
-        await execFileCommand(attempt.file, args, { cwd: target });
-        return;
-      } catch (error) {
-        if (attempt.ignoreExitCode) return;
-        lastArgvError = error;
-      }
-    }
-
     const quoted = (p: string) => `'${p.replace(/'/g, "'\\''")}'`;
     const commands: string[] = platformConfig?.openCommands ?? [];
-    const command = commands.map((cmd) => cmd.replace('{{path}}', quoted(target))).join(' || ');
+    // A function, since `replace` expands `$&` and the like in a replacement string.
+    const command = commands
+      .map((cmd) => cmd.replace('{{path}}', () => quoted(target)))
+      .join(' || ');
 
-    if (!command) {
-      if (lastArgvError instanceof Error) throw lastArgvError;
-      throw new Error('Unsupported platform or app');
-    }
+    if (!command) throw new Error('Unsupported platform or app');
 
     await new Promise<void>((resolve, reject) => {
       exec(command, { cwd: target, env: buildExternalToolEnv() }, (err) => {
