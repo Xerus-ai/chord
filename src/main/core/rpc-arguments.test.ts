@@ -105,6 +105,8 @@ describe('a malformed call', () => {
     ['git.getChangedFiles', [...LANE, { kind: 'commit' }], 'argument 2'],
     ['git.getLog', [...LANE, '20'], 'argument 2'],
     ['git.push', [...LANE, '--all'], 'argument 2'],
+    ['git.push', [...LANE, ' --all'], 'argument 2'],
+    ['git.push', [...LANE, '\n--all'], 'argument 2'],
     ['git.publishBranch', [...LANE, 'main', '--all'], 'argument 3'],
     ['git.publishBranch', [...LANE, '--all', 'origin'], 'argument 2'],
     ['git.getFileAtRef', [...LANE, 'a.txt', '--stat'], 'argument 3'],

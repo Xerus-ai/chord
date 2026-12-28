@@ -7,11 +7,12 @@ const fileArgs = z.tuple([...workspace, z.string()]);
 const filesArgs = z.tuple([...workspace, z.array(z.string())]);
 
 /**
- * A ref, branch, remote or commit, which git takes on its command line. No such
- * name starts with a dash; git would read one that did as an option. A file path
- * may, and needs no such rule: git gets it after `--` or behind a ref.
+ * A ref, branch, remote or commit, which git takes on its command line. Git
+ * reads one that starts with a dash as an option, so it is refused, also behind
+ * whitespace, which `push` trims. A file path needs no such rule: git gets it
+ * after `--` or behind a ref.
  */
-const gitName = z.string().regex(/^(?!-)/, 'a git name cannot start with "-"');
+const gitName = z.string().regex(/^(?![\s-])/, 'a git name cannot start with "-" or a space');
 
 const remote = z.strictObject({ name: gitName, url: z.string() });
 
