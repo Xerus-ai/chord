@@ -6,19 +6,26 @@ const workspaceArgs = z.tuple([...workspace]);
 const fileArgs = z.tuple([...workspace, z.string()]);
 const filesArgs = z.tuple([...workspace, z.array(z.string())]);
 
-const remote = z.strictObject({ name: z.string(), url: z.string() });
+/**
+ * A ref, branch, remote or commit, which git takes on its command line. No such
+ * name starts with a dash; git would read one that did as an option. A file path
+ * may, and needs no such rule: git gets it after `--` or behind a ref.
+ */
+const gitName = z.string().regex(/^(?!-)/, 'a git name cannot start with "-"');
+
+const remote = z.strictObject({ name: gitName, url: z.string() });
 
 const head = z.strictObject({ kind: z.literal('head') });
 const staged = z.strictObject({ kind: z.literal('staged') });
 const branch = z.strictObject({
   kind: z.literal('branch'),
   branch: z.discriminatedUnion('type', [
-    z.strictObject({ type: z.literal('local'), branch: z.string(), remote: remote.optional() }),
-    z.strictObject({ type: z.literal('remote'), branch: z.string(), remote }),
+    z.strictObject({ type: z.literal('local'), branch: gitName, remote: remote.optional() }),
+    z.strictObject({ type: z.literal('remote'), branch: gitName, remote }),
   ]),
 });
-const commit = z.strictObject({ kind: z.literal('commit'), sha: z.string() });
-const tag = z.strictObject({ kind: z.literal('tag'), name: z.string() });
+const commit = z.strictObject({ kind: z.literal('commit'), sha: gitName });
+const tag = z.strictObject({ kind: z.literal('tag'), name: gitName });
 
 const gitObjectRef = z.discriminatedUnion('kind', [branch, commit, tag]);
 const gitRef = z.discriminatedUnion('kind', [head, staged, branch, commit, tag]);
@@ -34,7 +41,7 @@ export const gitArgSchemas = {
   getCurrentBranch: workspaceArgs,
   getChangedFiles: z.tuple([...workspace, z.union([gitRef, mergeBaseRange])]),
   getFileAtHead: fileArgs,
-  getFileAtRef: z.tuple([...workspace, z.string(), z.string()]),
+  getFileAtRef: z.tuple([...workspace, z.string(), gitName]),
   getFileAtIndex: fileArgs,
   getFileDiff: z.tuple([...workspace, z.string(), gitRef.optional()]),
   stageFile: fileArgs,
@@ -47,8 +54,8 @@ export const gitArgSchemas = {
   revertFiles: filesArgs,
   revertAllFiles: workspaceArgs,
   commit: z.tuple([...workspace, z.string()]),
-  push: z.tuple([...workspace, z.string()]),
-  publishBranch: z.tuple([...workspace, z.string(), z.string()]),
+  push: z.tuple([...workspace, gitName]),
+  publishBranch: z.tuple([...workspace, gitName, gitName]),
   pull: workspaceArgs,
   softReset: workspaceArgs,
   getLog: z.tuple([
@@ -56,11 +63,11 @@ export const gitArgSchemas = {
     z.number().optional(),
     z.number().optional(),
     z.number().optional(),
-    z.string().optional(),
+    gitName.optional(),
     gitObjectRef.optional(),
     gitObjectRef.optional(),
   ]),
   getLatestCommit: workspaceArgs,
-  getCommitFiles: z.tuple([...workspace, z.string()]),
-  getCommitFileDiff: z.tuple([...workspace, z.string(), z.string()]),
+  getCommitFiles: z.tuple([...workspace, gitName]),
+  getCommitFileDiff: z.tuple([...workspace, gitName, z.string()]),
 };
