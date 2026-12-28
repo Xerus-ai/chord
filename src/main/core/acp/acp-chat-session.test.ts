@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
+import { mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { asc, eq } from 'drizzle-orm';
@@ -11,10 +11,8 @@ import {
   ACP_TEST_AGENT_MODES,
   ACP_TEST_PROMPTS,
   readAcpTestAgentLog,
-  writeAcpTestAgent,
   type AcpTestAgent,
 } from './_testing/acp-test-agent';
-import { laneEnvWithPathFirst, writeOpencodeShim } from './_testing/opencode-shim';
 
 /**
  * A running ACP chat, driven the way the app drives it: `startSession`
@@ -31,26 +29,18 @@ vi.mock('@main/db/client', async () => {
 });
 
 const { db } = await import('@main/db/client');
-const { agentSessions, chatMessages, repos, workItems } = await import(
-  '@main/db/schema-work-items'
-);
+const { chatMessages, repos, workItems } = await import('@main/db/schema-work-items');
 const { getActiveSession } = await import('@main/core/work-items/active-sessions');
-const { sendInput, startSession, stopSession } = await import(
-  '@main/core/work-items/session-service'
-);
+const { sendInput, stopSession } = await import('@main/core/work-items/session-service');
 
-const { appSettingsService } = await import('@main/core/settings/settings-service');
+const { startAcpTestChat, turnOffArtifactTools } = await import('./_testing/acp-test-chat');
 
 const WORK_ITEM_ID = 'wi-acp-chat';
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'chord-acp-chat-')));
 const started: string[] = [];
 
 beforeAll(async () => {
-  // The artifact tools find their server through Electron's `app`.
-  await appSettingsService.update('artifacts', {
-    ...(await appSettingsService.get('artifacts')),
-    enabled: false,
-  });
+  await turnOffArtifactTools();
   await db.insert(repos).values({ id: 'r-acp', alias: 'repo', path: root });
   await db
     .insert(workItems)
@@ -65,27 +55,9 @@ afterAll(() => {
   removeDirSync(root);
 });
 
-async function startChat(sessionId: string, initialPrompt?: string): Promise<AcpTestAgent> {
-  const lane = join(root, sessionId);
-  mkdirSync(lane);
-  const agent = writeAcpTestAgent(root, `${sessionId}-agent`, null);
-  const bin = writeOpencodeShim(join(root, `${sessionId}-bin`), agent.script);
-  await db.insert(agentSessions).values({
-    id: sessionId,
-    workItemId: WORK_ITEM_ID,
-    kind: 'chat',
-    agentProviderId: 'opencode',
-    status: 'active',
-  });
+function startChat(sessionId: string, initialPrompt?: string): Promise<AcpTestAgent> {
   started.push(sessionId);
-  await startSession(sessionId, WORK_ITEM_ID, {
-    cwd: lane,
-    providerId: 'opencode',
-    kind: 'chat',
-    initialPrompt,
-    taskEnvVars: laneEnvWithPathFirst(bin),
-  });
-  return agent;
+  return startAcpTestChat(root, { sessionId, workItemId: WORK_ITEM_ID, initialPrompt });
 }
 
 /** Each finished turn of the chat as its text and error items, oldest first. */

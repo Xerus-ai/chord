@@ -85,12 +85,7 @@ class PermissionPublicationService {
    * call transitioned the ledger row (false = already settled or never
    * published; nothing further is owed).
    */
-  resolve(
-    workItemId: string,
-    requestId: string,
-    optionId: string,
-    resolvedBy: string | null
-  ): boolean {
+  resolve(requestId: string, optionId: string, resolvedBy: string | null): boolean {
     const published = this.getPublishedRequest(requestId);
     if (!published || published.status !== 'pending') return false;
 
@@ -98,7 +93,7 @@ class PermissionPublicationService {
     if (!this.settleLedgerRow(requestId, 'resolved')) return false;
 
     syncQueueService.enqueuePermissionRequestUpdate(requestId, {
-      work_item_id: workItemId,
+      work_item_id: published.workItemId,
       status: 'resolved',
       resolution,
       resolved_by: resolvedBy,
@@ -160,12 +155,18 @@ class PermissionPublicationService {
    * owner-veto check; `options` maps a command's option KIND (the wire enum)
    * back to the agent's real optionId — ACP agents use arbitrary ids.
    */
-  getPublishedRequest(
-    requestId: string
-  ): { status: 'pending' | 'resolved' | 'expired'; options: CloudPermissionOption[] } | null {
+  getPublishedRequest(requestId: string): {
+    status: 'pending' | 'resolved' | 'expired';
+    workItemId: string;
+    /** The Chord session that asked: the only one that may hear the answer. */
+    sessionId: string | null;
+    options: CloudPermissionOption[];
+  } | null {
     const row = db
       .select({
         status: publishedPermissionRequests.status,
+        workItemId: publishedPermissionRequests.workItemId,
+        sessionId: publishedPermissionRequests.sessionId,
         options: publishedPermissionRequests.options,
       })
       .from(publishedPermissionRequests)
@@ -174,6 +175,8 @@ class PermissionPublicationService {
     if (!row) return null;
     return {
       status: row.status as 'pending' | 'resolved' | 'expired',
+      workItemId: row.workItemId,
+      sessionId: row.sessionId,
       options: JSON.parse(row.options) as CloudPermissionOption[],
     };
   }

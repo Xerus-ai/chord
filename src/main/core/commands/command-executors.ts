@@ -172,6 +172,11 @@ export async function executePermissionResponse(command: CloudCommand): Promise<
   if (!published) {
     throw new CommandExecutionError('unknown permission request');
   }
+  // The policy checked above is this command's work item's, so it covers only
+  // that work item's requests.
+  if (published.workItemId !== command.work_item_id) {
+    throw new CommandExecutionError('request belongs to another work item');
+  }
   if (published.status !== 'pending') {
     throw new CommandExecutionError('already resolved');
   }

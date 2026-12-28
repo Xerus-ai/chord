@@ -22,30 +22,24 @@ export async function respondToWorkItemPermission(
   optionId: string,
   resolvedBy: string | null
 ): Promise<RespondToPermissionOutcome> {
-  const sessions = getActiveSessions(workItemId);
+  const published = permissionPublicationService.getPublishedRequest(requestId);
+  if (!published) return { ok: false, reason: 'failed', message: 'Unknown permission request' };
+  // Only the session that asked hears the answer, and only for its own work item.
+  const session = getActiveSessions(workItemId).find((s) => s.sessionId === published.sessionId);
+  if (!session?.chatHandle) return { ok: false, reason: 'no_session' };
 
-  // The session that parked the prompt is the one that knows this requestId.
-  for (const session of sessions) {
-    if (!session.chatHandle) continue;
-    try {
-      if (!session.chatHandle.respondToPermission(requestId, optionId)) continue;
-    } catch (e) {
-      return { ok: false, reason: 'failed', message: e instanceof Error ? e.message : String(e) };
+  try {
+    if (!session.chatHandle.respondToPermission(requestId, optionId)) {
+      return {
+        ok: false,
+        reason: 'failed',
+        message: 'The agent is no longer waiting for this answer',
+      };
     }
-    completeResolution(session.bridge, workItemId, requestId, optionId, resolvedBy);
-    return { ok: true };
+  } catch (e) {
+    return { ok: false, reason: 'failed', message: e instanceof Error ? e.message : String(e) };
   }
-
-  return { ok: false, reason: 'no_session' };
-}
-
-function completeResolution(
-  bridge: { resolvePermissionItem: (workItemId: string, requestId: string) => void },
-  workItemId: string,
-  requestId: string,
-  optionId: string,
-  resolvedBy: string | null
-): void {
-  bridge.resolvePermissionItem(workItemId, requestId);
-  permissionPublicationService.resolve(workItemId, requestId, optionId, resolvedBy);
+  session.bridge.resolvePermissionItem(workItemId, requestId);
+  permissionPublicationService.resolve(requestId, optionId, resolvedBy);
+  return { ok: true };
 }
