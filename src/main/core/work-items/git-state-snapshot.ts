@@ -13,6 +13,7 @@ import {
 } from '@chord/protocol';
 import { parseNumstat } from '@main/core/git/numstat';
 import { countAddedLines, isBinaryContent } from '@main/core/git/untracked-line-counts';
+import { WORKING_TREE_DIFF } from '@main/core/git/working-tree-diff';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
 
 /**
@@ -83,6 +84,7 @@ export interface GitStateInputs {
 export async function readGitStateInputs(repoPath: string): Promise<GitStateInputs> {
   const branch = (await runGit(repoPath, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim();
   const porcelain = await runGit(repoPath, [
+    '--no-optional-locks',
     'status',
     '--porcelain',
     '-z',
@@ -90,9 +92,7 @@ export async function readGitStateInputs(repoPath: string): Promise<GitStateInpu
     '--no-renames',
   ]);
   const numstat = await runGit(repoPath, [
-    '-c',
-    'core.quotepath=false',
-    'diff',
+    ...WORKING_TREE_DIFF,
     '--numstat',
     '--no-renames',
     'HEAD',

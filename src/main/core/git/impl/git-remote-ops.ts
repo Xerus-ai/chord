@@ -10,21 +10,39 @@ import { DEFAULT_REMOTE_NAME } from '@shared/git-utils';
 import { err, ok, type Result } from '@shared/result';
 import type { IExecutionContext } from '@main/core/execution-context/types';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
-import { enqueueRepoIndexOp } from '../git-index-queue';
+import { queueIndexOp } from '../git-index-queue';
 import { MAX_REF_LIST_BYTES } from './git-utils';
 import { planPullRequestPush } from './pull-request-push';
 import { classifyPushFailure } from './push-failure';
 
+/**
+ * How long a commit or pull may hold the checkout's index queue. Hooks run
+ * inside a commit and may lint or test for minutes; one that never ends must
+ * not hold every other stage, discard and checkpoint of the lane with it.
+ */
+const QUEUED_TIMEOUT_MS = 5 * 60_000;
+
+function timedOut(error: unknown): boolean {
+  return (error as { killed?: boolean })?.killed === true;
+}
+
 export async function commit(
   ctx: IExecutionContext,
-  message: string
+  message: string,
+  timeoutMs = QUEUED_TIMEOUT_MS
 ): Promise<Result<{ hash: string }, CommitError>> {
   if (!message || !message.trim()) return err({ type: 'empty_message' });
   try {
-    await enqueueRepoIndexOp(ctx.root ?? '', () =>
-      ctx.exec(GIT_EXECUTABLE, ['commit', '-m', message])
+    await queueIndexOp(ctx, () =>
+      ctx.exec(GIT_EXECUTABLE, ['commit', '-m', message], { timeout: timeoutMs })
     );
   } catch (error: unknown) {
+    if (timedOut(error)) {
+      return err({
+        type: 'error',
+        message: `The commit was stopped: it, or a hook it runs, took longer than ${timeoutMs / 1000} seconds.`,
+      });
+    }
     const stderr = (error as { stderr?: string })?.stderr || '';
     const stdout = (error as { stdout?: string })?.stdout || '';
     const output = stderr || stdout || String(error);
@@ -217,8 +235,9 @@ async function hasTrackedUpstream(ctx: IExecutionContext): Promise<boolean> {
 
 /**
  * The merge half writes the index and takes its turn on the checkout's queue.
- * The upstream is fetched before that, so a slow or unreachable remote holds
- * up no stage or commit; the pull then finds nothing new to download.
+ * The upstream is fetched before that, so the download and an unreachable
+ * remote hold up no stage or commit; the pull asks the remote once more, for
+ * a bounded time.
  */
 export async function pull(
   authCtx: IExecutionContext,
@@ -228,8 +247,8 @@ export async function pull(
     if (await hasTrackedUpstream(ctx)) {
       await authCtx.exec(GIT_EXECUTABLE, ['fetch'], { maxBuffer: MAX_REF_LIST_BYTES });
     }
-    const { stdout } = await enqueueRepoIndexOp(ctx.root ?? '', () =>
-      authCtx.exec(GIT_EXECUTABLE, ['pull'])
+    const { stdout } = await queueIndexOp(ctx, () =>
+      authCtx.exec(GIT_EXECUTABLE, ['pull'], { timeout: QUEUED_TIMEOUT_MS })
     );
     return ok({ output: stdout.trim() });
   } catch (error: unknown) {

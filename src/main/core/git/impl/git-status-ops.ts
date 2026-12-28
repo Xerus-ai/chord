@@ -4,9 +4,10 @@ import type { IExecutionContext } from '@main/core/execution-context/types';
 import type { FileSystemProvider } from '@main/core/fs/types';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
 import { log } from '@main/lib/logger';
-import { enqueueRepoIndexOp } from '../git-index-queue';
+import { queueIndexOp } from '../git-index-queue';
 import { parseNumstat, type NumstatCounts } from '../numstat';
 import { countAddedLines, countFileAddedLines } from '../untracked-line-counts';
+import { WORKING_TREE_DIFF } from '../working-tree-diff';
 import { mapStatus, MAX_DIFF_CONTENT_BYTES } from './git-utils';
 import {
   MAX_STATUS_FILES,
@@ -14,9 +15,6 @@ import {
   TooManyFilesChangedError,
   type IFileStatus,
 } from './status-parser';
-
-/** Paths as they are on disk: by default git quotes and octal-escapes a non-ASCII one. */
-const QUOTEPATH_OFF = ['-c', 'core.quotepath=false'];
 
 async function runStatusZ(ctx: IExecutionContext, parser: StatusParser): Promise<void> {
   await ctx.execStreaming(
@@ -113,12 +111,10 @@ export async function loadFullStatus(
     const parser = new StatusParser();
     const [, stagedRes, unstagedRes, currentBranch] = await Promise.all([
       runStatusZ(ctx, parser),
-      ctx.exec(GIT_EXECUTABLE, [...QUOTEPATH_OFF, 'diff', '--numstat', '--cached']).catch(() => ({
+      ctx.exec(GIT_EXECUTABLE, [...WORKING_TREE_DIFF, '--numstat', '--cached']).catch(() => ({
         stdout: '',
       })),
-      ctx
-        .exec(GIT_EXECUTABLE, [...QUOTEPATH_OFF, 'diff', '--numstat'])
-        .catch(() => ({ stdout: '' })),
+      ctx.exec(GIT_EXECUTABLE, [...WORKING_TREE_DIFF, '--numstat']).catch(() => ({ stdout: '' })),
       getCurrentBranch(),
     ]);
 
@@ -213,14 +209,6 @@ export async function getUnstagedChanges(
   }
 }
 
-/**
- * Every write below takes its turn on the checkout's index queue, with the
- * Changes tab's, checkpoints' and Solo's writes to the same index.
- */
-function queueIndexOp<T>(ctx: IExecutionContext, run: () => Promise<T>): Promise<T> {
-  return enqueueRepoIndexOp(ctx.root ?? '', run);
-}
-
 export async function stageFiles(ctx: IExecutionContext, filePaths: string[]): Promise<void> {
   if (filePaths.length === 0) return;
   await queueIndexOp(ctx, () => ctx.exec(GIT_EXECUTABLE, ['add', '--', ...filePaths]));
@@ -258,8 +246,7 @@ export async function unstageAllFiles(ctx: IExecutionContext): Promise<void> {
 }
 
 /**
- * Drops every change to the files, staged and unstaged, as the Changes tab's
- * discard does: one HEAD has goes back to HEAD, any other leaves the index
+ * Drops every change to the files, staged and unstaged: one HEAD has goes back to HEAD, any other leaves the index
  * and the disk.
  */
 export async function revertFiles(

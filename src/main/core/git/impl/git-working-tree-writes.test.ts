@@ -10,6 +10,7 @@ import { discardWorkItemFileChanges } from '@main/core/work-items/file-revert';
 import { readChangedFiles } from '@main/core/work-items/work-item-git-reads';
 import { removeDirSync } from '@main/lib/remove-dir-sync';
 import { enqueueRepoIndexOp } from '../git-index-queue';
+import { commit } from './git-remote-ops';
 import { GitService } from './git-service';
 
 /**
@@ -120,6 +121,46 @@ describe('GitService beside the Changes tab on one checkout', () => {
       expect(status()).toBe('');
       expect(lines('b.txt')).toBe('base\nsecond');
     }
+  });
+
+  it('reads a checkout whose timestamps all changed without writing its index', async () => {
+    for (let i = 0; i < 50; i += 1) fs.writeFileSync(file(`many-${i}.txt`), `${i}\n`);
+    git('add', '-A');
+    git('commit', '-q', '-m', 'many');
+
+    for (let round = 0; round < 2; round += 1) {
+      // As a build or a branch switch leaves them: new timestamps, same contents.
+      const touched = new Date(Date.now() - (round + 1) * 60_000);
+      for (let i = 0; i < 50; i += 1) fs.utimesSync(file(`many-${i}.txt`), touched, touched);
+      const index = fs.statSync(file('.git/index')).mtimeMs;
+
+      await Promise.all([service.getFullStatus(), readChangedFiles(repo)]);
+
+      // A read that rewrote the index held the lock a stage needs.
+      expect(fs.statSync(file('.git/index')).mtimeMs).toBe(index);
+    }
+  });
+
+  it('stops a commit whose hook never ends, and lets the next write through', async () => {
+    fs.writeFileSync(file('.git/hooks/pre-commit'), '#!/bin/sh\nexec sleep 30\n', { mode: 0o755 });
+    fs.writeFileSync(file('a.txt'), 'edited\n');
+    git('add', 'a.txt');
+
+    const committing = commit(new LocalExecutionContext({ root: repo }), 'never', 500);
+    await discardWorkItemFileChanges(repo, 'a.txt');
+
+    expect(await committing).toMatchObject({ success: false, error: { type: 'error' } });
+    expect(status()).toBe('');
+  });
+
+  it('counts a large new file again once it changed', async () => {
+    fs.writeFileSync(file('large.txt'), 'x\n'.repeat(400 * 1024));
+    await service.getFullStatus();
+    fs.appendFileSync(file('large.txt'), 'x\n');
+
+    const { untracked } = await service.getFullStatus();
+
+    expect(untracked[0]?.additions).toBe(400 * 1024 + 1);
   });
 
   it('counts the lines of a new file as the Changes tab does', async () => {

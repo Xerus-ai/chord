@@ -4,6 +4,7 @@ import type { LaneCompareRef } from '@shared/git-settings';
 import type { SidebarDiffStats } from '@shared/sidebar-summaries';
 import { parseNumstat } from '@main/core/git/numstat';
 import { readUntrackedLineCounts } from '@main/core/git/untracked-line-counts';
+import { WORKING_TREE_DIFF } from '@main/core/git/working-tree-diff';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
 import { log } from '@main/lib/logger';
 import type { WorkItemBranchInfo } from './resolve-branch-info';
@@ -22,7 +23,7 @@ async function runGit(cwd: string, args: string[]): Promise<string | null> {
 }
 
 async function readNumstat(cwd: string, range: string): Promise<SidebarDiffStats | null> {
-  const stdout = await runGit(cwd, ['diff', '--numstat', range]);
+  const stdout = await runGit(cwd, [...WORKING_TREE_DIFF, '--numstat', range]);
   if (stdout === null) return null;
 
   let added = 0;

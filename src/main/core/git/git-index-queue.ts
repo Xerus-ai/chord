@@ -1,3 +1,4 @@
+import type { IExecutionContext } from '@main/core/execution-context/types';
 import { comparablePath } from '@main/core/utils/comparable-path';
 import { createKeyedQueue } from './keyed-queue';
 
@@ -18,4 +19,10 @@ export function enqueueRepoIndexOp<T>(repoPath: string, run: () => Promise<T>): 
   // Two differently-cased spellings of one Windows path must share one queue,
   // or they never serialize and collide on index.lock after all.
   return queue(comparablePath(repoPath), run);
+}
+
+/** `enqueueRepoIndexOp` for the checkout `ctx` runs in. */
+export function queueIndexOp<T>(ctx: IExecutionContext, run: () => Promise<T>): Promise<T> {
+  if (!ctx.root) throw new Error('An index write needs the checkout it runs in');
+  return enqueueRepoIndexOp(ctx.root, run);
 }

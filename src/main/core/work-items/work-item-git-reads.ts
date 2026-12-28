@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { parseNumstat } from '@main/core/git/numstat';
 import { readUntrackedLineCounts } from '@main/core/git/untracked-line-counts';
+import { WORKING_TREE_DIFF } from '@main/core/git/working-tree-diff';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
 import { existsInHead, getStagedPaths } from './file-revert';
 
@@ -58,8 +59,7 @@ function splitLines(stdout: string): string[] {
  */
 export async function readChangedFiles(repoPath: string): Promise<ChangedFile[]> {
   const numstatOut = await runGit(repoPath, [
-    ...QUOTEPATH_OFF,
-    'diff',
+    ...WORKING_TREE_DIFF,
     '--numstat',
     '--no-renames',
     'HEAD',

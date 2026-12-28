@@ -9,6 +9,7 @@ import {
 import type { IExecutionContext } from '@main/core/execution-context/types';
 import type { FileSystemProvider } from '@main/core/fs/types';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
+import { WORKING_TREE_DIFF } from '../working-tree-diff';
 import type { CatFileBatch } from './cat-file-batch';
 import {
   MAX_DIFF_CONTENT_BYTES,
@@ -67,9 +68,9 @@ export async function getFileDiff(
   const diffArgs = (() => {
     switch (base.kind) {
       case 'staged':
-        return ['diff', '--no-color', '--unified=2000', '--cached', '--', filePath];
+        return [...WORKING_TREE_DIFF, '--no-color', '--unified=2000', '--cached', '--', filePath];
       case 'head':
-        return ['diff', '--no-color', '--unified=2000', 'HEAD', '--', filePath];
+        return [...WORKING_TREE_DIFF, '--no-color', '--unified=2000', 'HEAD', '--', filePath];
       default:
         return [
           'diff',

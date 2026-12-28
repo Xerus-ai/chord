@@ -25,7 +25,7 @@ import type { Result } from '@shared/result';
 import type { IExecutionContext } from '@main/core/execution-context/types';
 import type { FileSystemProvider } from '@main/core/fs/types';
 import type { IDisposable } from '@main/lib/lifecycle';
-import { enqueueRepoIndexOp } from '../git-index-queue';
+import { queueIndexOp } from '../git-index-queue';
 import type { GitProvider } from '../types';
 import { CatFileBatch } from './cat-file-batch';
 import * as branchOps from './git-branch-ops';
@@ -184,9 +184,7 @@ export class GitService implements GitProvider, IDisposable {
   }
 
   async softReset(): Promise<Result<{ subject: string; body: string }, SoftResetError>> {
-    return enqueueRepoIndexOp(this.ctx.root ?? '', () =>
-      remoteOps.softReset(this.ctx, (opts) => this.getLog(opts))
-    );
+    return queueIndexOp(this.ctx, () => remoteOps.softReset(this.ctx, (opts) => this.getLog(opts)));
   }
 
   async getRemotes(): Promise<{ name: string; url: string }[]> {

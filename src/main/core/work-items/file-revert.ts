@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process';
-import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { enqueueRepoIndexOp } from '@main/core/git/git-index-queue';
+import { LocalExecutionContext } from '@main/core/execution-context/local-execution-context';
+import { LocalFileSystem } from '@main/core/fs/impl/local-fs';
+import { revertFiles, stageFiles } from '@main/core/git/impl/git-status-ops';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
 
 const execFileAsync = promisify(execFile);
@@ -73,23 +74,14 @@ export async function discardWorkItemFileChanges(
   filePath: string
 ): Promise<void> {
   assertInsideRepo(repoPath, filePath);
-  const tracked = await existsInHead(repoPath, filePath);
-
-  await enqueueRepoIndexOp(repoPath, async () => {
-    if (tracked) {
-      await runGit(repoPath, ['checkout', 'HEAD', '--', filePath]);
-      return;
-    }
-
-    await runGit(repoPath, ['rm', '--cached', '--force', '--ignore-unmatch', '--', filePath]);
-    await rm(path.resolve(repoPath, filePath), { force: true });
-  });
+  const ctx = new LocalExecutionContext({ root: repoPath });
+  await revertFiles(ctx, new LocalFileSystem(repoPath), [filePath]);
 }
 
 /** Stages one file — "Apply All" in the diff viewer. */
 export async function stageWorkItemFile(repoPath: string, filePath: string): Promise<void> {
   assertInsideRepo(repoPath, filePath);
-  await enqueueRepoIndexOp(repoPath, () => runGit(repoPath, ['add', '--', filePath]));
+  await stageFiles(new LocalExecutionContext({ root: repoPath }), [filePath]);
 }
 
 /**

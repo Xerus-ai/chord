@@ -13,6 +13,7 @@ import { DEFAULT_REMOTE_NAME } from '@shared/git-utils';
 import type { IExecutionContext } from '@main/core/execution-context/types';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
 import { parseNumstat } from '../numstat';
+import { WORKING_TREE_DIFF } from '../working-tree-diff';
 import { readBranchPublication } from './git-branch-publication';
 import { mapStatus } from './git-utils';
 
@@ -99,10 +100,12 @@ export async function getChangedFiles(
       ? toRangeString(base as MergeBaseRange)
       : toRefString(base as GitObjectRef);
 
-  const diffArgs = isStaged ? ['diff', '--numstat', '--cached'] : ['diff', '--numstat', ref];
+  const diffArgs = isStaged
+    ? [...WORKING_TREE_DIFF, '--numstat', '--cached']
+    : [...WORKING_TREE_DIFF, '--numstat', ref];
   const nameArgs = isStaged
-    ? ['diff', '--name-status', '--cached']
-    : ['diff', '--name-status', ref];
+    ? [...WORKING_TREE_DIFF, '--name-status', '--cached']
+    : [...WORKING_TREE_DIFF, '--name-status', ref];
 
   const [numstatResult, nameStatusResult] = await Promise.all([
     ctx.exec(GIT_EXECUTABLE, diffArgs).catch(() => ({ stdout: '' })),
@@ -156,7 +159,6 @@ export async function getCommitFiles(
     commitHash,
   ]);
 
-  const statLines = stdout.trim().split('\n').filter(Boolean);
   const statusLines = nameStatus.trim().split('\n').filter(Boolean);
 
   const statusMap = new Map<string, string>();
@@ -166,14 +168,10 @@ export async function getCommitFiles(
     statusMap.set(filePath, mapStatus(code ?? ''));
   }
 
-  return statLines.map((line) => {
-    const [addStr, delStr, ...pathParts] = line.split('\t');
-    const filePath = pathParts.join('\t');
-    return {
-      path: filePath,
-      status: statusMap.get(filePath) || 'modified',
-      additions: addStr === '-' ? 0 : Number.parseInt(addStr || '0', 10) || 0,
-      deletions: delStr === '-' ? 0 : Number.parseInt(delStr || '0', 10) || 0,
-    };
-  });
+  return [...parseNumstat(stdout)].map(([filePath, { additions, deletions }]) => ({
+    path: filePath,
+    status: statusMap.get(filePath) || 'modified',
+    additions,
+    deletions,
+  }));
 }

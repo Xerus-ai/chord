@@ -35,6 +35,7 @@ export function countAddedLines(content: Buffer): number {
 const CHUNK_BYTES = 64 * 1024;
 /** A file past this size is counted again only once it changed: its readers poll. */
 const REMEMBERED_FROM_BYTES = 512 * 1024;
+const REMEMBERED_FILES = 100;
 const rememberedCounts = new Map<string, { size: number; mtimeMs: number; added: number }>();
 
 /**
@@ -63,8 +64,12 @@ export async function countFileAddedLines(absolutePath: string): Promise<number>
       position += bytesRead;
     }
     const added = last === 0x0a ? lines : lines + 1;
-    if (size >= REMEMBERED_FROM_BYTES) rememberedCounts.set(absolutePath, { size, mtimeMs, added });
-    else rememberedCounts.delete(absolutePath);
+    rememberedCounts.delete(absolutePath);
+    if (size >= REMEMBERED_FROM_BYTES) {
+      rememberedCounts.set(absolutePath, { size, mtimeMs, added });
+      const [oldest] = rememberedCounts.keys();
+      if (rememberedCounts.size > REMEMBERED_FILES) rememberedCounts.delete(oldest!);
+    }
     return added;
   } finally {
     await file.close();
