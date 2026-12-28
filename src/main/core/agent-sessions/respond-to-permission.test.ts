@@ -74,6 +74,10 @@ describe('respondToWorkItemPermission', () => {
     for (const sessionId of ['codex-1', 'codex-2']) {
       const server = writeCodexTestServer(root, sessionId);
       const { bridge, ids, onEvent } = publishRequests(sessionId);
+      let markExited = () => {};
+      const exited = new Promise<void>((resolve) => {
+        markExited = resolve;
+      });
       const chatHandle = await startCodexSession({
         command: server.command,
         cwd: root,
@@ -83,7 +87,7 @@ describe('respondToWorkItemPermission', () => {
         onEvent,
         onThreadId: () => {},
         onStderr: () => {},
-        onExit: () => {},
+        onExit: () => markExited(),
       });
       registerActiveSession({
         sessionId,
@@ -96,7 +100,9 @@ describe('respondToWorkItemPermission', () => {
       });
       cleanups.push(() => {
         unregisterActiveSession(sessionId);
-        return chatHandle.close();
+        void chatHandle.close();
+        // The server runs in `root`; Windows cannot remove the folder before it exits.
+        return exited;
       });
       chatHandle.sendMessage('go');
       await vi.waitFor(() => expect(ids).toHaveLength(1));
