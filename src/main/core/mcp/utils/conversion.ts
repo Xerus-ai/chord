@@ -46,6 +46,51 @@ export function mcpServerToRaw(server: McpServer): RawServerEntry {
   return raw;
 }
 
+/** The fields an `McpServer` states, under the names the agents give them. */
+const MODELLED_FIELDS = new Set(['command', 'args', 'url', 'httpUrl', 'headers', 'env']);
+
+/**
+ * The agents' own fields that belong to one transport. Codex refuses its whole config when a
+ * stdio server has one of its HTTP fields.
+ */
+const TRANSPORT_FIELDS = new Set([
+  'type',
+  // stdio
+  'cwd',
+  'env_vars',
+  'envFile',
+  'environment',
+  // http
+  'auth',
+  'authProviderType',
+  'bearer_token_env_var',
+  'env_http_headers',
+  'headersHelper',
+  'http_headers',
+  'oauth',
+  'oauth_resource',
+  'scopes',
+]);
+
+/**
+ * `adapted`, the entry to write, with the fields of the agent's `stored` entry that an `McpServer`
+ * does not hold: timeouts, tool lists, whether the server is on. They win over an adapter's
+ * defaults (`enabled`, `tools`), which are for a new entry.
+ */
+export function keepUnmodelledFields(
+  stored: RawServerEntry,
+  adapted: RawServerEntry,
+  sameTransport: boolean
+): RawServerEntry {
+  const kept = Object.entries(stored).filter(
+    ([key]) =>
+      !MODELLED_FIELDS.has(key) &&
+      !(key === 'type' && 'type' in adapted) &&
+      (sameTransport || !TRANSPORT_FIELDS.has(key))
+  );
+  return { ...adapted, ...Object.fromEntries(kept) };
+}
+
 export function rawEntryToMcpFields(server: McpServer): Record<string, unknown> {
   const fields: Record<string, unknown> = {};
   if (server.command) fields.command = server.command;
