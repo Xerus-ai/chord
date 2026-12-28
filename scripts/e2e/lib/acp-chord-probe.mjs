@@ -77,7 +77,16 @@ export async function probeAcpChordTools({ cwd, serverFor, timeoutMs = 240_000 }
       const previous = toolCalls.get(update.toolCallId) ?? {};
       toolCalls.set(update.toolCallId, { ...previous, ...update });
     },
-    onPermissionRequest: () => {},
+    // The client asks for every tool the agent asks about. The one tool this
+    // prompt names is allowed once; anything else is refused.
+    onPermissionRequest: (request) => {
+      const isListCall = JSON.stringify([request.title, request.input]).includes('list_artifacts');
+      const wanted = isListCall ? 'allow_once' : 'reject_once';
+      const option = request.options.find((o) => o.kind === wanted);
+      if (!option) throw new Error(`the agent offered no ${wanted} option`);
+      client.respondToPermission(request.requestId, option.optionId);
+    },
+    onPermissionWithdrawn: () => {},
     onError: (e) => console.error('acp probe error:', e.message),
     onExit: (code) => {
       exitCode = code;
@@ -96,7 +105,7 @@ export async function probeAcpChordTools({ cwd, serverFor, timeoutMs = 240_000 }
       ),
     ]);
   } finally {
-    client.kill();
+    await client.stop();
     cleanup();
   }
 
