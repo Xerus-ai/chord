@@ -216,6 +216,7 @@ describe('test:mutation break (2dgv.115)', () => {
       'src/calc.test.ts': test,
     });
     copyFileSync(join(APP, 'stryker.config.mjs'), join(dir, 'stryker.config.mjs'));
+    copyFileSync(join(APP, 'vitest.mutation.config.ts'), join(dir, 'vitest.mutation.config.ts'));
     symlinkSync(join(APP, 'node_modules'), join(dir, 'node_modules'), 'junction');
     links.push(join(dir, 'node_modules'));
     put(dir, { 'src/calc.ts': CLAMP + IS_SMALL });
@@ -297,4 +298,16 @@ describe('test:mutation break (2dgv.115)', () => {
     expect(r.stdout).toMatch(/^survived \(no coverage\) src\/lonely\.ts:2 /m);
     expect(r.stdout).toMatch(/^mutation: score 0% \(0 of \d+ killed\), break 50%$/m);
   }, 840_000);
+});
+
+// The app's mutation config runs every vitest project the mutation job can: a project added to or
+// dropped from vitest.config.ts, or node-codex / deploy-db let back in, fails here (2dgv.132).
+describe('test:mutation vitest config (2dgv.132)', () => {
+  it('runs every project but node-codex and deploy-db', async () => {
+    const { default: config } = await import('../vitest.mutation.config');
+    const names = (config.test?.projects ?? []).map(
+      (p) => (p as { test?: { name?: string } }).test?.name
+    );
+    expect([...names].sort()).toEqual(['browser', 'node', 'node-lane-runs', 'node-solo', 'server']);
+  });
 });

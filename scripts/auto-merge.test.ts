@@ -117,10 +117,19 @@ function run(
   return spawnSync(process.execPath, [SCRIPT, ...args, ...extra], { encoding: 'utf8' });
 }
 
-function decide(p: object, statuses: object[], runs: Run[], files: File[] | null = small) {
+/** devstation-2dgv.131: the harness's verdict (`harness-verdict`, posted by verify-run.py with the
+ *  harness's token, xerus-chord-bot) gates the merge with the App's. The tests of other rules
+ *  give every head the harness APPROVE, so each decides on the rule it names; decideRaw does not. */
+const harnessApprove = status('harness-verdict', 'success', 'APPROVE, round 1', TOKEN_USER);
+
+function decideRaw(p: object, statuses: object[], runs: Run[], files: File[] | null = small) {
   const r = run(p, statuses, runs, files, ['--trusted-creator', TRUSTED]);
   if (r.status !== 0) throw new Error(`auto-merge.mjs exited ${r.status}: ${r.stdout}${r.stderr}`);
   return JSON.parse(r.stdout) as { action: string; reason: string };
+}
+
+function decide(p: object, statuses: object[], runs: Run[], files: File[] | null = small) {
+  return decideRaw(p, [harnessApprove, ...statuses], runs, files);
 }
 
 /** The block of a critical PR: the user merges it (devstation-2dgv.114). */
@@ -128,14 +137,14 @@ const critical = (why: string) => `critical (${why}): the user merges`;
 /** The enable of a high PR: it merges itself, as a low one does (devstation-2dgv.114). */
 const highEnables = (why: string) => ({
   action: 'enable',
-  reason: `high tier (${why}), every check green, verifier APPROVE`,
+  reason: `high tier (${why}), every check green, verifier and harness APPROVE`,
 });
 
 describe('auto-merge of a low-tier PR (devstation-4x42.57)', () => {
   it('enables auto-merge for a low tier PR with green checks and an APPROVE verdict', () => {
     expect(decide(pr(), [tierLow, approve], green)).toEqual({
       action: 'enable',
-      reason: 'low tier, every check green, verifier APPROVE',
+      reason: 'low tier, every check green, verifier and harness APPROVE',
     });
     // Already on: nothing to do.
     const on = pr({ autoMergeRequest: { mergeMethod: 'MERGE' } });
@@ -512,5 +521,104 @@ describe('the verifier counts only from the chord-verifier App (devstation-4x42.
     const bad = run(pr(), [tierLow, noId], green, small, ['--trusted-creator', TRUSTED]);
     expect(bad.status).toBe(2);
     expect(bad.stderr).toContain('a status without context, state or id');
+  });
+});
+
+/**
+ * devstation-2dgv.131: app PR #53 merged at head 98d9ad4 on green checks, a high tier and the
+ * App's APPROVE while verify-run.py's verdict on that head was REQUEST_CHANGES: the harness posted
+ * no verdict and the script read none. Now verify-run.py posts `harness-verdict` and a merge needs
+ * both reviewers. .github/risk-tiers.json (the default branch's, like the tier lists) names the
+ * context and the one login whose success counts (`harness_verdict`): a PR's own workflow posts as
+ * github-actions[bot], so its success is absent. A failure counts from anyone and stays: the
+ * harness REQUEST_CHANGES on a head is not undone by a later success on that head.
+ */
+describe('both reviewers gate the merge (devstation-2dgv.131)', () => {
+  const tierPr53 = status(
+    'risk-tier',
+    'success',
+    'high: **/package.json matched package.json; **/pnpm-lock.yaml matched pnpm-lock.yaml',
+    TOKEN_USER
+  );
+  const harnessChanges = status(
+    'harness-verdict',
+    'failure',
+    'REQUEST_CHANGES, round 1',
+    TOKEN_USER
+  );
+  const on = pr({ autoMergeRequest: { mergeMethod: 'MERGE' } });
+
+  it('the PR #53 case: a high PR with the App APPROVE and a harness REQUEST_CHANGES does not merge', () => {
+    const block = {
+      action: 'none',
+      reason: 'harness-verdict is failure: REQUEST_CHANGES, round 1',
+    };
+    expect(decideRaw(pr(), [tierPr53, approve, harnessChanges], green)).toEqual(block);
+    // Auto-merge already on (enabled before the verdict arrived) is turned off.
+    expect(decideRaw(on, [tierPr53, approve, harnessChanges], green)).toEqual({
+      ...block,
+      action: 'disable',
+    });
+  });
+
+  it('waits for the harness verdict: the App APPROVE alone enables nothing', () => {
+    const wait = {
+      action: 'none',
+      reason: 'no harness-verdict APPROVE from xerus-chord-bot on the head yet',
+    };
+    expect(decideRaw(pr(), [tierPr53, approve], green)).toEqual(wait);
+    const pending = status('harness-verdict', 'pending', 'reviewing', TOKEN_USER);
+    expect(decideRaw(pr(), [tierLow, approve, pending], green)).toEqual(wait);
+    expect(decideRaw(pr(), [tierPr53, approve, harnessApprove], green).action).toBe('enable');
+  });
+
+  it("a harness APPROVE from another creator (a PR's own workflow) is absent", () => {
+    const actions: Creator = {
+      ...TOKEN_USER,
+      login: 'github-actions[bot]',
+      type: 'Bot',
+      id: 41898282,
+    };
+    const forged = status('harness-verdict', 'success', 'APPROVE, round 1', actions);
+    const app = status('harness-verdict', 'success', 'APPROVE, round 1', APP_USER);
+    expect(decideRaw(pr(), [tierLow, approve, forged, app], green).reason).toBe(
+      'no harness-verdict APPROVE from xerus-chord-bot on the head yet'
+    );
+  });
+
+  it('a harness REQUEST_CHANGES stays: a later APPROVE on the same head does not undo it', () => {
+    const later = status('harness-verdict', 'success', 'APPROVE, round 2', TOKEN_USER);
+    expect(decideRaw(on, [tierLow, approve, harnessChanges, later], green)).toEqual({
+      action: 'disable',
+      reason: 'harness-verdict is failure: REQUEST_CHANGES, round 1',
+    });
+    // From any creator: a failure can only stop a merge, never start one.
+    const actions: Creator = {
+      ...TOKEN_USER,
+      login: 'github-actions[bot]',
+      type: 'Bot',
+      id: 41898282,
+    };
+    const error = status('harness-verdict', 'error', 'the review did not finish', actions);
+    expect(decideRaw(pr(), [tierLow, approve, harnessApprove, error], green).reason).toBe(
+      'harness-verdict is error: the review did not finish'
+    );
+  });
+
+  it('refuses a tier list that names no harness verdict', () => {
+    const { harness_verdict: _, ...old } = JSON.parse(readFileSync(TIERS, 'utf8'));
+    const file = join(dir, 'tiers-without-harness.json');
+    writeFileSync(file, JSON.stringify(old));
+    const r = run(
+      pr(),
+      [tierLow, approve, harnessApprove],
+      green,
+      small,
+      ['--trusted-creator', TRUSTED],
+      file
+    );
+    expect(r.status).toBe(2);
+    expect(r.stdout).toBe('');
+    expect(r.stderr).toContain('harness_verdict');
   });
 });

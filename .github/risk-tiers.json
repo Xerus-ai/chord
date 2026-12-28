@@ -1,6 +1,11 @@
 {
   "note": "The app's risk tier, one source for GitHub and the harness (devstation-4x42.56, 4x42.57, 2dgv.114). A change is critical when a changed path matches critical_paths: the database and migrations, PTY, SSH, the updater, auth and access, and the rules that decide merges (the workflows, this file, the decision script); only a critical PR waits for the user's merge (the user's decision 2026-12-26). Else it is high when a changed path matches high_paths or it changes more than max_changed_lines lines outside uncounted, and a high PR merges itself on green checks and the verifier's APPROVE; else low. The harness adds its own enforcer paths, its critical harness.json keys and the bead's area labels. scripts/auto-merge.mjs reads this file from the default branch, so a PR cannot loosen its own tier; a list without critical_paths is refused. Dependency manifests and the Node runtime pin are high by path, root or nested (devstation-4x42.181): an Electron bump is a few package.json lines; the lockfile's lines stay uncounted.",
   "max_changed_lines": 300,
+  "harness_verdict": {
+    "note": "devstation-2dgv.131: a low or high PR merges only with both reviewers' APPROVE, the chord-verifier App's (verifier) and the harness's verify-run.py, which posts this context on the head with the harness's token. scripts/auto-merge.mjs counts a success of it only from creator; a failure or error from anyone blocks the head.",
+    "context": "harness-verdict",
+    "creator": "xerus-chord-bot"
+  },
   "critical_paths": [
     "src/main/db/**",
     "drizzle/**",

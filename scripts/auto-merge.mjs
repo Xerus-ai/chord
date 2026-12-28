@@ -5,7 +5,8 @@
 // (`gh api --paginate .../commits/<sha>/statuses`, one JSON object a line, each with its creator)
 // and its check runs (`.../check-runs`) to files; this prints one JSON line {action, reason}:
 //   enable   auto-merge is off, and the PR is open into the base at this head, every check run
-//            succeeded, the verifier's status is success, and the risk tier is low or high
+//            succeeded, the verifier's and the harness's verdict statuses are success, and the
+//            risk tier is low or high
 //   disable  auto-merge is on and something blocks: a failed check, a failed verdict, a critical
 //            tier
 //   none     nothing to do now, with why (a check still runs, a status is missing, already on)
@@ -22,6 +23,15 @@
 // status needs no such trust: it can only make the computed tier stricter, and every one on the
 // head counts, so a `critical` stays critical whatever is posted after it (devstation-4x42.270).
 // `--permit-context` is still accepted from the workflow's call; no tier waits for a permit now.
+// Both reviewers gate the merge (devstation-2dgv.131: PR #53 merged on the App's APPROVE while the
+// harness's verdict was REQUEST_CHANGES). verify-run.py posts the harness's verdict on the head;
+// the tier list's `harness_verdict` {context, creator} names its context and the one login whose
+// success counts (the harness's token). The tier list is the default branch's, so a PR cannot
+// name another; a PR's own workflow posts as github-actions[bot], so its success is absent. A
+// failure or error of that context counts from any creator and stays on the head, as a posted
+// critical does: a later success does not undo a REQUEST_CHANGES. The harness's token is held by
+// the harness's sessions, so this guards against a PR and a missed review, not a session that
+// forges its own verdict; that is the App's review's job.
 import { existsSync, readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 
@@ -129,6 +139,18 @@ function latestRuns(runs, ignored) {
   return [...byName.values()];
 }
 
+/** The harness's verdict on the head: a block (any failure or error, from anyone), an APPROVE
+ *  (a success from the trusted creator), or null (none yet, or only pending). */
+function harnessVerdict(statusList, harness) {
+  const posts = statusList.filter((s) => s.context === harness.context);
+  const failed = posts
+    .filter((s) => s.state !== 'success' && s.state !== 'pending')
+    .sort((a, b) => b.id - a.id)[0];
+  if (failed) return { block: `${harness.context} is ${failed.state}: ${failed.description}` };
+  const trusted = posts.some((s) => s.state === 'success' && s.creator?.login === harness.creator);
+  return trusted ? { approve: true } : null;
+}
+
 /** { ok } | { block } | { wait }, each with why. tierPosts: every `risk-tier` status on the head,
  *  not only the newest: any creator may post one, so a later `low` must not undo a `critical`
  *  (devstation-4x42.270). A tier can only get stricter on a head; a new head starts over. */
@@ -145,9 +167,15 @@ function judge(pr, statuses, tierPosts, runs, computed, opts) {
   const verifier = statuses.get(opts.verifier);
   if (verifier && verifier.state !== 'success' && verifier.state !== 'pending')
     return { block: `${opts.verifier} is ${verifier.state}: ${verifier.description}` };
+  const harness = harnessVerdict(opts.statusList, opts.harness);
+  if (harness?.block) return { block: harness.block };
   if (tierPosts.length === 0) return { wait: `no ${opts.tier} status on the head yet` };
   if (!verifier || verifier.state === 'pending')
     return { wait: `no ${opts.verifier} status on the head yet` };
+  if (!harness)
+    return {
+      wait: `no ${opts.harness.context} APPROVE from ${opts.harness.creator} on the head yet`,
+    };
   if (latest.length === 0) return { wait: 'no check run on the head yet' };
   const running = latest.find((r) => r.status !== 'completed');
   if (running) return { wait: `check ${running.name} is ${running.status}` };
@@ -164,14 +192,19 @@ function judge(pr, statuses, tierPosts, runs, computed, opts) {
   if (critical.length > 0) return { block: `critical (${critical.join('; ')}): the user merges` };
   const high = [...posted.high, ...computed.high];
   if (high.length > 0)
-    return { ok: `high tier (${high.join('; ')}), every check green, verifier APPROVE` };
-  return { ok: 'low tier, every check green, verifier APPROVE' };
+    return {
+      ok: `high tier (${high.join('; ')}), every check green, verifier and harness APPROVE`,
+    };
+  return { ok: 'low tier, every check green, verifier and harness APPROVE' };
 }
 
 export function decide(pr, statusList, checks, computed, opts) {
   const statuses = latestStatuses(statusList, opts.trusted, [opts.verifier]);
   const tierPosts = statusList.filter((s) => s.context === opts.tier);
-  const verdict = judge(pr, statuses, tierPosts, checks.check_runs ?? [], computed, opts);
+  const verdict = judge(pr, statuses, tierPosts, checks.check_runs ?? [], computed, {
+    ...opts,
+    statusList,
+  });
   const on = pr.autoMergeRequest != null;
   if (verdict.ok)
     return on
@@ -189,6 +222,15 @@ function readTiers(file) {
     fail(
       `${file} needs critical_paths, high_paths and uncounted (lists of globs) and max_changed_lines (a number)`
     );
+  const hv = tiers.harness_verdict;
+  if (
+    !hv ||
+    typeof hv.context !== 'string' ||
+    !hv.context ||
+    typeof hv.creator !== 'string' ||
+    !hv.creator
+  )
+    fail(`${file} needs harness_verdict {context, creator}: the harness verdict a merge waits for`);
   return tiers;
 }
 
@@ -223,7 +265,9 @@ function main() {
   };
   const pr = readJson(values.pr);
   if (!Number.isInteger(pr.changedFiles)) fail(`${values.pr} has no changedFiles`);
-  const computed = computedTier(readTiers(values.tiers), readFiles(values.files), pr.changedFiles);
+  const tiers = readTiers(values.tiers);
+  opts.harness = tiers.harness_verdict;
+  const computed = computedTier(tiers, readFiles(values.files), pr.changedFiles);
   let result;
   try {
     result = decide(pr, readStatuses(values.status), readJson(values.checks), computed, opts);

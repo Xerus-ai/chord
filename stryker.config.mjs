@@ -9,7 +9,8 @@
 /** @type {import('@stryker-mutator/api/core').PartialStrykerOptions} */
 export default {
   testRunner: 'vitest',
-  vitest: { configFile: 'vitest.config.ts', related: true },
+  // Without node-codex and deploy-db, which need tools the mutation job lacks (vitest.mutation.config.ts).
+  vitest: { configFile: 'vitest.mutation.config.ts', related: true },
   coverageAnalysis: 'perTest',
   // One runner: the app's suites hold fixed ports (the browser stand-in at 63410, the lane-run
   // block at 50000), so a second runner's setup collides and its mutants read as errors or kills.
