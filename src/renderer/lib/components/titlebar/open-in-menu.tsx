@@ -1,7 +1,7 @@
 import { useHotkey } from '@tanstack/react-hotkeys';
 import { ChevronDown } from 'lucide-react';
 import React, { useCallback, useMemo } from 'react';
-import { getAppById, isValidOpenInAppId, type OpenInAppId } from '@shared/openInApps';
+import { getAppById, isValidOpenInAppId, type OpenInAppId } from '@shared/open-in-apps';
 import { useAppSettingsKey } from '@renderer/features/settings/use-app-settings-key';
 import { useToast } from '@renderer/lib/hooks/use-toast';
 import {
