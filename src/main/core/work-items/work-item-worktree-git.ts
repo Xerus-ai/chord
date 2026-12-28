@@ -4,6 +4,7 @@ import path from 'node:path';
 import { sanitizeRefSegment, toBranchSlug } from '@shared/git-branch-name';
 import { err, ok, type Result } from '@shared/result';
 import { LocalExecutionContext } from '@main/core/execution-context/local-execution-context';
+import { withWorktreeLock } from '@main/core/git/worktree-lock';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
 import { log } from '@main/lib/logger';
 import {
@@ -89,7 +90,9 @@ export async function removeWorkItemWorktree(worktreePath: string): Promise<void
   if (!(await isLinkedWorktree(worktreePath))) return;
 
   const mainRepoPath = await resolveMainRepoPath(worktreePath);
-  await removeHeldWorktree({ repoPath: mainRepoPath, worktreePath, force: true });
+  await withWorktreeLock({ repoPaths: [mainRepoPath] }, () =>
+    removeHeldWorktree({ repoPath: mainRepoPath, worktreePath, force: true })
+  );
 
   log.info('[work-items] removed worktree', { worktreePath, mainRepoPath });
 }

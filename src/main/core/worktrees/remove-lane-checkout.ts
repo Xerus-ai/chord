@@ -1,6 +1,7 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
+import { withWorktreeLock } from '@main/core/git/worktree-lock';
 import { comparablePath } from '@main/core/utils/comparable-path';
 import { removeCompanionCheckout } from '@main/core/work-items/companion-checkout';
 import {
@@ -64,7 +65,9 @@ export async function removeLaneCheckout(lane: LaneCheckoutRow): Promise<void> {
   await removeWorkItemWorktree(lane.path);
   const paired = laneCompanion(lane);
   if (!paired) return;
-  const removed = await removeCompanionCheckout(paired);
+  const removed = await withWorktreeLock({ repoPaths: [paired.companion.path] }, () =>
+    removeCompanionCheckout(paired)
+  );
   if (!removed.success) throw new Error(removed.error.message);
   log.info('[worktrees] removed companion checkout', {
     worktreeId: lane.id,

@@ -94,6 +94,20 @@ describe('provisionLaneCheckout with a companion repository', () => {
     expect(await git(['worktree', 'list', '--porcelain'], companion.path)).not.toContain(pool);
   });
 
+  it('refuses a companion whose folder is gone, before any checkout', async () => {
+    const result = await provisionLaneCheckout({
+      repoPath: repoDir,
+      poolPath: pool,
+      request: { kind: 'new', branchName: 'chord/x' },
+      companion: { ...companion, path: path.join(root, 'moved-away') },
+    });
+    expect(result).toMatchObject({
+      success: false,
+      error: { type: 'worktree_failed', message: expect.stringContaining('Companion repository') },
+    });
+    expect(await git(['branch', '--list', 'chord/x'], repoDir)).toBe('');
+  });
+
   it('refuses a companion that does not ignore the app folder, before any checkout', async () => {
     fs.writeFileSync(path.join(companion.path, '.gitignore'), '');
     await git(['commit', '-am', 'stop ignoring'], companion.path);
