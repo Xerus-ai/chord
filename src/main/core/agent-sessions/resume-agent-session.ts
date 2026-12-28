@@ -7,10 +7,11 @@ import { resumeShellTerminalSession } from '@main/core/agent-sessions/shell-term
 import { getActiveSessions } from '@main/core/work-items/active-sessions';
 import { startSession } from '@main/core/work-items/session-service';
 import { resolveSessionLaneEnv } from '@main/core/work-items/session-task-env';
+import { isLaneClosed } from '@main/core/worktrees/lane-removal';
 import {
-  findWorktreeRow,
   getPrimaryWorktreeRow,
   laneSessionCwd,
+  resolveSessionWorktreeRow,
 } from '@main/core/worktrees/worktree-lookup';
 import { db } from '@main/db/client';
 import { agentSessions, workItems } from '@main/db/schema-work-items';
@@ -44,11 +45,10 @@ export async function resumeAgentSession(sessionId: string) {
   if (!item) return err({ type: 'not_found' as const });
 
   // A session's worktree can be archived (directory removed) after the
-  // session went idle; resuming it would spawn into a missing path.
-  if (row.worktreeId) {
-    const worktreeRow = findWorktreeRow(row.worktreeId);
-    if (worktreeRow?.archivedAt != null) return err({ type: 'worktree_archived' as const });
-  }
+  // session went idle; resuming it would spawn into a missing path, or into
+  // one that is being removed.
+  if (isLaneClosed(resolveSessionWorktreeRow(sessionId)))
+    return err({ type: 'worktree_archived' as const });
 
   const cwd = resolveResumeCwd(row);
 

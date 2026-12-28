@@ -3,6 +3,7 @@ import type { AgentProviderId } from '@shared/agent-provider-registry';
 import { err, ok, type Result } from '@shared/result';
 import { readJustMeSettings } from '@main/core/repo-config/resolve-repo-config';
 import { LaneWaitCancelledError, waitForLane } from '@main/core/worktrees/lane-readiness';
+import { LaneClosedError } from '@main/core/worktrees/lane-removal';
 import {
   getPrimaryWorktreeRow,
   resolveSessionWorktreeRow,
@@ -20,7 +21,6 @@ import {
   deliverToDefaultSession,
   deliverToLiveSession,
   deliverToTargetSession,
-  WorktreeArchivedError,
   type ActiveSession,
   type SessionServiceModule,
 } from './deliver-to-session';
@@ -118,7 +118,7 @@ async function deliverMessage(args: {
     }
     return ok();
   } catch (e) {
-    if (e instanceof WorktreeArchivedError) {
+    if (e instanceof LaneClosedError) {
       return err({
         type: 'worktree_archived' as const,
         message: e.message,

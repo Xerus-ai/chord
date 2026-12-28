@@ -1,6 +1,7 @@
 import { and, desc, eq, isNotNull } from 'drizzle-orm';
 import type { AgentProviderId } from '@shared/agent-provider-registry';
 import { err, ok, type Result } from '@shared/result';
+import { isLaneClosed } from '@main/core/worktrees/lane-removal';
 import {
   getPrimaryWorktreeRow,
   laneSessionCwd,
@@ -23,10 +24,10 @@ export function resolveTargetSessionCwd(
   sessionId: string
 ): Result<string, { type: 'worktree_archived'; message: string }> {
   const worktree = resolveSessionWorktreeRow(sessionId);
-  if (worktree.archivedAt != null) {
+  if (isLaneClosed(worktree)) {
     return err({
       type: 'worktree_archived',
-      message: "That session's worktree has been archived.",
+      message: "That session's worktree is archived or being removed.",
     });
   }
   return ok(laneSessionCwd(worktree));

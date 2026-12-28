@@ -13,6 +13,7 @@ import { prependPlatformContext } from '@main/core/artifacts/platform-instructio
 import type * as ActiveSessions from '@main/core/work-items/active-sessions';
 import type * as SessionService from '@main/core/work-items/session-service';
 import type * as SessionTaskEnv from '@main/core/work-items/session-task-env';
+import { LaneClosedError } from '@main/core/worktrees/lane-removal';
 import { laneSessionCwd, resolveSessionWorktreeRow } from '@main/core/worktrees/worktree-lookup';
 import { db } from '@main/db/client';
 import { agentSessions, type AgentSessionRow, type workItems } from '@main/db/schema-work-items';
@@ -25,15 +26,6 @@ import {
 } from './resolve-chat-session';
 import { runExclusivePerSession, runExclusivePerWorkItem } from './send-locks';
 import type { ThreadDigest } from './thread-digest';
-
-/** Thrown to signal `worktree_archived` out of a deep, lock-scoped callback
-    without smuggling the type through a generic Error message string. */
-export class WorktreeArchivedError extends Error {
-  constructor(sessionId: string) {
-    super(`Worktree for session ${sessionId} is archived`);
-    this.name = 'WorktreeArchivedError';
-  }
-}
 
 /**
  * The chat is registered but takes no input: it is being stopped. The sender is
@@ -151,7 +143,7 @@ export async function deliverToTargetSession(
     }
 
     const cwdResult = resolveTargetSessionCwd(targetRow.id);
-    if (!cwdResult.success) throw new WorktreeArchivedError(targetRow.id);
+    if (!cwdResult.success) throw new LaneClosedError();
     const cwd = cwdResult.data;
 
     const enrichedPrompt = isSlashCommand
