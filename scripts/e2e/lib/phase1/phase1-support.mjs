@@ -83,7 +83,7 @@ export function rootState(root) {
 
 /** Opens New work item with the repository `alias` chosen. */
 export async function openCreateDialog(page, alias) {
-  await page.getByRole('button', { name: /^New work item/ }).click();
+  await page.getByRole('button', { name: /^New work item(?! in )/ }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByText('Create work item', { exact: true }).waitFor({ timeout: 15_000 });
   await dialog.locator('button[aria-haspopup="menu"]').first().click();

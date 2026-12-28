@@ -7,12 +7,13 @@ import {
   Undo2,
   type LucideIcon,
 } from 'lucide-react';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import type { GitChange } from '@shared/git';
 import type { SourceControlGroupOrder } from '@shared/git-settings';
 import { ViewerChips } from '@renderer/features/work-list/file-row';
 import type { WorkItemViewer } from '@renderer/features/work-list/use-viewing-presence';
 import { useShowModal } from '@renderer/lib/modal/modal-provider';
+import { HIDDEN_WHILE_REVEALED, REVEAL_ROW, REVEALED_IN_ROW } from '@renderer/lib/ui/row-reveal';
 import { cn } from '@renderer/utils/utils';
 import { FileGlyph } from '../file-icon';
 import { RailEmpty } from '../rail-primitives';
@@ -23,6 +24,7 @@ import {
   type FolderRow,
   type GroupRow,
 } from './changes-tree';
+import { TREE_ROW_ATTRIBUTE, useFocusAfterRowLeaves } from './use-focus-after-row-leaves';
 
 /** The change-status square: a hairline box around a glyph in the status colour. */
 const STATUS_GLYPH: Record<GitChange['status'], { icon: LucideIcon; tone: string }> = {
@@ -92,10 +94,13 @@ export function ChangesTreeView({
     return byFile;
   }, [viewers]);
 
+  const treeRef = useRef<HTMLDivElement>(null);
+  const noteRowLeaving = useFocusAfterRowLeaves(rows, treeRef);
+
   if (rows.length === 0) return <RailEmpty>No changes</RailEmpty>;
 
   return (
-    <div className="flex flex-col py-1">
+    <div ref={treeRef} className="flex flex-col py-1">
       {rows.map((row) =>
         row.kind === 'file' ? (
           <FileTreeRow
@@ -104,6 +109,7 @@ export function ChangesTreeView({
             viewers={viewersByFile.get(row.path)}
             selected={selectedFile === row.path}
             onOpenDiff={onOpenDiff}
+            onLeaving={noteRowLeaving}
             actions={actions}
           />
         ) : (
@@ -120,6 +126,7 @@ function BranchTreeRow({ row, onToggle }: { row: GroupRow | FolderRow; onToggle:
   return (
     <button
       type="button"
+      {...{ [TREE_ROW_ATTRIBUTE]: row.id }}
       onClick={onToggle}
       aria-expanded={!row.collapsed}
       style={{ paddingLeft: 8 + row.depth * INDENT_PX }}
@@ -154,12 +161,15 @@ function FileTreeRow({
   viewers,
   selected,
   onOpenDiff,
+  onLeaving,
   actions,
 }: {
   row: FileRow;
   viewers: WorkItemViewer[] | undefined;
   selected: boolean;
   onOpenDiff: (filePath: string) => void;
+  /** Told before an action that takes the row out of its group. */
+  onLeaving: (rowId: string) => void;
   actions: ChangesRowActions | null;
 }) {
   const { icon: StatusIcon, tone } = STATUS_GLYPH[row.status];
@@ -168,10 +178,11 @@ function FileTreeRow({
     <div
       data-active={selected}
       style={{ paddingLeft: 8 + row.depth * INDENT_PX }}
-      className="list-card group flex h-7 items-center gap-1.5 rounded-md pr-2.5"
+      className={cn('list-card flex h-7 items-center gap-1.5 rounded-md pr-2.5', REVEAL_ROW)}
     >
       <button
         type="button"
+        {...{ [TREE_ROW_ATTRIBUTE]: row.id }}
         onClick={() => onOpenDiff(row.path)}
         title={row.path}
         className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 border-none bg-transparent p-0 text-left"
@@ -183,14 +194,15 @@ function FileTreeRow({
       <Totals added={row.added} removed={row.removed} />
       {viewers && viewers.length > 0 && <ViewerChips viewers={viewers} />}
 
-      {/* The square states the change; hovering swaps it for the two things
-          you can do about it, so a quiet row stays quiet (prototype `.tr`). */}
+      {/* The square states the change; hovering or focusing the row swaps it
+          for the two things you can do about it, so a quiet row stays quiet
+          (prototype `.tr`). */}
       <span
         aria-label={row.status}
         title={row.status}
         className={cn(
           'flex size-3.5 shrink-0 items-center justify-center rounded-xs border border-current',
-          actions && 'group-hover:hidden',
+          actions && HIDDEN_WHILE_REVEALED,
           tone
         )}
       >
@@ -199,12 +211,24 @@ function FileTreeRow({
           strokeWidth={StatusIcon === Circle ? 0 : 2.5}
         />
       </span>
-      {actions && <FileRowActions row={row} actions={actions} />}
+      {actions && <FileRowActions row={row} actions={actions} onLeaving={onLeaving} />}
     </div>
   );
 }
 
-function FileRowActions({ row, actions }: { row: FileRow; actions: ChangesRowActions }) {
+function FileRowActions({
+  row,
+  actions,
+  onLeaving,
+}: {
+  row: FileRow;
+  actions: ChangesRowActions;
+  onLeaving: (rowId: string) => void;
+}) {
+  const leaveBy = (act: (filePath: string) => void) => {
+    onLeaving(row.id);
+    act(row.path);
+  };
   const showConfirm = useShowModal('confirmActionModal');
   const confirmDiscard = () =>
     showConfirm({
@@ -212,18 +236,19 @@ function FileRowActions({ row, actions }: { row: FileRow; actions: ChangesRowAct
       description: `This restores ${row.path} to its last committed state. The changes are not recoverable from Chord.`,
       confirmLabel: 'Discard',
       variant: 'destructive',
-      onSuccess: () => actions.onDiscard(row.path),
+      onSuccess: () => leaveBy(actions.onDiscard),
     });
 
   return (
-    <span className="hidden shrink-0 items-center gap-0.5 group-hover:flex">
+    <span className={cn('flex shrink-0 items-center gap-0.5', REVEALED_IN_ROW)}>
       <RowAction
         label={
           row.canDiscard
             ? `Discard changes to ${row.name}`
             : 'Resolve the conflict before discarding this file'
         }
-        disabled={actions.busy || !row.canDiscard}
+        busy={actions.busy}
+        disabled={!row.canDiscard}
         onClick={confirmDiscard}
       >
         <Undo2 className="size-icon-xs" />
@@ -231,16 +256,16 @@ function FileRowActions({ row, actions }: { row: FileRow; actions: ChangesRowAct
       {row.group === 'staged' ? (
         <RowAction
           label={`Unstage ${row.name}`}
-          disabled={actions.busy}
-          onClick={() => actions.onUnstage(row.path)}
+          busy={actions.busy}
+          onClick={() => leaveBy(actions.onUnstage)}
         >
           <Minus className="size-icon-xs" />
         </RowAction>
       ) : (
         <RowAction
           label={`Stage ${row.name}`}
-          disabled={actions.busy}
-          onClick={() => actions.onStage(row.path)}
+          busy={actions.busy}
+          onClick={() => leaveBy(actions.onStage)}
         >
           <Plus className="size-icon-xs" />
         </RowAction>
@@ -266,12 +291,15 @@ function Totals({ added, removed, dim }: { added: number; removed: number; dim?:
 
 function RowAction({
   label,
-  disabled,
+  busy,
+  disabled = false,
   onClick,
   children,
 }: {
   label: string;
-  disabled: boolean;
+  /** Git is working: the press is ignored, but the button keeps the focus `disabled` would drop. */
+  busy: boolean;
+  disabled?: boolean;
   onClick: () => void;
   children: React.ReactNode;
 }) {
@@ -281,8 +309,9 @@ function RowAction({
       aria-label={label}
       title={label}
       disabled={disabled}
-      onClick={onClick}
-      className="flex cursor-pointer items-center justify-center rounded-xs border-none bg-transparent p-0.5 text-text-passive transition-colors hover:bg-surface-inset hover:text-text-muted disabled:cursor-default disabled:text-text-disabled disabled:hover:bg-transparent"
+      aria-disabled={busy || undefined}
+      onClick={busy ? undefined : onClick}
+      className="flex cursor-pointer items-center justify-center rounded-xs border-none bg-transparent p-0.5 text-text-passive transition-colors hover:bg-surface-inset hover:text-text-muted disabled:cursor-default disabled:text-text-disabled disabled:hover:bg-transparent aria-disabled:cursor-default aria-disabled:text-text-disabled aria-disabled:hover:bg-transparent"
     >
       {children}
     </button>

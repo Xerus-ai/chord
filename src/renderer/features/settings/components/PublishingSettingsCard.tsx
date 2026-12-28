@@ -105,7 +105,7 @@ export function PublishingSettingsCard() {
               'New artifacts are published to this space.'
             )
           }
-          control={
+          control={(labelling) => (
             <Select
               value={spaceKey ?? ''}
               items={spaceItems}
@@ -115,7 +115,7 @@ export function PublishingSettingsCard() {
               }
             >
               <SelectTrigger
-                aria-label="Default Confluence space"
+                {...labelling}
                 className="w-auto min-w-40 shrink-0 gap-2 [&>span]:line-clamp-none"
               >
                 <SelectValue
@@ -130,7 +130,7 @@ export function PublishingSettingsCard() {
                 ))}
               </SelectContent>
             </Select>
-          }
+          )}
         />
       </div>
       <div className="flex flex-col gap-2 p-4">

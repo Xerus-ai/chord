@@ -12,6 +12,7 @@ import { useState } from 'react';
 import type { RepoIcon } from '@shared/repo-icons';
 import type { WorkItemStatusBucket } from '@shared/work-item-status';
 import { getStatusWord, statusSignalForBucket, statusTextClass } from '@renderer/lib/status-dot';
+import { HIDDEN_WHILE_REVEALED, REVEAL_ROW, REVEALED_IN_ROW } from '@renderer/lib/ui/row-reveal';
 import { cn } from '@renderer/utils/utils';
 import { RepoGroupMenu, type RepoGroupActions } from './repo-group-menu';
 import { RepoIdentityTile } from './repo-identity-tile';
@@ -73,7 +74,11 @@ interface GroupHeaderIdentity {
   icon?: RepoIcon | null;
 }
 
-/** A project row: 28px, 13px semibold. */
+/**
+ * A project row: 28px, 13px semibold. The whole row collapses the group for a
+ * pointer; the keyboard's way in is its `GroupToggle`, whose press bubbles up
+ * to here.
+ */
 function GroupRowShell({
   onClick,
   onContextMenu,
@@ -88,10 +93,42 @@ function GroupRowShell({
       data-sidebar-group-header
       onClick={onClick}
       onContextMenu={onContextMenu}
-      className="group flex h-7 cursor-pointer select-none items-center gap-1.5 rounded-md px-2 transition-colors hover:bg-surface-hover"
+      className={cn(
+        'flex h-7 cursor-pointer select-none items-center gap-1.5 rounded-md px-2 transition-colors hover:bg-surface-hover',
+        'has-[[data-group-toggle]:focus-visible]:ring-1 has-[[data-group-toggle]:focus-visible]:ring-inset has-[[data-group-toggle]:focus-visible]:ring-selected-border',
+        REVEAL_ROW
+      )}
     >
       {children}
     </div>
+  );
+}
+
+/** The group row's label, as the button that collapses it. The row draws its focus ring. */
+function GroupToggle({
+  isCollapsed,
+  title,
+  className,
+  children,
+}: {
+  isCollapsed: boolean;
+  title?: string;
+  className: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      data-group-toggle
+      aria-expanded={!isCollapsed}
+      title={title}
+      className={cn(
+        'min-w-0 flex-1 cursor-pointer truncate text-left text-list-row font-semibold leading-none outline-none',
+        className
+      )}
+    >
+      {children}
+    </button>
   );
 }
 
@@ -122,9 +159,9 @@ export function CollapsibleSection({
         <span className="flex size-icon-md shrink-0 items-center justify-center">
           <CircleCheck className="size-icon-sm text-text-muted" strokeWidth={1.75} />
         </span>
-        <span className="min-w-0 flex-1 truncate text-list-row font-semibold leading-none text-text-muted">
+        <GroupToggle isCollapsed={collapsed} className="text-text-muted">
           {label}
-        </span>
+        </GroupToggle>
         <span className="text-tiny tracking-tiny tabular-nums text-text-passive">{count}</span>
       </GroupRowShell>
       {!collapsed && children}
@@ -136,7 +173,7 @@ export function CollapsibleSection({
  * A group header — a repo (identity tile) or a status bucket (status icon).
  *
  * The trailing slot is the prototype's `.gh`: the item count normally, swapped
- * for the actions on hover or while the menu is open, with the chevron always
+ * for the actions on hover, on keyboard focus or while the menu is open, with the chevron always
  * last so the collapse affordance never moves. `···` and `+` are repo-only,
  * and only for a repo with a row in the local `repos` table — a teammate's
  * repo name and the `'no-repo'` group have neither an icon to set nor an id
@@ -194,28 +231,26 @@ export function GroupHeader({
       {/* A project is the loudest label in the list: full foreground at
           semibold, against muted rows. At muted/normal weight the groups
           disappeared into the items under them. */}
-      <span
-        title={tooltip ?? undefined}
-        className="min-w-0 flex-1 truncate text-list-row font-semibold leading-none text-text"
-      >
+      <GroupToggle isCollapsed={isCollapsed} title={tooltip ?? undefined} className="text-text">
         {title}
-      </span>
+      </GroupToggle>
 
       <span
         className={cn(
           'shrink-0 text-tiny tracking-tiny tabular-nums text-text-passive',
-          hasActions && 'group-hover:hidden',
+          hasActions && HIDDEN_WHILE_REVEALED,
           hasActions && menuOpen && 'hidden'
         )}
       >
         {itemCount}
       </span>
 
-      {/* Removed from layout, not just made transparent: an invisible
-          `opacity-0` slot still took ~48px, parking the count mid-row on repos
+      {/* Out of layout, not just made transparent: an invisible `opacity-0` slot still took ~48px, parking the count mid-row on repos
           with actions while teammate repos had it beside the chevron. */}
       {hasActions && (
-        <span className={cn('hidden shrink-0 items-center group-hover:flex', menuOpen && 'flex')}>
+        <span
+          className={cn('flex shrink-0 items-center', REVEALED_IN_ROW, menuOpen && 'not-sr-only')}
+        >
           {repoActions && (
             <RepoGroupMenu
               repoId={groupKey}

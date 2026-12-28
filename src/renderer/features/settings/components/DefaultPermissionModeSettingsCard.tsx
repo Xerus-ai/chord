@@ -20,13 +20,16 @@ function AgentName({ providerId, name }: { providerId: AgentProviderId; name: st
   const config = agentConfig[providerId];
   return (
     <span className="flex items-center gap-2">
-      <AgentLogo
-        logo={config.logo}
-        alt={config.alt}
-        isSvg={config.isSvg}
-        invertInDark={config.invertInDark}
-        className="size-4 shrink-0"
-      />
+      {/* The name beside it says it all: announced too, the row reads “Claude Code Claude Code”. */}
+      <span aria-hidden className="flex shrink-0">
+        <AgentLogo
+          logo={config.logo}
+          alt={config.alt}
+          isSvg={config.isSvg}
+          invertInDark={config.invertInDark}
+          className="size-4 shrink-0"
+        />
+      </span>
       {name}
     </span>
   );
@@ -70,7 +73,7 @@ function AgentDefaultModeRow({
           ? `${provider.name} reports its modes when a session starts. Start one to choose.`
           : undefined
       }
-      control={
+      control={(labelling) =>
         modes.length > 0 && (
           <Select
             value={saved ?? AGENT_DEFAULT}
@@ -78,7 +81,10 @@ function AgentDefaultModeRow({
             disabled={disabled}
             onValueChange={(next) => (next === AGENT_DEFAULT ? onClear() : onPick(next as string))}
           >
-            <SelectTrigger className="w-auto shrink-0 gap-2 [&>span]:line-clamp-none">
+            <SelectTrigger
+              {...labelling}
+              className="w-auto shrink-0 gap-2 [&>span]:line-clamp-none"
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent className="min-w-max">
