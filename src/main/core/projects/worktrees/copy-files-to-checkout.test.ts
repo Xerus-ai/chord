@@ -113,10 +113,49 @@ describe('copyFilesToCheckout', () => {
 
     expect(result).toMatchObject({
       success: false,
-      error: { type: 'outside_checkout', path: 'config/.env' },
+      error: { type: 'destination_linked', path: 'config/.env' },
     });
     expect(fs.readdirSync(outside)).toEqual([]);
     expect(fs.existsSync(path.join(checkoutDir, '.env'))).toBe(false);
+  });
+
+  it('never writes a copied file into another file of the checkout', async () => {
+    fs.symlinkSync('.env.example', path.join(checkoutDir, '.env'));
+
+    const result = await copyFilesToCheckout({
+      repoPath: repoDir,
+      checkoutPath: checkoutDir,
+      patterns: ['.env'],
+    });
+
+    expect(result).toMatchObject({ success: false, error: { type: 'destination_linked' } });
+    expect(fs.readFileSync(path.join(checkoutDir, '.env.example'), 'utf8')).toBe('TRACKED=1');
+  });
+
+  it('keeps a file that setup linked to the main checkout, so setup can run again', async () => {
+    fs.symlinkSync(path.join(repoDir, '.env'), path.join(checkoutDir, '.env'));
+
+    const result = await copyFilesToCheckout({
+      repoPath: repoDir,
+      checkoutPath: checkoutDir,
+      patterns: ['.env*'],
+    });
+
+    expect(result).toEqual({ success: true, data: { copied: ['.env.local'], kept: ['.env'] } });
+    expect(fs.readFileSync(path.join(repoDir, '.env'), 'utf8')).toBe('SECRET=abc');
+  });
+
+  it('copies a file with a non-ASCII name', async () => {
+    fs.appendFileSync(path.join(repoDir, '.gitignore'), '*.key\n');
+    fs.writeFileSync(path.join(repoDir, 'clé.key'), 'k');
+
+    const result = await copyFilesToCheckout({
+      repoPath: repoDir,
+      checkoutPath: checkoutDir,
+      patterns: ['*.key'],
+    });
+
+    expect(result).toEqual({ success: true, data: { copied: ['clé.key'], kept: [] } });
   });
 
   it('refuses the whole copy when the matches exceed the file limit', async () => {
