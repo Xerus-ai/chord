@@ -8,6 +8,10 @@ import { createWsRateLimiter } from './middleware/rate-limit.js';
 // A client with more unsynced content than this cannot sync it.
 export const MAX_FRAME_BYTES = 20 * 1024 * 1024;
 
+// What may wait for a client to read it: a whole document on a first sync, and
+// as much again of what others do meanwhile, so a slow connection is not cut off.
+const MAX_UNREAD_BYTES = 2 * MAX_FRAME_BYTES;
+
 interface Allowance {
   bytes: number;
   frames: number;
@@ -49,7 +53,8 @@ class Spending {
  * frame for a document the socket has not joined (joined = signed in to and
  * loaded), so those frames share allowances that last the life of the socket.
  * Until the first sign-in the raw bytes count too: a frame still arriving
- * takes memory before it is a message.
+ * takes memory before it is a message. What the socket does not read is held
+ * too, for as long as it is open, so that has a limit of its own.
  */
 export class CollabSocketBudget {
   /** Documents signed in to and still loading. */
@@ -93,6 +98,18 @@ export class CollabSocketBudget {
     const spending = isLoading ? this.whileLoading : this.beforeSignIn;
     if (spending.add(frame.byteLength)) return true;
     this.refuse(TOO_MUCH);
+    return false;
+  }
+
+  /**
+   * Whether another message may be queued for the client; the socket is dropped
+   * when it may not. The client reconnects and syncs what it missed.
+   */
+  mayQueueMore(): boolean {
+    if (this.ws.bufferedAmount <= MAX_UNREAD_BYTES) return true;
+    // A closing handshake would wait behind everything the client is not reading.
+    this.refuse('too much left unread');
+    this.ws.terminate();
     return false;
   }
 

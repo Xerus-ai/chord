@@ -26,7 +26,8 @@ import {
  * What one collab socket may make the server hold (devstation-tv8n.42),
  * against the real createHocuspocusServer on a real port. The bugs these
  * catch: frames for a document that has not been authorized piling up in
- * memory, sockets that never sign in kept without limit, and a limit so tight
+ * memory, sockets that never sign in kept without limit, messages piling up for
+ * a client that does not read them (devstation-tv8n.267), and a limit so tight
  * that it cuts off real editing.
  */
 const MIB = 1024 * 1024;
@@ -40,6 +41,7 @@ const AUTHENTICATED = 2;
 let port: number;
 let stop: () => Promise<void>;
 let slowDocumentLoads: (ms: number) => void;
+let joinedConnections: () => number;
 let dataDir: string;
 const home = process.cwd();
 const sockets: WebSocket[] = [];
@@ -62,6 +64,7 @@ async function startCollab(env: { DEV_MODE: string; TRUST_PROXY?: string }): Pro
     server.hocuspocus.configuration.extensions.push({
       onLoadDocument: () => new Promise((resolve) => setTimeout(resolve, ms)),
     });
+  joinedConnections = () => server.hocuspocus.getConnectionsCount();
   stop = () => server.destroy();
 }
 
@@ -339,6 +342,57 @@ describe('a signed-in collab client', () => {
     socket.ping();
     await pong;
   }
+
+  it('is dropped when it stops reading and keeps asking for the document', async () => {
+    const name = `artifact-${randomUUID()}`;
+    const author = openDocument(name);
+    try {
+      const socket = await joinedSocket(name);
+      author.document.getMap('images').set('picture', 'x'.repeat(MIB));
+      await vi.waitFor(() => expect(author.provider.unsyncedChanges).toBe(0), PATIENT);
+      expect(joinedConnections()).toBe(2);
+      socket.pause();
+      // 100 MB of answers for a few kilobytes of questions.
+      for (let i = 0; i < 100; i++) socket.send(syncRequestFrame(name));
+      await vi.waitFor(() => expect(joinedConnections()).toBe(1), PATIENT);
+      expect(author.closes()).toBe(0);
+    } finally {
+      author.destroy();
+    }
+  });
+
+  it('is dropped when it stops reading and keeps pinging', async () => {
+    const socket = await joinedSocket('artifact-a');
+    socket.pause();
+    // 75 MB of pongs. They are no `message` event, so no rate limit counts them.
+    const payload = Buffer.alloc(125);
+    for (let batch = 0; batch < 60 && joinedConnections() > 0; batch++) {
+      for (let i = 1; i < 10_000; i++) socket.ping(payload);
+      await new Promise<void>((resolve) => socket.ping(payload, true, () => resolve()));
+    }
+    await vi.waitFor(() => expect(joinedConnections()).toBe(0), PATIENT);
+  });
+
+  it('gets everything it missed on the same connection when it falls behind and reads again', async () => {
+    const name = `artifact-${randomUUID()}`;
+    const author = openDocument(name);
+    const reader = openDocument(name);
+    try {
+      await vi.waitFor(() => expect(reader.provider.isSynced).toBe(true), PATIENT);
+      reader.raw().pause();
+      const images = author.document.getMap('images');
+      for (let i = 0; i < 4; i++) images.set(`picture-${i}`, 'x'.repeat(4 * MIB));
+      images.set('last', true);
+      await vi.waitFor(() => expect(author.provider.unsyncedChanges).toBe(0), PATIENT);
+      expect(reader.document.getMap('images').size).toBe(0);
+      reader.raw().resume();
+      await vi.waitFor(() => expect(reader.document.getMap('images').size).toBe(5), PATIENT);
+      expect(reader.closes()).toBe(0);
+    } finally {
+      author.destroy();
+      reader.destroy();
+    }
+  });
 
   it('gets no allowance for another address of the document it joined', async () => {
     for (const joined of ['artifact-a\0', 'artifact-a\0session']) {

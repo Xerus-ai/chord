@@ -5,9 +5,10 @@ import type {
   Hocuspocus,
   onAuthenticatePayload,
   onUpgradePayload,
+  WebSocketLike,
 } from '@hocuspocus/server';
 import { ipKeyGenerator } from 'express-rate-limit';
-import { WebSocketServer } from 'ws';
+import { WebSocketServer, type WebSocket } from 'ws';
 import { CollabSocketBudget, MAX_FRAME_BYTES } from './collab-socket-budget.js';
 import { clientIp, readTrustedProxyHops } from './middleware/client-ip.js';
 
@@ -67,12 +68,14 @@ export function createCollabGate<Context>(
         joinedOrClosed: unjoined.add(ip),
       });
       budgets.set(request, budget);
-      const connection = hocuspocus.handleConnection(ws, request);
+      const connection = hocuspocus.handleConnection(limitUnread(ws, budget), request);
       ws.on('message', (data) => {
         // `ws` hands a message over as one Buffer unless binaryType is changed.
         const frame = data as Buffer;
         if (budget.admits(frame)) connection.handleMessage(frame);
       });
+      // `ws` answers each ping itself, past Hocuspocus and the message rate limit.
+      ws.on('ping', () => budget.mayQueueMore());
       ws.on('error', (err) => console.error('[hocuspocus] socket error:', err.message));
       ws.on('close', (code, reason) => {
         budget.release();
@@ -103,6 +106,19 @@ export function createCollabGate<Context>(
     async connected({ connection }: connectedPayload<Context>): Promise<void> {
       budgets.get(connection.request)!.documentJoined(connection);
     },
+  };
+}
+
+/** The socket as Hocuspocus sees it: it sends without looking at what is still unread. */
+function limitUnread(ws: WebSocket, budget: CollabSocketBudget): WebSocketLike {
+  return {
+    get readyState() {
+      return ws.readyState;
+    },
+    send(data: Uint8Array) {
+      if (budget.mayQueueMore()) ws.send(data);
+    },
+    close: (code, reason) => ws.close(code, reason),
   };
 }
 
