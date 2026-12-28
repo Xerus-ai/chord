@@ -47,7 +47,7 @@ describe('TRUST_PROXY', () => {
     const statuses: number[] = [];
     for (let i = 0; i < 61; i++) {
       const res = await fetch(`${base}/auth/poll?state=s`, {
-        headers: { 'X-Forwarded-For': `10.9.0.${i}, 203.0.113.9` },
+        headers: { 'X-Forwarded-For': `198.51.100.${i}, 203.0.113.9` },
       });
       statuses.push(res.status);
     }

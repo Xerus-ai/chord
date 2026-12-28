@@ -137,13 +137,18 @@ const WS_WINDOW_MS = 1_000;
 // express.json() limits), never WS. 60 messages/window and 1MB/window are
 // comfortably above any legitimate per-second rate this app produces, while
 // still bounding a socket that's actually flooding.
-const WS_MAX_MESSAGES_PER_WINDOW = 60;
-const WS_MAX_BYTES_PER_WINDOW = 1024 * 1024;
+const SYNC_SOCKET_LIMITS: WsWindowLimits = { maxMessages: 60, maxBytes: 1024 * 1024 };
 // "Sustained abuse", not a single blip: one window over budget (a momentary
 // spike, a reconnect storm) is tolerated and simply processed — only a
 // caller whose window is STILL over budget for this many consecutive
 // windows in a row gets disconnected.
 const WS_MAX_CONSECUTIVE_OVER_BUDGET_WINDOWS = 3;
+
+/** What a socket may send per one-second window. */
+export interface WsWindowLimits {
+  maxMessages: number;
+  maxBytes: number;
+}
 
 export type WsRateLimitResult = 'ok' | 'terminate';
 
@@ -167,7 +172,10 @@ export interface WsRateLimiter {
  * `message` handler — never shared across connections, so one abusive
  * socket's budget can't starve another's.
  */
-export function createWsRateLimiter(now: () => number = Date.now): WsRateLimiter {
+export function createWsRateLimiter(
+  now: () => number = Date.now,
+  limits: WsWindowLimits = SYNC_SOCKET_LIMITS
+): WsRateLimiter {
   let windowStart = now();
   let windowMessages = 0;
   let windowBytes = 0;
@@ -178,7 +186,7 @@ export function createWsRateLimiter(now: () => number = Date.now): WsRateLimiter
     if (current - windowStart < WS_WINDOW_MS) return;
 
     const windowWasOverBudget =
-      windowMessages > WS_MAX_MESSAGES_PER_WINDOW || windowBytes > WS_MAX_BYTES_PER_WINDOW;
+      windowMessages > limits.maxMessages || windowBytes > limits.maxBytes;
     consecutiveOverBudgetWindows = windowWasOverBudget ? consecutiveOverBudgetWindows + 1 : 0;
 
     windowStart = current;
@@ -196,5 +204,30 @@ export function createWsRateLimiter(now: () => number = Date.now): WsRateLimiter
         ? 'terminate'
         : 'ok';
     },
+  };
+}
+
+// ─── Collab sign-ins ────────────────────────────────────────────────────
+
+const COLLAB_AUTH_WINDOW_MS = 60_000;
+// The REST ceiling per user (userRateLimiter): each one costs a database
+// query, and a real client makes one per document it opens or reconnects.
+const COLLAB_AUTH_MAX_PER_WINDOW = 300;
+
+/**
+ * Counts document sign-ins on the collab server per verified user, over all
+ * their sockets. False once the user is over the limit for this window.
+ */
+export function createCollabAuthLimiter(now: () => number = Date.now): (userId: string) => boolean {
+  let windowStart = now();
+  const attempts = new Map<string, number>();
+  return (userId) => {
+    if (now() - windowStart >= COLLAB_AUTH_WINDOW_MS) {
+      windowStart = now();
+      attempts.clear();
+    }
+    const count = (attempts.get(userId) ?? 0) + 1;
+    attempts.set(userId, count);
+    return count <= COLLAB_AUTH_MAX_PER_WINDOW;
   };
 }
