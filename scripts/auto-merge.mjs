@@ -139,9 +139,6 @@ function latestRuns(runs, ignored) {
   return [...byName.values()];
 }
 
-/** { ok } | { block } | { wait }, each with why. tierPosts: every `risk-tier` status on the head,
- *  not only the newest: any creator may post one, so a later `low` must not undo a `critical`
- *  (devstation-4x42.270). A tier can only get stricter on a head; a new head starts over. */
 /** The harness's verdict on the head: a block (any failure or error, from anyone), an APPROVE
  *  (a success from the trusted creator), or null (none yet, or only pending). */
 function harnessVerdict(statusList, harness) {
@@ -154,6 +151,9 @@ function harnessVerdict(statusList, harness) {
   return trusted ? { approve: true } : null;
 }
 
+/** { ok } | { block } | { wait }, each with why. tierPosts: every `risk-tier` status on the head,
+ *  not only the newest: any creator may post one, so a later `low` must not undo a `critical`
+ *  (devstation-4x42.270). A tier can only get stricter on a head; a new head starts over. */
 function judge(pr, statuses, tierPosts, runs, computed, opts) {
   if (pr.state !== 'OPEN') return { wait: `the PR is ${String(pr.state).toLowerCase()}` };
   if (pr.isDraft) return { wait: 'the PR is a draft' };
