@@ -1,9 +1,11 @@
+import { rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { FullGitStatus, GitChange } from '@shared/git';
-import type { IExecutionContext } from '@main/core/execution-context/types';
+import type { ExecResult, IExecutionContext } from '@main/core/execution-context/types';
 import type { FileSystemProvider } from '@main/core/fs/types';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
 import { log } from '@main/lib/logger';
+import { QUEUED_TIMEOUT_MS, ranOutOfTime, within } from '../bounded-git';
 import { queueIndexOp } from '../git-index-queue';
 import { parseNumstat, type NumstatCounts } from '../numstat';
 import { countAddedLines, countFileAddedLines } from '../untracked-line-counts';
@@ -209,26 +211,42 @@ export async function getUnstagedChanges(
   }
 }
 
+/** Runs a git command on the files named, never on others a name matches as a pattern. */
+function gitOnFiles(
+  ctx: IExecutionContext,
+  args: string[],
+  filePaths: string[],
+  timeoutMs = QUEUED_TIMEOUT_MS
+): Promise<ExecResult> {
+  return ctx.exec(
+    GIT_EXECUTABLE,
+    ['--literal-pathspecs', ...args, '--', ...filePaths],
+    within(timeoutMs)
+  );
+}
+
 export async function stageFiles(ctx: IExecutionContext, filePaths: string[]): Promise<void> {
   if (filePaths.length === 0) return;
-  await queueIndexOp(ctx, () => ctx.exec(GIT_EXECUTABLE, ['add', '--', ...filePaths]));
+  await queueIndexOp(ctx, () => gitOnFiles(ctx, ['add'], filePaths));
 }
 
 export async function stageAllFiles(ctx: IExecutionContext): Promise<void> {
-  await queueIndexOp(ctx, () => ctx.exec(GIT_EXECUTABLE, ['add', '-A']));
+  await queueIndexOp(ctx, () => ctx.exec(GIT_EXECUTABLE, ['add', '-A'], within(QUEUED_TIMEOUT_MS)));
 }
 
 export async function unstageFiles(ctx: IExecutionContext, filePaths: string[]): Promise<void> {
   if (filePaths.length === 0) return;
   await queueIndexOp(ctx, async () => {
     try {
-      await ctx.exec(GIT_EXECUTABLE, ['reset', 'HEAD', '--', ...filePaths]);
-    } catch {
+      await gitOnFiles(ctx, ['reset', 'HEAD'], filePaths);
+    } catch (error) {
+      if (ranOutOfTime(error)) throw error;
       for (const filePath of filePaths) {
         try {
-          await ctx.exec(GIT_EXECUTABLE, ['reset', 'HEAD', '--', filePath]);
-        } catch {
-          await ctx.exec(GIT_EXECUTABLE, ['rm', '--cached', '--', filePath]);
+          await gitOnFiles(ctx, ['reset', 'HEAD'], [filePath]);
+        } catch (fileError) {
+          if (ranOutOfTime(fileError)) throw fileError;
+          await gitOnFiles(ctx, ['rm', '--cached'], [filePath]);
         }
       }
     }
@@ -238,71 +256,95 @@ export async function unstageFiles(ctx: IExecutionContext, filePaths: string[]):
 export async function unstageAllFiles(ctx: IExecutionContext): Promise<void> {
   await queueIndexOp(ctx, async () => {
     try {
-      await ctx.exec(GIT_EXECUTABLE, ['reset', 'HEAD']);
-    } catch {
+      await ctx.exec(GIT_EXECUTABLE, ['reset', 'HEAD'], within(QUEUED_TIMEOUT_MS));
+    } catch (error) {
       // Repo may have no commits yet; ignore.
+      if (ranOutOfTime(error)) throw error;
     }
   });
 }
 
+/** Git's own word that the branch has no commit; a HEAD it cannot read fails here. */
+async function hasNoCommits(ctx: IExecutionContext, timeoutMs: number): Promise<boolean> {
+  const { stdout } = await ctx.exec(
+    GIT_EXECUTABLE,
+    ['--no-optional-locks', 'status', '--porcelain=v2', '--branch', '--untracked-files=no'],
+    within(timeoutMs)
+  );
+  return stdout.startsWith('# branch.oid (initial)');
+}
+
+/** Which of the files HEAD has. Throws when git cannot tell: a file it does not list is deleted. */
+async function filesInHead(
+  ctx: IExecutionContext,
+  filePaths: string[],
+  timeoutMs: number
+): Promise<Set<string>> {
+  try {
+    const args = ['ls-tree', '-z', '--name-only', 'HEAD'];
+    const { stdout } = await gitOnFiles(ctx, args, filePaths, timeoutMs);
+    return new Set(stdout.split('\0').filter(Boolean));
+  } catch (error) {
+    if (!ranOutOfTime(error) && (await hasNoCommits(ctx, timeoutMs).catch(() => false))) {
+      return new Set();
+    }
+    throw error;
+  }
+}
+
+/** Deletes exactly the entry git named: a link goes, not what it points to. */
+async function removeNewFile(
+  ctx: IExecutionContext,
+  fs: FileSystemProvider,
+  filePath: string
+): Promise<void> {
+  if (ctx.supportsLocalSpawn) {
+    // Not `fs.remove`: it follows links, and reads a backslash in a name as a folder separator.
+    await rm(resolve(ctx.root ?? '', filePath), { force: true });
+    return;
+  }
+  if (!(await fs.exists(filePath))) return;
+  const removed = await fs.remove(filePath);
+  if (!removed.success) throw new Error(`Could not remove ${filePath}: ${removed.error}`);
+}
+
 /**
- * Drops every change to the files, staged and unstaged: one HEAD has goes back to HEAD, any other leaves the index
- * and the disk.
+ * Drops every change to the files, staged and unstaged: one HEAD has goes back
+ * to HEAD, any other leaves the index and the disk.
  */
 export async function revertFiles(
   ctx: IExecutionContext,
   fs: FileSystemProvider,
-  filePaths: string[]
+  filePaths: string[],
+  timeoutMs = QUEUED_TIMEOUT_MS
 ): Promise<void> {
   if (filePaths.length === 0) return;
 
   await queueIndexOp(ctx, async () => {
-    let trackedPaths = new Set<string>();
-    try {
-      const { stdout } = await ctx.exec(GIT_EXECUTABLE, [
-        'ls-tree',
-        '-z',
-        '--name-only',
-        'HEAD',
-        '--',
-        ...filePaths,
-      ]);
-      trackedPaths = new Set(stdout.split('\0').filter(Boolean));
-    } catch {
-      // Empty repo — no HEAD yet, all files are untracked
-    }
-
-    const tracked = filePaths.filter((f) => trackedPaths.has(f));
-    const untracked = filePaths.filter((f) => !trackedPaths.has(f));
+    const inHead = await filesInHead(ctx, filePaths, timeoutMs);
+    const tracked = filePaths.filter((f) => inHead.has(f));
+    const untracked = filePaths.filter((f) => !inHead.has(f));
 
     if (tracked.length > 0) {
-      await ctx.exec(GIT_EXECUTABLE, ['checkout', 'HEAD', '--', ...tracked]);
+      await gitOnFiles(ctx, ['checkout', 'HEAD'], tracked, timeoutMs);
     }
     if (untracked.length === 0) return;
-    await ctx.exec(GIT_EXECUTABLE, [
-      'rm',
-      '--cached',
-      '--force',
-      '--ignore-unmatch',
-      '--',
-      ...untracked,
-    ]);
-    for (const filePath of untracked) {
-      if (!(await fs.exists(filePath))) continue;
-      const removed = await fs.remove(filePath);
-      if (!removed.success) throw new Error(`Could not remove ${filePath}: ${removed.error}`);
-    }
+    // Also refuses a path outside the checkout, before anything is deleted.
+    const unstage = ['rm', '--cached', '--force', '--ignore-unmatch'];
+    await gitOnFiles(ctx, unstage, untracked, timeoutMs);
+    for (const filePath of untracked) await removeNewFile(ctx, fs, filePath);
   });
 }
 
 export async function revertAllFiles(ctx: IExecutionContext): Promise<void> {
   await queueIndexOp(ctx, async () => {
     try {
-      await ctx.exec(GIT_EXECUTABLE, ['reset', '--hard', 'HEAD']);
-    } catch {
+      await ctx.exec(GIT_EXECUTABLE, ['reset', '--hard', 'HEAD'], within(QUEUED_TIMEOUT_MS));
+    } catch (error) {
       // Repo may have no commits yet; ignore.
+      if (ranOutOfTime(error)) throw error;
     }
-    await ctx.exec(GIT_EXECUTABLE, ['clean', '-fd']);
+    await ctx.exec(GIT_EXECUTABLE, ['clean', '-fd'], within(QUEUED_TIMEOUT_MS));
   });
 }
 

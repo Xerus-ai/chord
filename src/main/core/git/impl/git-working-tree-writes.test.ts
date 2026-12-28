@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { LocalExecutionContext } from '@main/core/execution-context/local-execution-context';
+import type { ExecOptions } from '@main/core/execution-context/types';
 import { LocalFileSystem } from '@main/core/fs/impl/local-fs';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
 import { discardWorkItemFileChanges } from '@main/core/work-items/file-revert';
@@ -12,6 +13,7 @@ import { removeDirSync } from '@main/lib/remove-dir-sync';
 import { enqueueRepoIndexOp } from '../git-index-queue';
 import { commit } from './git-remote-ops';
 import { GitService } from './git-service';
+import { revertFiles } from './git-status-ops';
 
 /**
  * The rail's Source Control (`rpc.git.*`, `GitService`) and the Changes tab
@@ -198,4 +200,102 @@ describe('GitService beside the Changes tab on one checkout', () => {
     expect(fs.existsSync(file('new.txt'))).toBe(false);
     expect(status()).toBe('');
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'discards the new file named, not one its name resembles',
+    async () => {
+      fs.mkdirSync(file('dir'));
+      fs.writeFileSync(file('dir/kept.txt'), 'base\n');
+      git('add', '-A');
+      git('commit', '-q', '-m', 'dir');
+      fs.writeFileSync(file('dir/kept.txt'), 'edited\n');
+      fs.writeFileSync(file('staged.txt'), 'staged\n');
+      git('add', 'staged.txt');
+      fs.writeFileSync(file('dir\\kept.txt'), 'new\n');
+      fs.writeFileSync(file('*.txt'), 'new\n');
+
+      await discardWorkItemFileChanges(repo, 'dir\\kept.txt');
+      await discardWorkItemFileChanges(repo, '*.txt');
+
+      expect(lines('dir/kept.txt')).toBe('edited');
+      expect(status()).toBe(' M dir/kept.txt\nA  staged.txt');
+    }
+  );
+
+  it('discards a new link and leaves what it points to', async () => {
+    const target = path.join(root, 'elsewhere');
+    fs.mkdirSync(target);
+    fs.writeFileSync(path.join(target, 'kept.txt'), 'kept\n');
+    fs.symlinkSync(target, file('folder-link'), 'dir');
+    fs.symlinkSync(path.join(root, 'nowhere'), file('dangling-link'), 'file');
+
+    await service.revertFiles(['folder-link', 'dangling-link']);
+
+    expect(status()).toBe('');
+    expect(fs.readdirSync(target)).toEqual(['kept.txt']);
+  });
+
+  it('keeps the file when git cannot read what HEAD has', async () => {
+    fs.writeFileSync(file('a.txt'), 'edited\n');
+    const orphan = [
+      `tree ${'1'.repeat(40)}`,
+      'author t <t@example.com> 1700000000 +0000',
+      'committer t <t@example.com> 1700000000 +0000',
+      '',
+      'its tree is missing',
+      '',
+    ].join('\n');
+    const sha = execFileSync(GIT_EXECUTABLE, ['hash-object', '-t', 'commit', '-w', '--stdin'], {
+      cwd: repo,
+      encoding: 'utf8',
+      input: orphan,
+    }).trim();
+    git('update-ref', 'refs/heads/main', sha);
+
+    await expect(discardWorkItemFileChanges(repo, 'a.txt')).rejects.toThrow('not a tree object');
+
+    expect(lines('a.txt')).toBe('edited');
+  });
+
+  it('discards a new file in a repository without commits', async () => {
+    git('checkout', '-q', '--orphan', 'fresh');
+
+    await service.revertFiles(['a.txt']);
+
+    expect(fs.existsSync(file('a.txt'))).toBe(false);
+    expect(status()).toBe('A  b.txt\nA  café.txt');
+  });
+
+  it('stops a discard whose hook never ends, and lets the next write through', async () => {
+    fs.writeFileSync(file('.git/hooks/post-checkout'), '#!/bin/sh\nexec sleep 30\n', {
+      mode: 0o755,
+    });
+    fs.writeFileSync(file('a.txt'), 'edited\n');
+    fs.writeFileSync(file('new.txt'), 'new\n');
+    const ctx = new LocalExecutionContext({ root: repo });
+
+    const discarding = revertFiles(ctx, new LocalFileSystem(repo), ['a.txt'], 500);
+    const staged = service.stageFiles(['new.txt']);
+
+    await expect(discarding).rejects.toMatchObject({ killed: true });
+    await staged;
+    expect(status()).toBe('A  new.txt');
+  });
+
+  it('stops a command on a host that ignores the time limit of its child', async () => {
+    // As SshExecutionContext does: it honours the signal and has no child to time out.
+    const local = new LocalExecutionContext({ root: repo });
+    const remote = Object.assign(Object.create(local) as LocalExecutionContext, {
+      exec: (command: string, args: string[], opts?: ExecOptions) =>
+        local.exec(command, args, { ...opts, timeout: undefined }),
+    });
+    fs.writeFileSync(file('.git/hooks/pre-commit'), '#!/bin/sh\nexec sleep 30\n', { mode: 0o755 });
+    fs.writeFileSync(file('a.txt'), 'edited\n');
+    git('add', 'a.txt');
+
+    expect(await commit(remote, 'never', 500)).toMatchObject({
+      success: false,
+      error: { type: 'error', message: expect.stringContaining('took longer than') },
+    });
+  }, 15_000);
 });

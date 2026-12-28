@@ -10,21 +10,11 @@ import { DEFAULT_REMOTE_NAME } from '@shared/git-utils';
 import { err, ok, type Result } from '@shared/result';
 import type { IExecutionContext } from '@main/core/execution-context/types';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
+import { QUEUED_TIMEOUT_MS, ranOutOfTime, within } from '../bounded-git';
 import { queueIndexOp } from '../git-index-queue';
 import { MAX_REF_LIST_BYTES } from './git-utils';
 import { planPullRequestPush } from './pull-request-push';
 import { classifyPushFailure } from './push-failure';
-
-/**
- * How long a commit or pull may hold the checkout's index queue. Hooks run
- * inside a commit and may lint or test for minutes; one that never ends must
- * not hold every other stage, discard and checkpoint of the lane with it.
- */
-const QUEUED_TIMEOUT_MS = 5 * 60_000;
-
-function timedOut(error: unknown): boolean {
-  return (error as { killed?: boolean })?.killed === true;
-}
 
 export async function commit(
   ctx: IExecutionContext,
@@ -34,10 +24,10 @@ export async function commit(
   if (!message || !message.trim()) return err({ type: 'empty_message' });
   try {
     await queueIndexOp(ctx, () =>
-      ctx.exec(GIT_EXECUTABLE, ['commit', '-m', message], { timeout: timeoutMs })
+      ctx.exec(GIT_EXECUTABLE, ['commit', '-m', message], within(timeoutMs))
     );
   } catch (error: unknown) {
-    if (timedOut(error)) {
+    if (ranOutOfTime(error)) {
       return err({
         type: 'error',
         message: `The commit was stopped: it, or a hook it runs, took longer than ${timeoutMs / 1000} seconds.`,
@@ -248,10 +238,16 @@ export async function pull(
       await authCtx.exec(GIT_EXECUTABLE, ['fetch'], { maxBuffer: MAX_REF_LIST_BYTES });
     }
     const { stdout } = await queueIndexOp(ctx, () =>
-      authCtx.exec(GIT_EXECUTABLE, ['pull'], { timeout: QUEUED_TIMEOUT_MS })
+      authCtx.exec(GIT_EXECUTABLE, ['pull'], within(QUEUED_TIMEOUT_MS))
     );
     return ok({ output: stdout.trim() });
   } catch (error: unknown) {
+    if (ranOutOfTime(error)) {
+      return err({
+        type: 'error',
+        message: `The pull was stopped: it took longer than ${QUEUED_TIMEOUT_MS / 1000} seconds.`,
+      });
+    }
     const stdout = (error as { stdout?: string })?.stdout || '';
     const stderr = (error as { stderr?: string })?.stderr || '';
     const message = stderr || String(error);
@@ -334,7 +330,7 @@ export async function softReset(
     const { stdout: subject } = await ctx.exec(GIT_EXECUTABLE, ['log', '-1', '--pretty=format:%s']);
     const { stdout: body } = await ctx.exec(GIT_EXECUTABLE, ['log', '-1', '--pretty=format:%b']);
 
-    await ctx.exec(GIT_EXECUTABLE, ['reset', '--soft', 'HEAD~1']);
+    await ctx.exec(GIT_EXECUTABLE, ['reset', '--soft', 'HEAD~1'], within(QUEUED_TIMEOUT_MS));
 
     return ok({ subject: subject.trim(), body: body.trim() });
   } catch (error: unknown) {
