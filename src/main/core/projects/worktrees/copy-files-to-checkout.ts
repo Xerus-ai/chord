@@ -4,7 +4,7 @@ import { glob } from 'glob';
 import { err, ok, type Result } from '@shared/result';
 import { LocalExecutionContext } from '@main/core/execution-context/local-execution-context';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
-import { relativeInside } from '@main/utils/path-containment';
+import { relativeInside, resolvesInside } from '@main/utils/path-containment';
 
 /**
  * Copies a repository's "files to copy" (`.env` and friends) from the main
@@ -16,6 +16,9 @@ import { relativeInside } from '@main/utils/path-containment';
  * also resolve inside the repository — a pattern is repository content, and
  * `../` must not reach the rest of the disk.
  *
+ * The checkout is repository content too: a link committed in it must not lead
+ * a copied file somewhere else.
+ *
  * The copy is all-or-nothing against a cap, so a pattern like `**` over a
  * `node_modules` never fills the disk halfway before failing.
  */
@@ -24,13 +27,15 @@ export const FILES_TO_COPY_LIMITS = { maxFiles: 20_000, maxBytes: 500 * 1024 * 1
 
 export type CopyFilesLimits = { maxFiles: number; maxBytes: number };
 
-export type CopyFilesError = {
-  type: 'limit_exceeded';
-  files: number;
-  bytes: number;
-  limits: CopyFilesLimits;
-  message: string;
-};
+export type CopyFilesError =
+  | {
+      type: 'limit_exceeded';
+      files: number;
+      bytes: number;
+      limits: CopyFilesLimits;
+      message: string;
+    }
+  | { type: 'outside_checkout'; path: string; message: string };
 
 async function pathExists(candidate: string): Promise<boolean> {
   try {
@@ -106,14 +111,29 @@ export async function copyFilesToCheckout(args: {
     });
   }
 
-  const copied: string[] = [];
+  const toCopy: string[] = [];
   const kept: string[] = [];
   for (const relPath of candidates) {
     const dest = path.join(args.checkoutPath, relPath);
-    if (args.keepExisting && (await pathExists(dest))) {
-      kept.push(toGitPath(relPath));
-      continue;
-    }
+    if (args.keepExisting && (await pathExists(dest))) kept.push(toGitPath(relPath));
+    else toCopy.push(relPath);
+  }
+
+  const escaping = toCopy.find(
+    (relPath) => !resolvesInside(args.checkoutPath, path.join(args.checkoutPath, relPath))
+  );
+  if (escaping !== undefined) {
+    const escapingPath = toGitPath(escaping);
+    return err({
+      type: 'outside_checkout',
+      path: escapingPath,
+      message: `Can't copy ${escapingPath}: a link in the branch leads it outside the checkout. Remove the link, or the pattern in .chord.json.`,
+    });
+  }
+
+  const copied: string[] = [];
+  for (const relPath of toCopy) {
+    const dest = path.join(args.checkoutPath, relPath);
     await fs.mkdir(path.dirname(dest), { recursive: true });
     await fs.copyFile(path.join(repoRoot, relPath), dest);
     copied.push(toGitPath(relPath));

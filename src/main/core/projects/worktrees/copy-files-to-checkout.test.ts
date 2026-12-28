@@ -97,6 +97,28 @@ describe('copyFilesToCheckout', () => {
     expect(fs.readdirSync(checkoutDir)).not.toContain('outside.txt');
   });
 
+  it('copies nothing when a link in the checkout leads the copy elsewhere', async () => {
+    const outside = path.join(root, 'outside');
+    fs.mkdirSync(outside);
+    fs.appendFileSync(path.join(repoDir, '.gitignore'), 'config/.env\n');
+    fs.mkdirSync(path.join(repoDir, 'config'));
+    fs.writeFileSync(path.join(repoDir, 'config', '.env'), 'SECRET=abc');
+    fs.symlinkSync(outside, path.join(checkoutDir, 'config'), 'junction');
+
+    const result = await copyFilesToCheckout({
+      repoPath: repoDir,
+      checkoutPath: checkoutDir,
+      patterns: ['.env', 'config/.env'],
+    });
+
+    expect(result).toMatchObject({
+      success: false,
+      error: { type: 'outside_checkout', path: 'config/.env' },
+    });
+    expect(fs.readdirSync(outside)).toEqual([]);
+    expect(fs.existsSync(path.join(checkoutDir, '.env'))).toBe(false);
+  });
+
   it('refuses the whole copy when the matches exceed the file limit', async () => {
     const result = await copyFilesToCheckout({
       repoPath: repoDir,
