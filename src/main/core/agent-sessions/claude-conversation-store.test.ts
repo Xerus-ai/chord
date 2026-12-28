@@ -122,6 +122,26 @@ describe('a lane reached by another spelling of its folder', () => {
     expect(encodeClaudeProjectDir(linked)).toBe(lane.replace(/[^A-Za-z0-9]/g, '-'));
   });
 
+  // macOS keeps a decomposed name as it was made (`e` and a combining accent, two characters), and
+  // the CLI composes the path before naming its directory: one character, one dash.
+  it.each([
+    ['darwin', 'caf-'],
+    ['linux', 'cafe-'],
+  ])('names an accented folder on %s as the CLI does there', (platform, name) => {
+    const accented = join(root, 'cafe\u0301');
+    mkdirSync(accented);
+    const original = Object.getOwnPropertyDescriptor(process, 'platform');
+    if (!original) throw new Error('process.platform has no descriptor');
+    Object.defineProperty(process, 'platform', { ...original, value: platform });
+    try {
+      expect(encodeClaudeProjectDir(accented)).toBe(
+        `${root.replace(/[^A-Za-z0-9]/g, '-')}-${name}`
+      );
+    } finally {
+      Object.defineProperty(process, 'platform', original);
+    }
+  });
+
   it.runIf(process.platform === 'win32')('finds both spellings of a Windows short name', () => {
     const folder = join(root, 'a lane with a long name');
     mkdirSync(folder);
