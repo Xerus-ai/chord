@@ -106,7 +106,6 @@ export async function launchAcpSession(
       }
     },
     onPermissionRequest: (request) => bridge.handlePermission(opts.workItemId, request),
-    onFileWrite: (filePath) => bridge.handleFileWrite(filePath),
     onError: (e) => bridge.handleError(opts.workItemId, e),
     onExit: (code) => {
       log.info('acp: session exited', { sessionId, code });
