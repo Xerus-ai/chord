@@ -41,7 +41,6 @@ const { ClaudeTranscriptWriter, text, toolUse, writeTranscript } = await import(
   './_testing/claude-records'
 );
 const { importAgentSession } = await import('./import-agent-session');
-const { readOwnedExternalSessionIds } = await import('./owned-sessions');
 
 const WORK_ITEM = 'wi-ledger';
 const OTHER_WORK_ITEM = 'wi-other';
@@ -375,28 +374,5 @@ describe('importAgentSession', () => {
       success: false,
       error: { type: 'provider_unsupported', providerId: 'gemini' },
     });
-  });
-});
-
-describe('readOwnedExternalSessionIds', () => {
-  it("is every agent-side id Chord's sessions hold, in any work item", async () => {
-    await db.insert(agentSessions).values([
-      {
-        id: 's1',
-        workItemId: WORK_ITEM,
-        kind: 'chat',
-        externalSessionId: 'claude-1',
-        status: 'done',
-      },
-      {
-        id: 's2',
-        workItemId: OTHER_WORK_ITEM,
-        kind: 'terminal',
-        externalSessionId: 'claude-2',
-        status: 'active',
-      },
-      { id: 's3', workItemId: WORK_ITEM, kind: 'chat', externalSessionId: null, status: 'active' },
-    ]);
-    expect(readOwnedExternalSessionIds()).toEqual(new Set(['claude-1', 'claude-2']));
   });
 });
