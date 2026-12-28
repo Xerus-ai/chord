@@ -251,6 +251,16 @@ describe('readFileDiff', () => {
       const { modified } = await readFileDiff(repo, 'docs');
       expect(modified.replace(/\/$/, '')).toBe(asGitSpells(outside));
     });
+
+    it('has no old text for a link that took the place of a folder', async () => {
+      write(repo, 'docs/guide.md', 'committed\n');
+      git(repo, 'add', '-A');
+      git(repo, 'commit', '-m', 'docs');
+      fs.rmSync(path.join(repo, 'docs'), { recursive: true });
+      fs.symlinkSync(outside, path.join(repo, 'docs'), 'junction');
+
+      expect((await readFileDiff(repo, 'docs')).original).toBe('');
+    });
   });
 
   it('refuses a path that climbs out of the checkout', async () => {
