@@ -16,6 +16,8 @@ export class AcpChatSession implements ChatSessionHandle {
   /** Set once the agent is gone or being stopped: no prompt can run any more. */
   private ended = false;
   private turnRunning = false;
+  /** Messages sent during a turn, which the agent has not been given yet. */
+  private readonly waiting: string[] = [];
 
   constructor(
     private readonly connection: AcpSDKClient,
@@ -25,8 +27,9 @@ export class AcpChatSession implements ChatSessionHandle {
   ) {}
 
   sendMessage(text: string): void {
+    this.waiting.push(text);
     this.lastTurn = this.lastTurn
-      .then(() => this.runTurn(text))
+      .then(() => this.runNextTurn())
       .catch((error: unknown) => {
         log.error('acp: could not complete a turn', {
           workItemId: this.workItemId,
@@ -69,24 +72,34 @@ export class AcpChatSession implements ChatSessionHandle {
     return this.connection.stop();
   }
 
-  /** The agent is gone: ends the turn it was in, saying so when nobody asked it to stop. */
+  /**
+   * The agent is gone: ends the turn it was in. When nobody asked it to stop,
+   * the chat says so, and that waiting messages never reached the agent.
+   */
   handleExit(code: number | null): void {
-    const diedMidTurn = this.turnRunning && !this.ended;
+    const died = !this.ended;
     this.ended = true;
     // The bridge reports any other exit code itself.
-    if (diedMidTurn && (code === 0 || code === null)) {
+    if (died && this.turnRunning && (code === 0 || code === null)) {
       this.bridge.handleError(this.workItemId, new Error('The agent stopped during its turn'));
+    }
+    if (died && this.waiting.length > 0) {
+      // A count, not the text: what is queued carries the agent's own context too.
+      this.bridge.handleError(
+        this.workItemId,
+        new Error(
+          `Messages sent during this turn that the agent never got: ${this.waiting.length}. Send them again.`
+        )
+      );
     }
     this.bridge.handleExit(this.workItemId, code);
   }
 
-  private async runTurn(text: string): Promise<void> {
-    if (this.ended) {
-      log.warn('acp: the agent ended before it took a waiting message', {
-        workItemId: this.workItemId,
-      });
-      return;
-    }
+  private async runNextTurn(): Promise<void> {
+    // `handleExit` has reported what was still waiting.
+    if (this.ended) return;
+    const text = this.waiting.shift();
+    if (text === undefined) throw new Error('No message is waiting for its turn');
     this.turnRunning = true;
     try {
       const usage = await this.connection.sendPrompt(text);

@@ -140,9 +140,27 @@ describe('an ACP chat', () => {
     sendInput('deaf', 'x'.repeat(4_000_000));
     await new Promise((resolve) => setTimeout(resolve, 100));
 
+    // A second Stop, or a lane Delete, waits for the same end of the process.
+    const first = stopSession('deaf');
     await stopSession('deaf');
 
     expect(isProcessRunning(readAcpTestAgentPids(agent).agent)).toBe(false);
+    await first;
+  });
+
+  it('says so when the agent dies with a message still waiting', async () => {
+    await startChat('loses', ACP_TEST_PROMPTS.crash);
+    sendInput('loses', 'fix the footer too');
+
+    await vi.waitFor(() =>
+      expect(finishedTurns('loses')).toEqual([
+        [
+          'about to crash',
+          'error: The agent stopped during its turn',
+          'error: Messages sent during this turn that the agent never got: 1. Send them again.',
+        ],
+      ])
+    );
   });
 
   it('ends the turn with an error when the agent dies in it', async () => {
