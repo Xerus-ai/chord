@@ -114,9 +114,12 @@ export function WorkItemSubrows({
             <TreeBranch depth={0}>
               {labelLaneSessions(worktree.liveSessions).map(({ session, label, shownLabel }) => (
                 <div key={session.sessionId}>
-                  <div
+                  <button
+                    type="button"
+                    // The row may show the title shortened; its name is the whole one.
+                    aria-label={label}
                     onClick={() => onFocusSession(session.sessionId)}
-                    className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 transition-colors hover:bg-surface-hover"
+                    className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left outline-none transition-colors hover:bg-surface-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-selected-border"
                   >
                     <CircleDot className="h-2.5 w-2.5 shrink-0 text-text-passive" />
                     <span
@@ -130,7 +133,7 @@ export function WorkItemSubrows({
                       compact
                       className="shrink-0 text-list-meta text-text-passive"
                     />
-                  </div>
+                  </button>
                   {session.subagents.length > 0 && (
                     <TreeBranch depth={0}>
                       {session.subagents.map((subagent) => (

@@ -87,7 +87,7 @@ function SessionChildRow({
   onFocus,
 }: {
   session: SidebarLiveSessionSummary;
-  /** Its full name, the row's tooltip. */
+  /** Its full name: the row's tooltip, and what a screen reader calls it. */
   label: string;
   /** Its name as the row shows it, from `labelLaneSessions`. */
   shownLabel: string;
@@ -97,12 +97,14 @@ function SessionChildRow({
   const agent = providerId ? agentConfig[providerId] : null;
 
   return (
-    <div
+    <button
+      type="button"
+      aria-label={label}
       onClick={(event) => {
         event.stopPropagation();
         onFocus();
       }}
-      className="flex h-6 cursor-pointer items-center gap-1.5 rounded-md py-0 pl-5 pr-1.5 text-list-meta text-text-muted transition-colors hover:bg-surface-hover"
+      className="flex h-6 w-full cursor-pointer items-center gap-1.5 rounded-md py-0 pl-5 pr-1.5 text-left text-list-meta text-text-muted outline-none transition-colors hover:bg-surface-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-selected-border"
     >
       <span className="flex size-icon-sm shrink-0 items-center justify-center rounded-xs bg-surface-inset">
         {agent ? (
@@ -125,6 +127,6 @@ function SessionChildRow({
         compact
         className="shrink-0 text-text-passive"
       />
-    </div>
+    </button>
   );
 }
