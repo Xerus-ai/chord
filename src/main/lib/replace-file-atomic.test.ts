@@ -38,6 +38,21 @@ describe('replaceFileIfUnchanged', () => {
     expect(await fs.readdir(dir)).toEqual(['config.json']);
   });
 
+  it.runIf(!isWindows)(
+    'swaps the file whole: a reader of the old one still sees all of it',
+    async () => {
+      const file = path.join(dir, 'config.json');
+      await fs.writeFile(file, 'old content');
+      const reader = await fs.open(file, 'r');
+      try {
+        await replaceFileIfUnchanged(file, 'old content', 'new');
+        expect(await reader.readFile('utf-8')).toBe('old content');
+      } finally {
+        await reader.close();
+      }
+    }
+  );
+
   it('refuses and leaves the file alone when its content changed', async () => {
     const file = path.join(dir, 'config.json');
     await fs.writeFile(file, 'written by another process');

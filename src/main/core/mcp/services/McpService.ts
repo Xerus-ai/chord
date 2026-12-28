@@ -1,5 +1,12 @@
 import os from 'node:os';
-import type { AgentMcpMeta, McpLoadAllResponse, McpServer, ServerMap } from '@shared/mcp/types';
+import { isDeepStrictEqual } from 'node:util';
+import type {
+  AgentMcpMeta,
+  McpLoadAllResponse,
+  McpServer,
+  RawServerEntry,
+  ServerMap,
+} from '@shared/mcp/types';
 import { isReservedMcpServerName } from '@main/core/agent-artifact-tools/chord-server-name';
 import { log } from '@main/lib/logger';
 import { adaptForward, adaptReverse } from '../utils/adapters';
@@ -97,12 +104,13 @@ export class McpService {
         if (!selectedProviders.has(meta.agentId)) return removeEntry(servers, server.name);
         const adaptedEntry = adaptForward(meta.adapter, { [server.name]: raw })[server.name];
         if (!adaptedEntry) {
-          // The agent holds an entry of a kind Chord reads but cannot write: it stays as it is.
-          if (Object.hasOwn(servers, server.name)) {
-            log.warn(`Kept the "${server.name}" MCP entry of ${meta.agentId}: cannot rewrite it`);
-            return null;
-          }
-          throw new Error(`The ${meta.adapter} adapter produced no entry for "${server.name}"`);
+          // Chord cannot write this server for the agent. That is fine only when the agent
+          // already holds it as requested; otherwise the save reports the agent.
+          if (isDeepStrictEqual(storedRaw(meta, servers, server.name), raw)) return null;
+          throw new Error(
+            `Chord cannot write "${server.name}" as a ${server.transport} server there; ` +
+              `edit ${meta.configPath} yourself`
+          );
         }
         return { ...servers, [server.name]: adaptedEntry };
       });
@@ -141,6 +149,17 @@ export class McpService {
       throw new AggregateError(errors, `Failed to update MCP config for ${failures.join('; ')}`);
     }
   }
+}
+
+/** The agent's entry of that name in the form a saved server has. */
+function storedRaw(
+  meta: AgentMcpMeta,
+  servers: ServerMap,
+  name: string
+): RawServerEntry | undefined {
+  if (!Object.hasOwn(servers, name)) return undefined;
+  const canonical = adaptReverse(meta.adapter, { [name]: servers[name] })[name];
+  return mcpServerToRaw(rawToMcpServer(name, canonical, new Set()));
 }
 
 function removeEntry(servers: ServerMap, name: string): ServerMap | null {

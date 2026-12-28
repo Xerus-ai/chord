@@ -125,7 +125,7 @@ describe('McpService.saveServer', () => {
     expect(await fs.readdir(home)).toEqual(['.claude.json']);
   });
 
-  it("keeps Codex's own HTTP entry, which Chord cannot write, when the server is edited", async () => {
+  it("keeps Codex's own HTTP entry, which Chord cannot write, when another agent is added", async () => {
     const codexToml = path.join(home, '.codex', 'config.toml');
     const original = '[mcp_servers.docs]\nurl = "https://example.com/mcp"\n';
     await fs.mkdir(path.dirname(codexToml));
@@ -135,6 +135,12 @@ describe('McpService.saveServer', () => {
     await service.saveServer({ ...docs, providers: [...docs.providers, 'claude'] });
 
     expect((await readJson(claudeJson())).mcpServers).toHaveProperty('docs');
+    expect(await fs.readFile(codexToml, 'utf-8')).toBe(original);
+
+    // A new URL cannot reach Codex, so the save says so.
+    await expect(service.saveServer({ ...docs, url: 'https://example.com/new' })).rejects.toThrow(
+      /codex/
+    );
     expect(await fs.readFile(codexToml, 'utf-8')).toBe(original);
   });
 

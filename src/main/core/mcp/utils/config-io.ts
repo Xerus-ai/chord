@@ -146,10 +146,12 @@ export async function updateServers(meta: AgentMcpMeta, change: ServersChange): 
     if (raw !== undefined && parsed === undefined) {
       throw new McpConfigParseError(meta.configPath, 'the file is empty');
     }
+    // Cloned, because the TOML parser's objects have no prototype and would never compare equal.
+    if (isDeepStrictEqual(structuredClone(servers), structuredClone(located.servers))) return;
 
     const content = meta.isToml
       ? serializeToml(meta, parsed, { ...located.others, ...servers })
-      : editJson(meta, raw, located, servers);
+      : editJson(meta, raw, parsed, located, servers);
     await fs.mkdir(path.dirname(meta.configPath), { recursive: true });
     if (await replaceFileIfUnchanged(meta.configPath, raw, content)) return;
     log.info(`${meta.configPath} changed while updating its MCP servers; re-applying`);
@@ -158,39 +160,51 @@ export async function updateServers(meta: AgentMcpMeta, change: ServersChange): 
 }
 
 /**
- * Edits only the entries that changed; the rest of the file keeps its comments and formatting.
- * The edited text is read back before it is returned, so a text edit that broke the file or
- * did not take effect (duplicate keys) throws instead of being written.
+ * The config with its servers changed. A file laid out as JSON.stringify does it is written the
+ * same way; any other is edited as text, entry by entry, so its comments and layout stay.
  */
 function editJson(
   meta: AgentMcpMeta,
   raw: string | undefined,
+  parsed: ConfigObject | undefined,
   { servers: current, others }: LocatedServers,
   servers: ServerMap
 ): string {
-  let text = raw ?? JSON.stringify(meta.template, null, 2);
+  const config = structuredClone(parsed ?? meta.template);
+  const isPlain = raw === undefined || raw.trimEnd() === JSON.stringify(parsed, null, 2);
+  setAtPath(config, meta.serversPath, { ...others, ...servers });
+  if (isPlain) return JSON.stringify(config, null, 2) + (raw?.slice(raw.trimEnd().length) ?? '');
+
+  const text = editJsonText(meta, raw, { servers: current, others }, servers);
+  // Read back as a whole, so an edit that broke the file, touched another key or did not take
+  // effect (duplicate keys) is never written.
+  if (!isDeepStrictEqual(parseConfig(meta, text), config)) {
+    throw new McpConfigParseError(meta.configPath, 'its servers cannot be edited in place');
+  }
+  return text;
+}
+
+/** No formattingOptions: jsonc-parser's formatter can alter text outside the edited entry. */
+function editJsonText(
+  meta: AgentMcpMeta,
+  raw: string,
+  { servers: current, others }: LocatedServers,
+  servers: ServerMap
+): string {
+  let text = raw;
   const edit = (keyPath: string[], value: unknown): void => {
-    const edits = jsoncParser.modify(text, keyPath, value, {
-      formattingOptions: { insertSpaces: true, tabSize: 2 },
-    });
-    text = jsoncParser.applyEdits(text, edits);
+    text = jsoncParser.applyEdits(text, jsoncParser.modify(text, keyPath, value, {}));
   };
-  const entries: ConfigObject = { ...others, ...current };
+  const remaining = new Set([...Object.keys(others), ...Object.keys(current)]);
   for (const name of Object.keys(current)) {
     if (Object.hasOwn(servers, name)) continue;
-    delete entries[name];
+    remaining.delete(name);
     // Removing the only entry leaves a trailing comma behind, so the emptied object is written.
-    if (Object.keys(entries).length === 0) edit(meta.serversPath, {});
+    if (remaining.size === 0) edit(meta.serversPath, {});
     else edit([...meta.serversPath, name], undefined);
   }
   for (const [name, entry] of Object.entries(servers)) {
-    if (entry !== current[name]) edit([...meta.serversPath, name], entry);
-  }
-
-  const written = locateServers(meta, parseConfig(meta, text)).servers;
-  // Compared as JSON values: an undefined field is not written.
-  if (!isDeepStrictEqual(written, JSON.parse(JSON.stringify(servers)))) {
-    throw new McpConfigParseError(meta.configPath, 'its servers cannot be edited in place');
+    if (!isDeepStrictEqual(entry, current[name])) edit([...meta.serversPath, name], entry);
   }
   return text;
 }

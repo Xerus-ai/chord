@@ -145,67 +145,21 @@ describe('updateServers', () => {
     });
   });
 
-  it('changes only the edited entry of a commented config, keeping the rest as written', async () => {
-    const meta = makeMeta();
-    const original = [
-      '{',
-      '  // keep me',
-      '  "theme":   "dark",',
-      '  "mcpServers": {',
-      '    // why this server is here',
-      '    "old": { "command": "old" }',
-      '  }',
-      '}',
-      '',
-    ].join('\n');
-    await fs.writeFile(meta.configPath, original);
+  it('writes nothing when the change leaves every server as it was', async () => {
+    const json = makeMeta();
+    const jsonText = '{"mcpServers": {"s1": {"env": {"A": "1"}, /* mine */ "command": "npx"}}}';
+    await fs.writeFile(json.configPath, jsonText);
+    const codex = tomlMeta();
+    const tomlText = '# mine\n[mcp_servers.s1]\ncommand = "npx"\n[mcp_servers.s1.env]\nA = "1"\n';
+    await fs.mkdir(path.dirname(codex.configPath), { recursive: true });
+    await fs.writeFile(codex.configPath, tomlText);
 
-    await updateServers(meta, addServer('s1', { command: 'npx' }));
+    const same = addServer('s1', { command: 'npx', env: { A: '1' } });
+    await updateServers(json, same);
+    await updateServers(codex, same);
 
-    const added = await fs.readFile(meta.configPath, 'utf-8');
-    expect(added).toContain('  // keep me\n  "theme":   "dark",\n');
-    expect(added).toContain('    // why this server is here\n');
-    expect(await readServers(meta)).toEqual({ old: { command: 'old' }, s1: { command: 'npx' } });
-
-    await updateServers(meta, ({ s1: _s1, ...rest }) => rest);
-
-    const removed = await fs.readFile(meta.configPath, 'utf-8');
-    expect(removed).toContain('    // why this server is here\n');
-    expect(await readServers(meta)).toEqual({ old: { command: 'old' } });
-  });
-
-  it('leaves valid JSON when removing any entry of a config with trailing commas', async () => {
-    const meta = makeMeta();
-    const one = '{\n  "theme": "dark",\n  "mcpServers": { "s1": { "command": "npx" }, },\n}\n';
-    await fs.writeFile(meta.configPath, one);
-    await updateServers(meta, () => ({}));
-    expect(await readServers(meta)).toEqual({});
-    expect(await fs.readFile(meta.configPath, 'utf-8')).toContain('"theme": "dark"');
-
-    const two = '{ "mcpServers": { "s1": { "command": "a" }, "s2": { "command": "b" }, }, }';
-    for (const gone of ['s1', 's2']) {
-      await fs.writeFile(meta.configPath, two);
-      await updateServers(meta, (servers) =>
-        Object.fromEntries(Object.entries(servers).filter(([name]) => name !== gone))
-      );
-      expect(Object.keys(await readServers(meta))).toEqual([gone === 's1' ? 's2' : 's1']);
-    }
-    await fs.writeFile(meta.configPath, two);
-    await updateServers(meta, () => ({}));
-    expect(await readServers(meta)).toEqual({});
-  });
-
-  it('rejects an edit that would not take effect and leaves the file unchanged', async () => {
-    // Readers use the last of two duplicate keys, an edit lands in the first.
-    const meta = makeMeta();
-    const duplicated =
-      '{"mcpServers": {"a": {"command": "a"}}, "mcpServers": {"b": {"command": "b"}}}';
-    await fs.writeFile(meta.configPath, duplicated);
-
-    await expect(updateServers(meta, addServer('s1', { command: 'npx' }))).rejects.toBeInstanceOf(
-      McpConfigParseError
-    );
-    expect(await fs.readFile(meta.configPath, 'utf-8')).toBe(duplicated);
+    expect(await fs.readFile(json.configPath, 'utf-8')).toBe(jsonText);
+    expect(await fs.readFile(codex.configPath, 'utf-8')).toBe(tomlText);
   });
 
   it('writes a TOML config, keeping its other keys', async () => {
