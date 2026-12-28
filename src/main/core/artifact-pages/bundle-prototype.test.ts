@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, parse } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { shortNameOf } from '@main/core/utils/_testing/short-name-of';
 import { removeDirSync } from '@main/lib/remove-dir-sync';
@@ -152,13 +152,17 @@ export default function Old() { return <b>{label(9)}</b>; }`,
       join(repo, 'pages', 'page.tsx'),
       `import cred from './cred.json';\nexport default function P() { return <b>{cred.secret}</b>; }\n`
     );
-    // Whichever of the two is spelled through a link to the repository.
+    // Whichever of the two is spelled through a link to the repository; and a page in another lane
+    // of the work item, whose repository root is its primary lane.
     const alias = join(root, 'alias');
     symlinkSync(repo, alias, 'junction');
+    const lane = join(root, 'primary-lane');
+    mkdirSync(lane);
     for (const [repoPath, pageRepo] of [
       [repo, repo],
       [alias, repo],
       [repo, alias],
+      [lane, repo],
     ]) {
       await expect(
         bundlePrototype({
@@ -168,6 +172,30 @@ export default function Old() { return <b>{label(9)}</b>; }`,
         `repository ${repoPath}, page in ${pageRepo}`
       ).rejects.toThrow(/outside the work item repository/);
     }
+  });
+
+  it('bundles a page of another lane, with its siblings', async () => {
+    const lane = join(root, 'other-lane');
+    mkdirSync(join(lane, 'ui'), { recursive: true });
+    writeFileSync(join(lane, 'ui', 'text.ts'), `export const text = 'from the other lane';\n`);
+    writeFileSync(
+      join(lane, 'ui', 'page.tsx'),
+      `import { text } from './text';\nexport default function P() { return <b>{text}</b>; }\n`
+    );
+    const { code } = await bundlePrototype({
+      entryPath: join(lane, 'ui', 'page.tsx'),
+      allowedRoots: [repo, join(lane, 'ui')],
+    });
+    expect(code).toContain('from the other lane');
+  });
+
+  // A repository on a drive of its own (`subst`, a mapped share).
+  it('bundles from a repository that is a whole drive', async () => {
+    const { code } = await bundlePrototype({
+      entryPath: join(repo, 'stamped.tsx'),
+      allowedRoots: [parse(repo).root, repo],
+    });
+    expect(code).toContain('jsxDEV');
   });
 
   it('bundles a page whose other root cannot be read', async () => {

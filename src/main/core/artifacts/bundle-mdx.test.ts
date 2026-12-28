@@ -106,6 +106,17 @@ describe('bundleMdx', () => {
     ).rejects.toThrow(/outside the work item repository/);
   });
 
+  it('resolves the imports of a page in a linked folder from where the page is spelled', async () => {
+    mkdirSync(join(repo, 'packages', 'guide'), { recursive: true });
+    symlinkSync(join(repo, 'packages', 'guide'), join(repo, 'guide'), 'junction');
+    const { code } = await bundleMdx({
+      filePath: join(repo, 'guide', 'page.mdx'),
+      allowedRoots: [repo],
+      source: 'import { Badge } from "../ui/badge";\n\n<Badge n={2} />\n',
+    });
+    expect(code).toMatch(/fileName:\s*"ui\/badge\.tsx"/);
+  });
+
   it('stamps a page in a folder the repository links elsewhere by its name in the repository', async () => {
     mkdirSync(join(root, 'shared-docs'));
     symlinkSync(join(root, 'shared-docs'), join(repo, 'shared'), 'junction');

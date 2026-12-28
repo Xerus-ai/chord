@@ -86,9 +86,13 @@ export async function bundleMdx(args: BundleMdxArgs): Promise<MdxBundle> {
   }
   const [firstRoot] = args.allowedRoots;
   if (!firstRoot) throw new Error('An MDX page needs at least one allowed root');
-  // Both by real path, as in bundlePrototype. The file itself need not exist (`source`).
+  // By real path, as in bundlePrototype. Below the repository the page's folder stays as spelled,
+  // so a folder linked there resolves its imports, and is named, from where it is linked.
   const sourceRoot = realPathOrNull(firstRoot) ?? firstRoot;
-  const pageDir = realPathOrNull(dirname(args.filePath)) ?? dirname(args.filePath);
+  const folder = dirname(args.filePath);
+  const pageDir = isPathInside(firstRoot, folder)
+    ? join(sourceRoot, relative(firstRoot, folder))
+    : (realPathOrNull(folder) ?? folder);
 
   const collector = createBundleInputsPlugin(args.allowedRoots);
   const result = await bundleMDX({
@@ -117,11 +121,9 @@ export async function bundleMdx(args: BundleMdxArgs): Promise<MdxBundle> {
     throw new Error(`MDX bundling errors:\n${result.errors.map((e) => e.text).join('\n')}`);
   }
 
-  // As spelled where that is inside the repository: a folder it links elsewhere keeps its name.
-  const inRepository = isPathInside(firstRoot, args.filePath)
-    ? relative(firstRoot, args.filePath)
-    : relative(sourceRoot, join(pageDir, basename(args.filePath)));
-  const relativePath = inRepository.split('\\').join('/');
+  const relativePath = relative(sourceRoot, join(pageDir, basename(args.filePath)))
+    .split('\\')
+    .join('/');
   const inputs =
     args.source === undefined ? [args.filePath, ...collector.inputs] : [...collector.inputs];
   return { code: nameMdxEntryInStamps(result.code, relativePath), inputs };
