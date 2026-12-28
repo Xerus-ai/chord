@@ -3,7 +3,7 @@ import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
-import { isPathInside } from '@main/utils/path-containment';
+import { isPathInside, resolvesInside } from '@main/utils/path-containment';
 import { enqueueRepoIndexOp } from './git-index-queue';
 
 const execFileAsync = promisify(execFile);
@@ -73,6 +73,12 @@ export async function discardWorkItemFileChanges(
 ): Promise<void> {
   assertInsideRepo(repoPath, filePath);
   const tracked = await existsInHead(repoPath, filePath);
+  const absolute = path.resolve(repoPath, filePath);
+  // Git never works beyond a link, but the removal below would. The parent is
+  // what counts: a link that is itself the discarded file is removed as a link.
+  if (!tracked && !resolvesInside(repoPath, path.dirname(absolute))) {
+    throw new Error(`path resolves outside the repo: ${filePath}`);
+  }
 
   await enqueueRepoIndexOp(repoPath, async () => {
     if (tracked) {
@@ -81,7 +87,7 @@ export async function discardWorkItemFileChanges(
     }
 
     await runGit(repoPath, ['rm', '--cached', '--force', '--ignore-unmatch', '--', filePath]);
-    await rm(path.resolve(repoPath, filePath), { force: true });
+    await rm(absolute, { force: true });
   });
 }
 

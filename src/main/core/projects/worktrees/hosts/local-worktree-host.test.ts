@@ -76,6 +76,18 @@ describe('LocalWorktreeHost', () => {
     });
   });
 
+  it('does not copy through a link whose target is not there yet', async () => {
+    const host = await makeHost();
+    const src = path.join(repoDir, '.env');
+    fs.writeFileSync(src, 'SECRET=abc');
+    fs.symlinkSync(path.join(outsideDir, 'later'), path.join(worktreeDir, '.env'), 'junction');
+
+    await expect(host.copyFileAbsolute(src, path.join(worktreeDir, '.env'))).rejects.toMatchObject({
+      code: FileSystemErrorCodes.PATH_ESCAPE,
+    });
+    expect(fs.readdirSync(outsideDir)).toEqual([]);
+  });
+
   it('returns false/null for out-of-scope existence checks', async () => {
     const host = await makeHost();
     const outside = path.join(outsideDir, 'file.txt');

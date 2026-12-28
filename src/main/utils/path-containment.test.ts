@@ -65,6 +65,8 @@ describe('containment through links', () => {
     ['a link that leaves', join('out', 'secret.md'), false],
     ['a new file below a link that leaves', join('out', 'new', 'x.md'), false],
     ['a new file below real folders', join('real', 'new', 'x.md'), true],
+    ['a path below a file', join('real', 'a.md', 'x.md'), true],
+    ['a name no filesystem can hold', 'x'.repeat(5000), false],
     ['a link to nothing', 'dangling', false],
     ['a new file below a link to nothing', join('dangling', 'x.md'), false],
   ])('resolvesInside: %s', (_name, candidate, expected) => {

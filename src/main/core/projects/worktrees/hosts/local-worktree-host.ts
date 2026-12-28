@@ -2,13 +2,8 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { glob } from 'glob';
 import { FileSystemError, FileSystemErrorCodes, type FileEntry } from '@main/core/fs/types';
-import { isPathInside } from '@main/utils/path-containment';
+import { isPathInside, resolveRealTarget } from '@main/utils/path-containment';
 import type { WorktreeHost } from './worktree-host';
-
-function isNotFound(error: unknown): boolean {
-  const code = (error as NodeJS.ErrnoException).code;
-  return code === 'ENOENT' || code === 'ENOTDIR';
-}
 
 export class LocalWorktreeHost implements WorktreeHost {
   private constructor(private readonly roots: string[]) {}
@@ -67,40 +62,16 @@ export class LocalWorktreeHost implements WorktreeHost {
     return real;
   }
 
-  private async nearestExistingPath(resolved: string): Promise<{
-    realAncestor: string;
-    unresolvedSegments: string[];
-  }> {
-    const unresolvedSegments: string[] = [];
-    let current = resolved;
-
-    while (true) {
-      try {
-        return {
-          realAncestor: await fs.realpath(current),
-          unresolvedSegments: unresolvedSegments.reverse(),
-        };
-      } catch (error) {
-        if (!isNotFound(error)) throw error;
-        const parent = path.dirname(current);
-        if (parent === current) throw error;
-        unresolvedSegments.push(path.basename(current));
-        current = parent;
-      }
+  /** Where `input` lands once created; it need not exist yet. */
+  private validateTarget(input: string): string {
+    const target = resolveRealTarget(this.assertAbsolute(input));
+    if (target === null) {
+      throw new FileSystemError(
+        `Path does not resolve inside the allowed roots: ${input}`,
+        FileSystemErrorCodes.PATH_ESCAPE,
+        input
+      );
     }
-  }
-
-  private async validateTarget(input: string): Promise<string> {
-    const resolved = this.assertAbsolute(input);
-    try {
-      return await this.validateExisting(resolved);
-    } catch (error) {
-      if (!isNotFound(error)) throw error;
-    }
-
-    const { realAncestor, unresolvedSegments } = await this.nearestExistingPath(resolved);
-    this.assertInsideAllowedRoots(realAncestor, input);
-    const target = path.join(realAncestor, ...unresolvedSegments);
     this.assertInsideAllowedRoots(target, input);
     return target;
   }
@@ -115,7 +86,7 @@ export class LocalWorktreeHost implements WorktreeHost {
   }
 
   async mkdirAbsolute(dirPath: string, options?: { recursive?: boolean }): Promise<void> {
-    const target = await this.validateTarget(dirPath);
+    const target = this.validateTarget(dirPath);
     await fs.mkdir(target, { recursive: options?.recursive ?? false });
   }
 
@@ -143,7 +114,7 @@ export class LocalWorktreeHost implements WorktreeHost {
 
   async copyFileAbsolute(src: string, dest: string): Promise<void> {
     const safeSrc = await this.validateExisting(src);
-    const safeDest = await this.validateTarget(dest);
+    const safeDest = this.validateTarget(dest);
     await fs.copyFile(safeSrc, safeDest);
   }
 

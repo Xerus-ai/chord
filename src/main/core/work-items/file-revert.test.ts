@@ -158,6 +158,22 @@ describe('file-revert', () => {
       expect(fs.readFileSync(path.join(repo, 'a.txt'), 'utf8')).toBe('a-head');
     });
 
+    it('discards a link as itself and nothing that lies beyond it', async () => {
+      const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'file-revert-outside-'));
+      try {
+        fs.writeFileSync(path.join(outside, 'kept.txt'), 'outside');
+        fs.symlinkSync(outside, path.join(repo, 'docs'), 'junction');
+
+        await expect(discardWorkItemFileChanges(repo, 'docs/kept.txt')).rejects.toThrow(/outside/);
+        await discardWorkItemFileChanges(repo, 'docs');
+
+        expect(fs.existsSync(path.join(repo, 'docs'))).toBe(false);
+        expect(fs.readFileSync(path.join(outside, 'kept.txt'), 'utf8')).toBe('outside');
+      } finally {
+        removeDirSync(outside);
+      }
+    });
+
     it('rejects paths escaping the repo root', async () => {
       await expect(discardWorkItemFileChanges(repo, '../outside.txt')).rejects.toThrow(/outside/);
     });
