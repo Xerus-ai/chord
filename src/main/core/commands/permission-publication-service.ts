@@ -123,7 +123,7 @@ class PermissionPublicationService {
       )
       .all();
     for (const row of pending) {
-      this.expireRow(row.requestId, row.workItemId);
+      this.expireRequest(row.requestId, row.workItemId);
     }
     if (pending.length > 0) {
       log.info('[permissions] expired published requests for ended session', {
@@ -146,7 +146,7 @@ class PermissionPublicationService {
       .where(eq(publishedPermissionRequests.status, 'pending'))
       .all();
     for (const row of pending) {
-      this.expireRow(row.requestId, row.workItemId);
+      this.expireRequest(row.requestId, row.workItemId);
     }
     if (pending.length > 0) {
       log.info('[permissions] startup reconcile expired orphaned published requests', {
@@ -178,7 +178,8 @@ class PermissionPublicationService {
     };
   }
 
-  private expireRow(requestId: string, workItemId: string): void {
+  /** Retracts one request that ended unanswered; a settled one stays as it is. */
+  expireRequest(requestId: string, workItemId: string): void {
     if (!this.settleLedgerRow(requestId, 'expired')) return;
     syncQueueService.enqueuePermissionRequestUpdate(requestId, {
       work_item_id: workItemId,

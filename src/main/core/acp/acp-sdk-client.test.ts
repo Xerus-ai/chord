@@ -1,12 +1,18 @@
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import type { AcpPermissionRequest } from '@shared/acp-types';
 import { removeDirSync } from '@main/lib/remove-dir-sync';
 import {
+  ACP_TEST_AGENT_SESSION_ID,
+  ACP_TEST_PERMISSION,
+  ACP_TEST_PROMPTS,
   isProcessRunning,
+  readAcpTestAgentLog,
   readAcpTestAgentPids,
   writeAcpTestAgent,
+  type AcpTestAgent,
   type AcpTestAgentFailure,
 } from './_testing/acp-test-agent';
 import { AcpSDKClient } from './acp-sdk-client';
@@ -40,6 +46,7 @@ describe('AcpSDKClient.start', () => {
         cwd: lane,
         onSessionUpdate: () => {},
         onPermissionRequest: () => {},
+        onPermissionWithdrawn: () => {},
         onError: (error) => {
           throw error;
         },
@@ -57,4 +64,116 @@ describe('AcpSDKClient.start', () => {
       expect(existsSync(lane)).toBe(false);
     }
   );
+});
+
+/** The agent's permission requests go to the user, and only the user's answer goes back. */
+describe('AcpSDKClient permission requests', () => {
+  const connections: AcpSDKClient[] = [];
+  afterEach(async () => {
+    await Promise.all(connections.splice(0).map((connection) => connection.stop()));
+  });
+
+  async function openSession(name: string) {
+    const lane = join(root, name);
+    mkdirSync(lane);
+    const agent = writeAcpTestAgent(root, name, null);
+    const requests: AcpPermissionRequest[] = [];
+    const withdrawn: string[] = [];
+    const connection = new AcpSDKClient({
+      command: process.execPath,
+      args: [agent.script],
+      cwd: lane,
+      onSessionUpdate: () => {},
+      onPermissionRequest: (request) => requests.push(request),
+      onPermissionWithdrawn: (requestId) => withdrawn.push(requestId),
+      onError: (error) => {
+        throw error;
+      },
+      onExit: () => {},
+    });
+    connections.push(connection);
+    await connection.start();
+    return { agent, connection, requests, withdrawn };
+  }
+
+  function permissionReplies(agent: AcpTestAgent): unknown[] {
+    return readAcpTestAgentLog(agent)
+      .filter((message) => message.method === undefined)
+      .map((message) => message.result);
+  }
+
+  it('waits for the answer and sends the agent the option that was picked', async () => {
+    const { agent, connection, requests } = await openSession('asks-permission');
+    let ended = false;
+    const turn = connection.sendPrompt(ACP_TEST_PROMPTS.askPermission).then(() => {
+      ended = true;
+    });
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+
+    expect(requests[0]).toMatchObject({
+      name: ACP_TEST_PERMISSION.title,
+      kind: 'execute',
+      input: { command: ACP_TEST_PERMISSION.command },
+    });
+    expect(requests[0].options.map((option) => option.optionId)).toEqual([
+      ACP_TEST_PERMISSION.allowAlways,
+      ACP_TEST_PERMISSION.allowOnce,
+      ACP_TEST_PERMISSION.reject,
+    ]);
+    // A round trip through the agent: an answer sent on its own would be there by now.
+    await connection.requestForSession('session/set_config_option', {});
+    expect(permissionReplies(agent)).toEqual([]);
+    expect(ended).toBe(false);
+
+    const { requestId } = requests[0];
+    expect(() => connection.respondToPermission('unknown', ACP_TEST_PERMISSION.reject)).toThrow(
+      'unknown'
+    );
+    expect(() => connection.respondToPermission(requestId, 'not-offered')).toThrow('not-offered');
+    connection.respondToPermission(requestId, ACP_TEST_PERMISSION.reject);
+    await turn;
+
+    expect(permissionReplies(agent)).toEqual([
+      { outcome: { outcome: 'selected', optionId: ACP_TEST_PERMISSION.reject } },
+    ]);
+    expect(() => connection.respondToPermission(requestId, ACP_TEST_PERMISSION.allowOnce)).toThrow(
+      requestId
+    );
+  });
+
+  it('gives each request its own id', async () => {
+    const { connection, requests } = await openSession('asks-twice');
+    for (const count of [1, 2]) {
+      const turn = connection.sendPrompt(ACP_TEST_PROMPTS.askPermission);
+      await vi.waitFor(() => expect(requests).toHaveLength(count));
+      connection.respondToPermission(requests[count - 1].requestId, ACP_TEST_PERMISSION.allowOnce);
+      await turn;
+    }
+    expect(requests[0].requestId).not.toBe(requests[1].requestId);
+  });
+
+  it('reports a request the agent took back, which can no longer be answered', async () => {
+    const { connection, requests, withdrawn } = await openSession('takes-back');
+    void connection.sendPrompt(ACP_TEST_PROMPTS.withdrawPermission).catch(() => {});
+    await vi.waitFor(() => expect(withdrawn).toHaveLength(1));
+    expect(withdrawn).toEqual([requests[0].requestId]);
+    expect(() =>
+      connection.respondToPermission(requests[0].requestId, ACP_TEST_PERMISSION.allowOnce)
+    ).toThrow(requests[0].requestId);
+  });
+
+  it('withdraws a waiting request when the session is stopped', async () => {
+    const { connection, requests, withdrawn } = await openSession('stopped-waiting');
+    connection.sendPrompt(ACP_TEST_PROMPTS.askPermission).catch(() => {});
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    await connection.stop();
+    expect(withdrawn).toEqual([requests[0].requestId]);
+  });
+
+  it('opens the session without choosing a permission mode for the user', async () => {
+    const { agent } = await openSession('no-mode');
+    const opened = readAcpTestAgentLog(agent).find((message) => message.method === 'session/new');
+    expect(opened?.params).toMatchObject({ mcpServers: [] });
+    expect(JSON.stringify(opened)).not.toContain('permissionMode');
+  });
 });

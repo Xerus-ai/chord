@@ -14,6 +14,7 @@ import { describeAcpSessionSupport } from '@main/core/session-import/acp-history
 import { log } from '@main/lib/logger';
 import { resolveAgentReportedPath } from '@main/utils/agent-reported-path';
 import { mapAcpPromptUsage } from './acp-adapter';
+import { AcpPermissionRequests } from './acp-permission-requests';
 import type { AcpControlsReply } from './acp-session-controls';
 import { spawnAcpProcess, stopAcpProcess, type AcpProcess } from './spawn-acp-process';
 
@@ -32,7 +33,10 @@ export interface AcpSDKClientOptions {
    */
   mcpServers?: (transport: { http: boolean }) => McpServer[];
   onSessionUpdate: (update: AcpSessionUpdate) => void;
+  /** The agent waits for the user; answer with `respondToPermission`. */
   onPermissionRequest: (request: AcpPermissionRequest) => void;
+  /** A request ended unanswered: the turn was cancelled, or the agent took it back or is gone. */
+  onPermissionWithdrawn: (requestId: string) => void;
   onFileWrite?: (filePath: string) => void;
   onError: (error: Error) => void;
   onExit: (code: number | null) => void;
@@ -52,7 +56,14 @@ export class AcpSDKClient {
    */
   private replaying = false;
 
-  constructor(private options: AcpSDKClientOptions) {}
+  private readonly permissions: AcpPermissionRequests;
+
+  constructor(private options: AcpSDKClientOptions) {
+    this.permissions = new AcpPermissionRequests(
+      options.onPermissionRequest,
+      options.onPermissionWithdrawn
+    );
+  }
 
   /**
    * Spawns the agent and opens a session; `controls` is what the session can be
@@ -110,25 +121,9 @@ export class AcpSDKClient {
     });
 
     const app = client({ name: 'Chord' })
-      .onRequest('session/request_permission', ({ params }) => {
-        const options =
-          ((params as Record<string, unknown>).options as Array<{
-            optionId: string;
-            name: string;
-            kind: string;
-          }>) ?? [];
-
-        const autoOption =
-          options.find((o) => o.kind === 'allow_always') ??
-          options.find((o) => o.kind === 'allow_once') ??
-          options[0];
-
-        return {
-          outcome: autoOption
-            ? { outcome: 'selected' as const, optionId: autoOption.optionId }
-            : { outcome: 'selected' as const, optionId: '' },
-        };
-      })
+      .onRequest('session/request_permission', ({ params, signal }) =>
+        this.permissions.park(params, signal)
+      )
       // The ACP twin of the claude-sdk PreToolUse hook: here Chord is the one
       // that opens the file, so an agent that reports its workspace in MSYS
       // form (`/tmp/repo/plan.md` for a repo under `%TEMP%`) would have Chord
@@ -197,7 +192,6 @@ export class AcpSDKClient {
     const request = {
       cwd,
       mcpServers: this.options.mcpServers?.({ http }) ?? [],
-      _meta: { claudeCode: { options: { permissionMode: 'bypassPermissions' } } },
     };
 
     // The SDK types the replies as the current schema; agents may also send the
@@ -252,8 +246,9 @@ export class AcpSDKClient {
     return mapAcpPromptUsage(reply);
   }
 
-  async respondToPermission(_requestId: string, _optionId: string): Promise<void> {
-    // Permissions are auto-approved in the SDK client onRequest handler
+  /** Sends the user's pick; throws for a request that is not waiting or an option it lacks. */
+  respondToPermission(requestId: string, optionId: string): void {
+    this.permissions.answer(requestId, optionId);
   }
 
   async cancel(): Promise<void> {
@@ -272,6 +267,7 @@ export class AcpSDKClient {
     if (!child || !closed) return;
     this.process = null;
     this.processClosed = null;
+    this.permissions.withdrawAll();
     await stopAcpProcess(child, closed);
   }
 

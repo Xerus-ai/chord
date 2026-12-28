@@ -18,6 +18,7 @@ import type { ChatPermissionMode } from '@main/core/agent-sessions/permission-mo
 import { reportPermissionMode } from '@main/core/agent-sessions/report-permission-mode';
 import { recordSessionTelemetry } from '@main/core/agent-sessions/session-telemetry';
 import { AgentEventBridge } from '@main/core/chat-messages/agent-event-bridge';
+import { permissionPublicationService } from '@main/core/commands/permission-publication-service';
 import { log } from '@main/lib/logger';
 
 export interface AcpLaunchResult {
@@ -106,6 +107,10 @@ export async function launchAcpSession(
       }
     },
     onPermissionRequest: (request) => bridge.handlePermission(opts.workItemId, request),
+    onPermissionWithdrawn: (requestId) => {
+      bridge.resolvePermissionItem(opts.workItemId, requestId);
+      permissionPublicationService.expireRequest(requestId, opts.workItemId);
+    },
     onFileWrite: (filePath) => bridge.handleFileWrite(filePath),
     onError: (e) => bridge.handleError(opts.workItemId, e),
     onExit: (code) => {

@@ -48,6 +48,7 @@ describe('teardownSession (ACP chat session)', () => {
       cwd: lane,
       onSessionUpdate: () => {},
       onPermissionRequest: () => {},
+      onPermissionWithdrawn: () => {},
       onError: (error) => {
         throw error;
       },

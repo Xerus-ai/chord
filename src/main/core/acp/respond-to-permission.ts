@@ -40,7 +40,7 @@ export async function respondToWorkItemPermission(
     const connection = getAcpConnection(session.sessionId);
     if (!connection) continue;
     try {
-      await connection.respondToPermission(requestId, optionId);
+      connection.respondToPermission(requestId, optionId);
     } catch (e) {
       return { ok: false, reason: 'failed', message: String((e as Error)?.message || e) };
     }
