@@ -2,7 +2,7 @@ import { eq, sql } from 'drizzle-orm';
 import { isOwnedByAnotherAccount, OWNED_BY_ANOTHER_ACCOUNT } from '@shared/work-item-ownership';
 import { db } from '@main/db/client';
 import { syncQueue } from '@main/db/schema-sync';
-import { workItems } from '@main/db/schema-work-items';
+import { workItems, type WorkItemRow } from '@main/db/schema-work-items';
 
 /**
  * The database side of work-item account ownership (shared/work-item-
@@ -11,15 +11,22 @@ import { workItems } from '@main/db/schema-work-items';
  * operations, and marking a row the server attributed to someone else.
  */
 
+/** What the cloud delete of a work item needs to know about its local row. */
+export type WorkItemCloudIdentity = Pick<WorkItemRow, 'ownerAccountId' | 'cloudId'>;
+
+export function readWorkItemCloudIdentity(workItemId: string): WorkItemCloudIdentity | undefined {
+  return db
+    .select({ ownerAccountId: workItems.ownerAccountId, cloudId: workItems.cloudId })
+    .from(workItems)
+    .where(eq(workItems.id, workItemId))
+    .get();
+}
+
 export function workItemBelongsToAnotherAccount(
   workItemId: string,
   currentUserId: string | null
 ): boolean {
-  const row = db
-    .select({ ownerAccountId: workItems.ownerAccountId })
-    .from(workItems)
-    .where(eq(workItems.id, workItemId))
-    .get();
+  const row = readWorkItemCloudIdentity(workItemId);
   // A row that no longer exists is not another account's: its queued delete
   // must still reach the cloud.
   if (!row) return false;

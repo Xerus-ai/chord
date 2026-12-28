@@ -1,7 +1,45 @@
-import { and, eq, inArray, like, sql } from 'drizzle-orm';
+import { and, eq, inArray, like, notExists, sql } from 'drizzle-orm';
 import { db } from '@main/db/client';
 import { syncQueue } from '@main/db/schema-sync';
+import { workItems } from '@main/db/schema-work-items';
 import { QUEUE_ROW_WORK_ITEM_ID_SQL } from './work-item-account-ownership';
+
+/**
+ * Creates and updates of a work item that no longer exists here. Its delete is
+ * not one of them: that row outlives the item by design.
+ */
+const WRITES_OF_DELETED_WORK_ITEMS = and(
+  eq(syncQueue.entityType, 'work_item'),
+  inArray(syncQueue.operation, ['create', 'update']),
+  notExists(
+    db.select({ id: workItems.id }).from(workItems).where(eq(workItems.id, syncQueue.entityId))
+  )
+);
+
+/**
+ * Drops the creates and updates builds before devstation-tv8n.28 left queued
+ * for deleted work items: sent, a create brings its item back in the cloud.
+ * Runs at startup, idempotent.
+ */
+export function dropWritesOfDeletedWorkItems(): number {
+  return Number(db.delete(syncQueue).where(WRITES_OF_DELETED_WORK_ITEMS).run().changes);
+}
+
+/**
+ * Throws when a failed row would re-create or patch a deleted work item.
+ * Deleting an item drops its rows, nothing queues one afterwards and startup
+ * drops older builds' leftovers, so a row found here is a defect in one of those.
+ */
+export function assertNoFailedWritesOfDeletedWorkItems(): void {
+  const orphans = db
+    .select({ id: syncQueue.id, operation: syncQueue.operation, entityId: syncQueue.entityId })
+    .from(syncQueue)
+    .where(and(eq(syncQueue.status, 'failed'), WRITES_OF_DELETED_WORK_ITEMS))
+    .all();
+  if (orphans.length === 0) return;
+  const rows = orphans.map((row) => `${row.operation} ${row.entityId} (row ${row.id})`).join(', ');
+  throw new Error(`Failed sync operations of deleted work items cannot be retried: ${rows}`);
+}
 
 /**
  * One failed create row per entity. Builds before devstation-as2 inserted a
