@@ -1,13 +1,16 @@
-import type { McpLoadAllResponse, McpServer, ServerMap } from '@shared/mcp/types';
+import os from 'node:os';
+import type { AgentMcpMeta, McpLoadAllResponse, McpServer, ServerMap } from '@shared/mcp/types';
 import { isReservedMcpServerName } from '@main/core/agent-artifact-tools/chord-server-name';
 import { log } from '@main/lib/logger';
 import { adaptForward, adaptReverse } from '../utils/adapters';
 import { loadCatalog } from '../utils/catalog';
-import { readServers, writeServers } from '../utils/config-io';
+import { readServers, updateServers } from '../utils/config-io';
 import { getAgentMcpMeta, getAllMcpAgentIds } from '../utils/config-paths';
 import { mcpServerToRaw, rawEntryToMcpFields, rawToMcpServer } from '../utils/conversion';
 
 export class McpService {
+  constructor(private readonly homeDir: string) {}
+
   private _writeLock = Promise.resolve();
 
   private async withWriteLock<T>(fn: () => Promise<T>): Promise<T> {
@@ -30,7 +33,7 @@ export class McpService {
       const serversByName = new Map<string, { server: McpServer; providers: Set<string> }>();
 
       for (const agentId of agentIds) {
-        const meta = getAgentMcpMeta(agentId);
+        const meta = getAgentMcpMeta(agentId, this.homeDir);
         if (!meta) continue;
 
         let rawServers: ServerMap;
@@ -87,83 +90,59 @@ export class McpService {
         `"${server.name}" is reserved for Chord's built-in artifact tools. Choose another name.`
       );
     }
-    return this.withWriteLock(async () => {
-      const allAgentIds = getAllMcpAgentIds();
+    return this.withWriteLock(() => {
       const selectedProviders = new Set(server.providers);
       const raw = mcpServerToRaw(server);
-
-      const failures: string[] = [];
-
-      for (const agentId of allAgentIds) {
-        const meta = getAgentMcpMeta(agentId);
-        if (!meta) continue;
-
-        let existing: ServerMap;
-        try {
-          existing = await readServers(meta);
-        } catch {
-          existing = {};
+      return this.updateEachAgent((meta, servers) => {
+        if (!selectedProviders.has(meta.agentId)) return removeEntry(servers, server.name);
+        const adaptedEntry = adaptForward(meta.adapter, { [server.name]: raw })[server.name];
+        if (!adaptedEntry) {
+          throw new Error(`The ${meta.adapter} adapter produced no entry for "${server.name}"`);
         }
-
-        if (selectedProviders.has(agentId)) {
-          const adapted = adaptForward(meta.adapter, { [server.name]: raw });
-          const adaptedEntry = adapted[server.name];
-          if (adaptedEntry) {
-            existing[server.name] = adaptedEntry;
-          }
-        } else if (server.name in existing) {
-          delete existing[server.name];
-        } else {
-          continue;
-        }
-
-        try {
-          await writeServers(meta, existing);
-        } catch (err) {
-          log.error(`Failed to write MCP config for ${agentId}:`, err);
-          failures.push(agentId);
-        }
-      }
-
-      if (failures.length) {
-        throw new Error(`Failed to write config for: ${failures.join(', ')}`);
-      }
+        return { ...servers, [server.name]: adaptedEntry };
+      });
     });
   }
 
   async removeServer(serverName: string): Promise<void> {
-    return this.withWriteLock(async () => {
-      const allAgentIds = getAllMcpAgentIds();
-      const failures: string[] = [];
+    return this.withWriteLock(() =>
+      this.updateEachAgent((_meta, servers) => removeEntry(servers, serverName))
+    );
+  }
 
-      for (const agentId of allAgentIds) {
-        const meta = getAgentMcpMeta(agentId);
-        if (!meta) continue;
-
-        let existing: ServerMap;
-        try {
-          existing = await readServers(meta);
-        } catch {
-          continue;
-        }
-
-        if (!(serverName in existing)) continue;
-
-        delete existing[serverName];
-
-        try {
-          await writeServers(meta, existing);
-        } catch (err) {
-          log.error(`Failed to write MCP config for ${agentId}:`, err);
-          failures.push(agentId);
-        }
+  /**
+   * Apply a change to every agent's config. An agent whose file cannot be read, parsed or
+   * written is reported with the reason; the others are still updated. The rejection is an
+   * AggregateError holding each agent's own error.
+   */
+  private async updateEachAgent(
+    change: (meta: AgentMcpMeta, servers: ServerMap) => ServerMap | null
+  ): Promise<void> {
+    const errors: Error[] = [];
+    const failures: string[] = [];
+    for (const agentId of getAllMcpAgentIds()) {
+      const meta = getAgentMcpMeta(agentId, this.homeDir);
+      if (!meta) continue;
+      try {
+        await updateServers(meta, (servers) => change(meta, servers));
+      } catch (err: unknown) {
+        log.error(`Failed to update MCP config for ${agentId}:`, err);
+        const error = err instanceof Error ? err : new Error(String(err));
+        errors.push(error);
+        failures.push(`${agentId}: ${error.message}`);
       }
-
-      if (failures.length) {
-        throw new Error(`Failed to write config for: ${failures.join(', ')}`);
-      }
-    });
+    }
+    if (errors.length) {
+      throw new AggregateError(errors, `Failed to update MCP config for ${failures.join('; ')}`);
+    }
   }
 }
 
-export const mcpService = new McpService();
+function removeEntry(servers: ServerMap, name: string): ServerMap | null {
+  if (!(name in servers)) return null;
+  const next = { ...servers };
+  delete next[name];
+  return next;
+}
+
+export const mcpService = new McpService(os.homedir());

@@ -1,15 +1,12 @@
 import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { getAgentMcpMeta, getAllMcpAgentIds } from './config-paths';
 
-vi.mock('os', () => ({
-  default: { homedir: () => '/home/testuser' },
-  homedir: () => '/home/testuser',
-}));
+const HOME = '/home/testuser';
 
 describe('getAgentMcpMeta', () => {
   it('returns correct meta for claude', () => {
-    const meta = getAgentMcpMeta('claude');
+    const meta = getAgentMcpMeta('claude', HOME);
     expect(meta).toBeDefined();
     expect(meta!.configPath).toBe(join('/home/testuser', '.claude.json'));
     expect(meta!.serversPath).toEqual(['mcpServers']);
@@ -18,14 +15,14 @@ describe('getAgentMcpMeta', () => {
   });
 
   it('returns correct meta for cursor', () => {
-    const meta = getAgentMcpMeta('cursor');
+    const meta = getAgentMcpMeta('cursor', HOME);
     expect(meta).toBeDefined();
     expect(meta!.configPath).toBe(join('/home/testuser', '.cursor', 'mcp.json'));
     expect(meta!.adapter).toBe('cursor');
   });
 
   it('returns correct meta for codex (toml)', () => {
-    const meta = getAgentMcpMeta('codex');
+    const meta = getAgentMcpMeta('codex', HOME);
     expect(meta).toBeDefined();
     expect(meta!.configPath).toContain('config.toml');
     expect(meta!.isToml).toBe(true);
@@ -33,14 +30,14 @@ describe('getAgentMcpMeta', () => {
   });
 
   it('returns correct meta for amp', () => {
-    const meta = getAgentMcpMeta('amp');
+    const meta = getAgentMcpMeta('amp', HOME);
     expect(meta).toBeDefined();
     expect(meta!.configPath).toBe(join('/home/testuser', '.config', 'amp', 'settings.json'));
     expect(meta!.adapter).toBe('passthrough');
   });
 
   it('returns correct meta for gemini', () => {
-    const meta = getAgentMcpMeta('gemini');
+    const meta = getAgentMcpMeta('gemini', HOME);
     expect(meta).toBeDefined();
     expect(meta!.configPath).toBe(join('/home/testuser', '.gemini', 'settings.json'));
     expect(meta!.serversPath).toEqual(['mcpServers']);
@@ -48,34 +45,34 @@ describe('getAgentMcpMeta', () => {
   });
 
   it('returns correct meta for qwen (uses gemini adapter)', () => {
-    const meta = getAgentMcpMeta('qwen');
+    const meta = getAgentMcpMeta('qwen', HOME);
     expect(meta).toBeDefined();
     expect(meta!.configPath).toBe(join('/home/testuser', '.qwen', 'settings.json'));
     expect(meta!.adapter).toBe('gemini');
   });
 
   it('returns correct meta for opencode', () => {
-    const meta = getAgentMcpMeta('opencode');
+    const meta = getAgentMcpMeta('opencode', HOME);
     expect(meta).toBeDefined();
     expect(meta!.configPath).toContain('opencode');
     expect(meta!.adapter).toBe('opencode');
   });
 
   it('returns correct meta for copilot', () => {
-    const meta = getAgentMcpMeta('copilot');
+    const meta = getAgentMcpMeta('copilot', HOME);
     expect(meta).toBeDefined();
     expect(meta!.configPath).toBe(join('/home/testuser', '.copilot', 'mcp-config.json'));
     expect(meta!.adapter).toBe('copilot');
   });
 
   it('returns correct meta for droid (passthrough)', () => {
-    const meta = getAgentMcpMeta('droid');
+    const meta = getAgentMcpMeta('droid', HOME);
     expect(meta).toBeDefined();
     expect(meta!.adapter).toBe('passthrough');
   });
 
   it('returns undefined for unknown agent', () => {
-    const meta = getAgentMcpMeta('unknown-agent');
+    const meta = getAgentMcpMeta('unknown-agent', HOME);
     expect(meta).toBeUndefined();
   });
 
