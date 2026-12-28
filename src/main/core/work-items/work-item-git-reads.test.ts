@@ -192,4 +192,75 @@ describe('readFileDiff', () => {
       modified: 'edited\n',
     });
   });
+
+  // devstation-tv8n.262: git records a link as its target's path and never looks
+  // past one, so neither may the side read from disk.
+  describe('links', () => {
+    let outside: string;
+
+    beforeEach(() => {
+      outside = fs.mkdtempSync(path.join(os.tmpdir(), 'chord-git-diff-outside-'));
+      write(outside, 'secret.txt', 'secret\n');
+    });
+
+    afterEach(() => {
+      removeDirSync(outside);
+    });
+
+    const asGitSpells = (target: string) => target.split(path.sep).join('/');
+
+    it.skipIf(process.platform === 'win32')(
+      'shows where a link leads, not the file outside the checkout it leads to',
+      async () => {
+        const secret = path.join(outside, 'secret.txt');
+        fs.symlinkSync(secret, path.join(repo, 'link.txt'));
+
+        expect(await readFileDiff(repo, 'link.txt')).toEqual({ original: '', modified: secret });
+      }
+    );
+
+    it.skipIf(process.platform === 'win32')(
+      'shows both targets of a committed link that was pointed elsewhere',
+      async () => {
+        const link = path.join(repo, 'link.txt');
+        fs.symlinkSync('base.txt', link);
+        git(repo, 'add', '-A');
+        git(repo, 'commit', '-m', 'link');
+        fs.rmSync(link);
+        fs.symlinkSync('missing.txt', link);
+
+        expect(await readFileDiff(repo, 'link.txt')).toEqual({
+          original: 'base.txt',
+          modified: 'missing.txt',
+        });
+      }
+    );
+
+    it('reads the files of a folder replaced by a link as deleted, and the link as its target', async () => {
+      write(repo, 'docs/secret.txt', 'committed\n');
+      git(repo, 'add', '-A');
+      git(repo, 'commit', '-m', 'docs');
+      fs.rmSync(path.join(repo, 'docs'), { recursive: true });
+      // 'junction' needs no privilege on Windows and is a plain symlink elsewhere.
+      fs.symlinkSync(outside, path.join(repo, 'docs'), 'junction');
+
+      expect(await readFileDiff(repo, 'docs/secret.txt')).toEqual({
+        original: 'committed\n',
+        modified: '',
+      });
+      const { modified } = await readFileDiff(repo, 'docs');
+      expect(modified.replace(/\/$/, '')).toBe(asGitSpells(outside));
+    });
+  });
+
+  it('refuses a path that climbs out of the checkout', async () => {
+    const outside = `${repo}-outside.txt`;
+    fs.writeFileSync(outside, 'secret\n');
+    try {
+      const climbing = `../${path.basename(outside)}`;
+      await expect(readFileDiff(repo, climbing)).rejects.toThrow('outside the checkout');
+    } finally {
+      fs.rmSync(outside);
+    }
+  });
 });
