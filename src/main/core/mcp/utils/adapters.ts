@@ -33,6 +33,10 @@ function deepClone<T>(obj: T): T {
   return JSON.parse(JSON.stringify(obj));
 }
 
+function objectOrEmpty(value: unknown): object {
+  return typeof value === 'object' && value !== null ? value : {};
+}
+
 function transformHttpServers(
   servers: ServerMap,
   fn: (s: RawServerEntry) => RawServerEntry
@@ -107,7 +111,8 @@ function fwdOpencode(servers: ServerMap): ServerMap {
       if (typeof v.command === 'string' && v.command) cmdVec.push(v.command);
       if (Array.isArray(v.args)) cmdVec.push(...(v.args as string[]));
       const entry: RawServerEntry = { type: 'local', command: cmdVec, enabled: true };
-      if (v.env && typeof v.env === 'object') entry.env = v.env;
+      // OpenCode names a local server's variables `environment`, not `env`.
+      if (v.env && typeof v.env === 'object') entry.environment = v.env;
       result[k] = entry;
     } else {
       result[k] = deepClone(v);
@@ -183,6 +188,9 @@ function revOpencode(servers: ServerMap): ServerMap {
       const entry: RawServerEntry = {};
       if (command) entry.command = command;
       if (args.length) entry.args = args;
+      // Earlier Chord versions wrote `env`; its values are kept, and `environment` wins.
+      const env = { ...objectOrEmpty(v.env), ...objectOrEmpty(v.environment) };
+      if (Object.keys(env).length) entry.env = env;
       result[k] = entry;
     } else {
       result[k] = deepClone(v);
