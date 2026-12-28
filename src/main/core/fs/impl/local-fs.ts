@@ -17,7 +17,7 @@ import {
   type SearchResult,
   type WriteResult,
 } from '../types';
-import { localReadImage, localRemove, localSaveAttachment } from './local-fs-project';
+import { localReadImage, localRemove } from './local-fs-project';
 import { localSearch } from './local-fs-search';
 import { createLocalWatcher } from './local-fs-watcher';
 
@@ -293,19 +293,6 @@ export class LocalFileSystem implements FileSystemProvider {
     options?: { recursive?: boolean }
   ): Promise<{ success: boolean; error?: string }> {
     return localRemove(this.resolveEntry(path), path, options);
-  }
-
-  async saveAttachment(
-    srcPath: string,
-    subdir?: string
-  ): Promise<{
-    success: boolean;
-    absPath?: string;
-    relPath?: string;
-    fileName?: string;
-    error?: string;
-  }> {
-    return localSaveAttachment(this.projectPath, srcPath, subdir);
   }
 
   async readImage(path: string): Promise<{
