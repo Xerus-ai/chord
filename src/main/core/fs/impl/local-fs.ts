@@ -57,7 +57,7 @@ export class LocalFileSystem implements FileSystemProvider {
     const fullPath = this.resolveLexically(relPath);
     if (!resolvesInside(this.projectPath, fullPath)) {
       throw new FileSystemError(
-        `Path leads outside the project through a link: ${relPath}`,
+        `Path does not resolve inside the project: ${relPath}`,
         FileSystemErrorCodes.PATH_ESCAPE,
         relPath
       );

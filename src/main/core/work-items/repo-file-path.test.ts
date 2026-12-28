@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -33,6 +33,28 @@ describe('confineToCheckout', () => {
     expect(confineToCheckout(checkout, 'site/../../outside.txt')).toBeNull();
     expect(confineToCheckout(checkout, join(tmpdir(), 'elsewhere.txt'))).toBeNull();
     expect(confineToCheckout(checkout, '.')).toBeNull();
+  });
+
+  it('follows a link that stays in the checkout and refuses one that leaves it', async () => {
+    const outside = mkdtempSync(join(tmpdir(), 'chord-repo-file-outside-'));
+    try {
+      writeFileSync(join(outside, 'secret.txt'), 'outside');
+      // 'junction' needs no privilege on Windows and is a plain symlink elsewhere.
+      symlinkSync(outside, join(checkout, 'docs'), 'junction');
+      symlinkSync(join(checkout, 'site'), join(checkout, 'alias'), 'junction');
+
+      expect(confineToCheckout(checkout, 'alias/index.html')).toBe(
+        join(checkout, 'alias', 'index.html')
+      );
+      expect(confineToCheckout(checkout, 'docs/secret.txt')).toBeNull();
+      expect(await writeRepoFileAt(checkout, 'docs/secret.txt', 'changed')).toMatchObject({
+        success: false,
+        error: { type: 'outside_repo' },
+      });
+      expect(readFileSync(join(outside, 'secret.txt'), 'utf-8')).toBe('outside');
+    } finally {
+      removeDirSync(outside);
+    }
   });
 });
 

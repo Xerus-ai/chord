@@ -74,6 +74,12 @@ describe('LocalFileSystem and links', () => {
     expect(outsideFiles()).toEqual(['secret.png', 'secret.txt']);
   });
 
+  it('reports a path below a file as not found', async () => {
+    await expect(projectFs.read('src/a.txt/x.txt')).rejects.toMatchObject({
+      code: FileSystemErrorCodes.NOT_FOUND,
+    });
+  });
+
   it('follows a link that stays in the project', async () => {
     expect((await projectFs.read('alias/a.txt')).content).toBe('inside');
     await projectFs.write('alias/new.txt', 'written');
