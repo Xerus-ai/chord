@@ -284,6 +284,15 @@ describe('updateServers', () => {
     expect((await readServers(meta)).s1.command).toBe('npx');
   });
 
+  it('leaves a blank file alone when there is nothing to change in it', async () => {
+    const meta = makeMeta();
+    await fs.writeFile(meta.configPath, '');
+
+    await updateServers(meta, () => null);
+
+    expect(await fs.readFile(meta.configPath, 'utf-8')).toBe('');
+  });
+
   it('writes nothing when the change is null', async () => {
     await updateServers(makeMeta(), () => null);
 

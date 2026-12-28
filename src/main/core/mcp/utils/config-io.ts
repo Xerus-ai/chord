@@ -136,15 +136,15 @@ function notAnObject(meta: AgentMcpMeta, keyPath: string[]): McpConfigParseError
 export async function updateServers(meta: AgentMcpMeta, change: ServersChange): Promise<void> {
   for (let attempt = 1; attempt <= MAX_UPDATE_ATTEMPTS; attempt++) {
     const raw = await readFileIfExists(meta.configPath);
-    // A blank existing file is most likely an agent's CLI mid-write (truncate, then write):
-    // writing the template over it would lose everything the CLI is about to put back.
-    if (raw !== undefined && !raw.trim()) {
-      throw new McpConfigParseError(meta.configPath, 'the file is empty');
-    }
     const parsed = parseConfig(meta, raw);
     const { servers: current, others } = locateServers(meta, parsed);
     const servers = change(current);
     if (servers === null) return;
+    // A blank existing file is most likely an agent's CLI mid-write (truncate, then write):
+    // writing the template over it would lose everything the CLI is about to put back.
+    if (raw !== undefined && parsed === undefined) {
+      throw new McpConfigParseError(meta.configPath, 'the file is empty');
+    }
 
     const content = meta.isToml
       ? serializeToml(meta, parsed, { ...others, ...servers })

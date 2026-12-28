@@ -109,6 +109,16 @@ describe('McpService.saveServer', () => {
     expect((await fs.readdir(home)).sort()).toEqual(['.claude.json', '.cursor']);
   });
 
+  it('saves to the selected agent when an agent not selected has a blank config', async () => {
+    await fs.mkdir(path.dirname(cursorJson()));
+    await fs.writeFile(cursorJson(), '');
+
+    await service.saveServer(stdioServer('new-server', ['claude']));
+
+    expect((await readJson(claudeJson())).mcpServers).toHaveProperty('new-server');
+    expect(await fs.readFile(cursorJson(), 'utf-8')).toBe('');
+  });
+
   it('writes only the selected agent for a name every object inherits', async () => {
     await service.saveServer(stdioServer('constructor', ['claude']));
 
