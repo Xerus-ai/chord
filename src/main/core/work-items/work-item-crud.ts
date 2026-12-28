@@ -12,6 +12,7 @@ import { releaseWorkItemSoloForRemoval } from '@main/core/solo/solo-lane-removal
 import { comparablePath } from '@main/core/utils/comparable-path';
 import { releaseArchiveRefs } from '@main/core/worktrees/lane-archive-git';
 import { cancelLaneWaiters } from '@main/core/worktrees/lane-readiness';
+import { removeLaneCheckout } from '@main/core/worktrees/remove-lane-checkout';
 import { releaseWorktreeWorkspace } from '@main/core/worktrees/workspace-bridge';
 import { db } from '@main/db/client';
 import {
@@ -46,11 +47,7 @@ import type {
 } from './work-item-crud-types';
 import { runWorkItemProvisioning } from './work-item-provisioning';
 import { createWorkItemTrackingBranch, preflightWorkItemLane } from './work-item-worktree';
-import {
-  buildWorkItemBranchName,
-  checkLanesRemovable,
-  removeLaneCheckout,
-} from './work-item-worktree-git';
+import { buildWorkItemBranchName, checkLanesRemovable } from './work-item-worktree-git';
 
 export type CreateWorkItemError =
   | { type: 'no_repo'; message: string }
