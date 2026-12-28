@@ -1,7 +1,6 @@
-import { existsSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { LocalExecutionContext } from '@main/core/execution-context/local-execution-context';
-import { comparablePath } from '@main/core/utils/comparable-path';
+import { comparableRealPath } from '@main/core/utils/comparable-path';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
 import { createKeyedQueue } from './keyed-queue';
 
@@ -17,10 +16,6 @@ import { createKeyedQueue } from './keyed-queue';
  */
 const queue = createKeyedQueue();
 
-function folderKey(folder: string): string {
-  return comparablePath(existsSync(folder) ? realpathSync.native(folder) : folder);
-}
-
 /** The repository's shared git folder, or the folder itself when git finds no repository there. */
 async function repositoryKey(checkoutPath: string): Promise<string> {
   try {
@@ -29,10 +24,10 @@ async function repositoryKey(checkoutPath: string): Promise<string> {
       ['rev-parse', '--git-common-dir']
     );
     // Relative for a main checkout, absolute for a linked worktree.
-    return folderKey(path.resolve(checkoutPath, stdout.trim()));
+    return comparableRealPath(path.resolve(checkoutPath, stdout.trim()));
   } catch {
     // Missing, or not a repository: `run` meets the same folder and reports it in its own terms.
-    return folderKey(checkoutPath);
+    return comparableRealPath(checkoutPath);
   }
 }
 
@@ -51,7 +46,7 @@ export async function withWorktreeLock<T>(
   run: () => Promise<T>
 ): Promise<T> {
   const keys = await Promise.all(args.repoPaths.map(repositoryKey));
-  if (args.poolPath !== undefined) keys.push(folderKey(args.poolPath));
+  if (args.poolPath !== undefined) keys.push(comparableRealPath(args.poolPath));
   // Taken in one order everywhere, so two callers never each hold what the other waits for.
   const ordered = [...new Set(keys)].sort();
   return ordered.reduceRight<() => Promise<T>>((inner, key) => () => queue(key, inner), run)();

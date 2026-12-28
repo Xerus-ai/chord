@@ -190,7 +190,7 @@ export async function provisionLaneCheckout(args: {
       companion: args.companion,
     });
   // Held from picking a free folder until git has made the checkout there;
-  // never while the base is fetched.
+  // not while the base is fetched. A branch only the remote has is fetched in it, for a bounded time.
   const whilePlacing = <T>(run: () => Promise<T>) =>
     withWorktreeLock(
       {
