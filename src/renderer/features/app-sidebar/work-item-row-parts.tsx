@@ -1,6 +1,8 @@
 import { MoreVertical, Waves } from 'lucide-react';
+import { useId, type ReactNode } from 'react';
 import { statusTextClass } from '@renderer/lib/status-dot';
 import { RelativeTime } from '@renderer/lib/ui/relative-time';
+import { HIDDEN_WHILE_REVEALED, REVEALED_IN_ROW } from '@renderer/lib/ui/row-reveal';
 import { cn } from '@renderer/utils/utils';
 import type { StatusWord } from './row-presentation';
 import type { ItemCompareCue, SidebarItem } from './sidebar-projection';
@@ -15,19 +17,35 @@ import type { ItemCompareCue, SidebarItem } from './sidebar-projection';
  * The title rule: unread is semibold at full
  * foreground, read is normal at 80%. Contrast comes from weight, not from
  * fading every title.
+ *
+ * It is the row's button. The whole row opens the item for a pointer, so the
+ * press is left to bubble to it rather than handled twice; the keyboard and a
+ * screen reader get one control, named for the item, and the row draws its
+ * focus ring (`WorkItemRow`).
  */
-export function RowTitle({ item }: { item: SidebarItem }) {
+export function RowTitle({ item, isActive }: { item: SidebarItem; isActive: boolean }) {
+  const unreadId = useId();
   return (
     <>
-      <span
+      <button
+        type="button"
+        data-row-open
+        aria-describedby={item.unread ? unreadId : undefined}
+        aria-current={isActive ? 'page' : undefined}
         className={cn(
-          'min-w-0 flex-1 truncate text-list-row',
+          'min-w-0 flex-1 cursor-pointer truncate text-left text-list-row outline-none',
           item.unread ? 'font-semibold text-text' : 'font-normal text-text/80'
         )}
       >
         {item.name}
-      </span>
-      {item.unread && <span className="size-1.5 shrink-0 rounded-full bg-status-running" />}
+      </button>
+      {item.unread && (
+        <span className="size-1.5 shrink-0 rounded-full bg-status-running">
+          <span id={unreadId} className="sr-only">
+            Unread
+          </span>
+        </span>
+      )}
     </>
   );
 }
@@ -130,7 +148,7 @@ function openRowMenu(event: React.MouseEvent<HTMLElement>) {
   );
 }
 
-export function RowActionsButton() {
+function RowActionsButton() {
   return (
     <button
       type="button"
@@ -140,5 +158,17 @@ export function RowActionsButton() {
     >
       <MoreVertical className="size-icon-sm" />
     </button>
+  );
+}
+
+/** What a title line ends with, swapped for the row's actions while the row is hovered or focused. */
+export function RowTrailing({ children }: { children?: ReactNode }) {
+  return (
+    <span className="flex shrink-0 items-center">
+      <span className={cn('flex items-center gap-1.5', HIDDEN_WHILE_REVEALED)}>{children}</span>
+      <span className={cn('flex', REVEALED_IN_ROW)}>
+        <RowActionsButton />
+      </span>
+    </span>
   );
 }
