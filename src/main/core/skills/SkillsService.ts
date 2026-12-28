@@ -1,6 +1,4 @@
 import * as fs from 'node:fs';
-import * as https from 'node:https';
-import * as os from 'node:os';
 import * as path from 'node:path';
 import { agentTargets, skillScanPaths } from '@shared/skills/agentTargets';
 import type {
@@ -12,52 +10,25 @@ import type {
 } from '@shared/skills/types';
 import { generateSkillMd, isValidSkillName, parseFrontmatter } from '@shared/skills/validation';
 import { log } from '@main/lib/logger';
+import { assertAgentTargetsFree, linkSkillToAgents, removeManagedSkill } from './agent-skill-links';
 import bundledCatalog from './bundled-catalog.json';
-
-const SKILLS_ROOT = path.join(os.homedir(), '.agentskills');
-const CHORD_META = path.join(SKILLS_ROOT, '.chord');
-const CATALOG_INDEX_PATH = path.join(CHORD_META, 'catalog-index.json');
-
-const MAX_REDIRECTS = 5;
-
-function httpsGet(url: string, redirectCount = 0): Promise<string> {
-  return new Promise((resolve, reject) => {
-    if (redirectCount >= MAX_REDIRECTS) {
-      reject(new Error(`Too many redirects (>${MAX_REDIRECTS}) for ${url}`));
-      return;
-    }
-    const req = https.get(
-      url,
-      { headers: { 'User-Agent': 'chord-skills', Accept: 'application/vnd.github.v3+json' } },
-      (res) => {
-        if (res.statusCode === 301 || res.statusCode === 302) {
-          const location = res.headers.location;
-          if (location) {
-            const resolved = new URL(location, url).href;
-            httpsGet(resolved, redirectCount + 1).then(resolve, reject);
-            return;
-          }
-        }
-        if (res.statusCode && res.statusCode >= 400) {
-          reject(new Error(`HTTP ${res.statusCode} for ${url}`));
-          return;
-        }
-        let data = '';
-        res.on('data', (chunk) => (data += chunk));
-        res.on('end', () => resolve(data));
-        res.on('error', reject);
-      }
-    );
-    req.on('error', reject);
-    req.setTimeout(15000, () => {
-      req.destroy(new Error('Request timed out'));
-    });
-  });
-}
+import { httpsGet, type FetchText } from './https-get';
+import {
+  CATALOG_INDEX_PATH,
+  CHORD_META,
+  pathEntryExists,
+  resolveManagedSkillDir,
+  SKILLS_ROOT,
+} from './skill-paths';
 
 export class SkillsService {
   private static readonly CATALOG_VERSION = 2;
   private catalogCache: CatalogIndex | null = null;
+  private readonly fetchText: FetchText;
+
+  constructor(options: { fetchText?: FetchText } = {}) {
+    this.fetchText = options.fetchText ?? httpsGet;
+  }
 
   async initialize(): Promise<void> {
     await fs.promises.mkdir(SKILLS_ROOT, { recursive: true });
@@ -194,27 +165,17 @@ export class SkillsService {
     const skill = catalog.skills.find((s) => s.id === skillId);
     if (!skill) return null;
 
-    // If installed, load the full SKILL.md from disk
+    // Installed: the full SKILL.md from disk. A failed read or download is
+    // the modal's error to show (with Retry), not an empty detail.
     if (skill.installed && skill.localPath) {
-      try {
-        const content = await fs.promises.readFile(path.join(skill.localPath, 'SKILL.md'), 'utf-8');
-        return { ...skill, skillMdContent: content };
-      } catch {
-        // Return what we have
-      }
+      const content = await fs.promises.readFile(path.join(skill.localPath, 'SKILL.md'), 'utf-8');
+      return { ...skill, skillMdContent: content };
     }
 
-    // For uninstalled catalog skills, fetch SKILL.md from GitHub
+    // Uninstalled catalog skills: SKILL.md from GitHub
     if (!skill.installed && !skill.skillMdContent) {
-      try {
-        const mdUrl = this.getSkillMdUrl(skill);
-        if (mdUrl) {
-          const content = await httpsGet(mdUrl);
-          return { ...skill, skillMdContent: content };
-        }
-      } catch {
-        // Return what we have
-      }
+      const mdUrl = this.getSkillMdUrl(skill);
+      if (mdUrl) return { ...skill, skillMdContent: await this.fetchText(mdUrl) };
     }
 
     return skill;
@@ -239,72 +200,51 @@ export class SkillsService {
   }
 
   async installSkill(skillId: string): Promise<CatalogSkill> {
+    const skillDir = resolveManagedSkillDir(skillId);
     await this.initialize();
     const catalog = await this.getCatalogIndex();
     const skill = catalog.skills.find((s) => s.id === skillId);
     if (!skill) throw new Error(`Skill "${skillId}" not found in catalog`);
     if (skill.installed) throw new Error(`Skill "${skillId}" is already installed`);
+    // Never replace a folder Chord did not just make (devstation-tv8n.76/.77).
+    if (await pathEntryExists(skillDir)) {
+      throw new Error(`Cannot install "${skillId}": ${skillDir} already exists`);
+    }
+    await assertAgentTargetsFree(skillId);
 
-    const skillDir = path.join(SKILLS_ROOT, skillId);
+    // A skill from a library is its SKILL.md: a failed download fails the
+    // install. Only a skill with no SKILL.md to download gets the generated one.
+    const mdUrl = this.getSkillMdUrl(skill);
+    const content = mdUrl
+      ? await this.fetchText(mdUrl)
+      : generateSkillMd(skill.displayName, skill.description);
+
+    // Written beside the target and renamed into place, so an interrupted
+    // write never leaves a half skill at ~/.agentskills/<id>.
     const tmpDir = `${skillDir}.tmp-${Date.now()}`;
+    await fs.promises.mkdir(tmpDir);
     try {
-      await fs.promises.mkdir(tmpDir, { recursive: true });
-
-      // Try to download the real SKILL.md from GitHub; fall back to generated stub
-      let content: string;
-      try {
-        const mdUrl = this.getSkillMdUrl(skill);
-        if (mdUrl) {
-          content = await httpsGet(mdUrl);
-        } else {
-          content = generateSkillMd(skill.displayName, skill.description);
-        }
-      } catch {
-        content = generateSkillMd(skill.displayName, skill.description);
-      }
       await fs.promises.writeFile(path.join(tmpDir, 'SKILL.md'), content);
-
-      // Remove stale target dir if present (e.g. from a previous failed install)
-      await fs.promises.rm(skillDir, { recursive: true, force: true }).catch(() => {});
-
-      // Atomic move: rename tmp dir to final location
       await fs.promises.rename(tmpDir, skillDir);
-
-      // Sync to agents
-      await this.syncToAgents(skillId);
-
-      // Invalidate cache
-      this.catalogCache = null;
-
-      return {
-        ...skill,
-        installed: true,
-        localPath: skillDir,
-        skillMdContent: content,
-      };
     } catch (error) {
-      // Clean up partial install
-      await fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
-      await fs.promises.rm(skillDir, { recursive: true, force: true }).catch(() => {});
+      await fs.promises.rm(tmpDir, { recursive: true, force: true });
       throw error;
     }
+    await this.linkOrRollBack(skillId);
+
+    this.catalogCache = null;
+    return { ...skill, installed: true, localPath: skillDir, skillMdContent: content };
   }
 
   async uninstallSkill(skillId: string): Promise<void> {
-    const skillDir = path.join(SKILLS_ROOT, skillId);
-
-    // Remove agent symlinks first
-    await this.unsyncFromAgents(skillId);
-
-    // Remove skill directory
-    try {
-      await fs.promises.rm(skillDir, { recursive: true, force: true });
-    } catch (error) {
-      log.error(`Failed to remove skill directory ${skillDir}:`, error);
-      throw error;
+    const skillDir = resolveManagedSkillDir(skillId);
+    // Skills found in an agent's own folder are listed too, but are not Chord's to delete.
+    if (!(await pathEntryExists(skillDir))) {
+      throw new Error(
+        `Skill "${skillId}" is not installed by Chord (no ${skillDir}); remove it where it lives.`
+      );
     }
-
-    // Invalidate cache
+    await removeManagedSkill(skillId);
     this.catalogCache = null;
   }
 
@@ -316,23 +256,19 @@ export class SkillsService {
     }
 
     await this.initialize();
-    const skillDir = path.join(SKILLS_ROOT, name);
-
-    try {
-      await fs.promises.access(skillDir);
-      throw new Error(`Skill "${name}" already exists`);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
-    }
-
-    await fs.promises.mkdir(skillDir, { recursive: true });
+    const skillDir = resolveManagedSkillDir(name);
+    if (await pathEntryExists(skillDir)) throw new Error(`Skill "${name}" already exists`);
+    await assertAgentTargetsFree(name);
 
     const skillContent = generateSkillMd(name, description, content?.trim());
-
-    await fs.promises.writeFile(path.join(skillDir, 'SKILL.md'), skillContent);
-
-    // Sync to agents
-    await this.syncToAgents(name);
+    await fs.promises.mkdir(skillDir);
+    try {
+      await fs.promises.writeFile(path.join(skillDir, 'SKILL.md'), skillContent);
+    } catch (error) {
+      await fs.promises.rm(skillDir, { recursive: true, force: true });
+      throw error;
+    }
+    await this.linkOrRollBack(name);
 
     // Invalidate cache
     this.catalogCache = null;
@@ -350,54 +286,19 @@ export class SkillsService {
     };
   }
 
-  async syncToAgents(skillId: string): Promise<void> {
-    const skillDir = path.join(SKILLS_ROOT, skillId);
-    for (const target of agentTargets) {
-      try {
-        // Only sync if the agent's config dir exists (agent is installed)
-        await fs.promises.access(target.configDir);
-        const targetDir = target.getSkillDir(skillId);
-        const parentDir = path.dirname(targetDir);
-        await fs.promises.mkdir(parentDir, { recursive: true });
-
-        // Remove existing symlink/dir if present
-        try {
-          const stat = await fs.promises.lstat(targetDir);
-          if (stat.isSymbolicLink() || stat.isDirectory()) {
-            await fs.promises.rm(targetDir, { recursive: true, force: true });
-          }
-        } catch {
-          // Doesn't exist, that's fine
-        }
-
-        await fs.promises.symlink(skillDir, targetDir, 'junction');
-      } catch (err) {
-        // Agent not installed — expected; log unexpected failures
-        const code = (err as NodeJS.ErrnoException).code;
-        if (code !== 'ENOENT') {
-          log.warn(`Failed to sync skill "${skillId}" to ${target.name}:`, err);
-        }
-      }
-    }
-  }
-
-  async unsyncFromAgents(skillId: string): Promise<void> {
-    for (const target of agentTargets) {
-      try {
-        const targetDir = target.getSkillDir(skillId);
-        const stat = await fs.promises.lstat(targetDir);
-        if (stat.isSymbolicLink()) {
-          // Only remove symlinks that point into our central skills root
-          const linkTarget = await fs.promises.readlink(targetDir);
-          const resolved = path.resolve(path.dirname(targetDir), linkTarget);
-          if (resolved.startsWith(SKILLS_ROOT)) {
-            await fs.promises.unlink(targetDir);
-          }
-        }
-        // Never rm -rf real directories in agent config — they may be user-managed
-      } catch {
-        // Doesn't exist or can't remove — skip
-      }
+  /**
+   * Links a skill Chord just wrote into the agents. On failure (an agent
+   * entry appeared since the conflict check, a link Chord may not create)
+   * the skill and its links are removed again, then the failure is thrown.
+   */
+  private async linkOrRollBack(skillId: string): Promise<void> {
+    try {
+      await linkSkillToAgents(skillId);
+    } catch (error) {
+      await removeManagedSkill(skillId).catch((cleanupError: unknown) => {
+        log.error(`Could not remove the partly installed skill "${skillId}":`, cleanupError);
+      });
+      throw error;
     }
   }
 
@@ -585,8 +486,8 @@ export class SkillsService {
 
     // Fetch both curated and system skills
     const [curatedData, systemData] = await Promise.all([
-      httpsGet(`${baseUrl}/.curated`),
-      httpsGet(`${baseUrl}/.system`).catch(() => '[]'),
+      this.fetchText(`${baseUrl}/.curated`),
+      this.fetchText(`${baseUrl}/.system`).catch(() => '[]'),
     ]);
 
     const curatedEntries = JSON.parse(curatedData) as Array<{
@@ -621,7 +522,7 @@ export class SkillsService {
 
         try {
           const yamlUrl = `${rawBase}/${entry.category}/${entry.name}/agents/openai.yaml`;
-          const yamlContent = await httpsGet(yamlUrl);
+          const yamlContent = await this.fetchText(yamlUrl);
           const parsed = this.parseSimpleYaml(yamlContent);
           displayName = parsed['display_name'] || fallbackName;
           description = parsed['short_description'] || '';
@@ -642,7 +543,7 @@ export class SkillsService {
         if (!description) {
           try {
             const mdUrl = `${rawBase}/${entry.category}/${entry.name}/SKILL.md`;
-            const md = await httpsGet(mdUrl);
+            const md = await this.fetchText(mdUrl);
             const { frontmatter: fm } = parseFrontmatter(md);
             if (fm.description) description = fm.description;
           } catch {
@@ -676,7 +577,7 @@ export class SkillsService {
   private async fetchAnthropicCatalog(): Promise<CatalogSkill[]> {
     const url = 'https://api.github.com/repos/anthropics/skills/contents/skills';
     const rawBase = 'https://raw.githubusercontent.com/anthropics/skills/main/skills';
-    const data = await httpsGet(url);
+    const data = await this.fetchText(url);
     const entries = JSON.parse(data) as Array<{ name: string; type: string; html_url?: string }>;
     const skills: CatalogSkill[] = [];
 
@@ -692,7 +593,7 @@ export class SkillsService {
       // Try to get description from SKILL.md frontmatter
       try {
         const mdUrl = `${rawBase}/${entry.name}/SKILL.md`;
-        const md = await httpsGet(mdUrl);
+        const md = await this.fetchText(mdUrl);
         const { frontmatter: fm } = parseFrontmatter(md);
         if (fm.description) description = fm.description;
       } catch {

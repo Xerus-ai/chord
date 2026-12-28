@@ -4,7 +4,7 @@ import { useCallback, useState } from 'react';
 import type { CatalogSkill } from '@shared/skills/types';
 import { parseFrontmatter } from '@shared/skills/validation';
 import { rpc } from '@renderer/lib/ipc';
-import type { BaseModalProps } from '@renderer/lib/modal/modal-provider';
+import { useShowModal, type BaseModalProps } from '@renderer/lib/modal/modal-provider';
 import { Button } from '@renderer/lib/ui/button';
 import { ConfirmButton } from '@renderer/lib/ui/confirm-button';
 import {
@@ -16,6 +16,7 @@ import {
 import { MarkdownRenderer } from '@renderer/lib/ui/markdown-renderer';
 import SkillIconRenderer from './SkillIconRenderer';
 import { resolveCatalogSourceIcon } from './skillIcons';
+import { describeSkillUninstall } from './uninstall-confirm';
 
 export interface SkillDetailModalProps extends BaseModalProps<void> {
   /** Catalog entry the row was rendered from — shown while the full detail loads. */
@@ -39,6 +40,7 @@ export function SkillDetailModal({
   onClose,
 }: SkillDetailModalProps) {
   const [isProcessing, setIsProcessing] = useState(false);
+  const showConfirm = useShowModal('confirmActionModal');
 
   const {
     data: detail,
@@ -65,14 +67,11 @@ export function SkillDetailModal({
     }
   }, [skill.id, onInstall, onSuccess]);
 
-  const handleUninstall = useCallback(async () => {
-    setIsProcessing(true);
-    try {
-      if (await onUninstall(skill.id)) onSuccess();
-    } finally {
-      setIsProcessing(false);
-    }
-  }, [skill.id, onUninstall, onSuccess]);
+  // Uninstall deletes the skill's folder, so it asks first; the confirm takes
+  // this modal's place, and the uninstall reports its outcome as a toast.
+  const requestUninstall = useCallback(() => {
+    showConfirm({ ...describeSkillUninstall(skill), onSuccess: () => void onUninstall(skill.id) });
+  }, [skill, showConfirm, onUninstall]);
 
   const handleOpen = useCallback(() => {
     if (skill.localPath && onOpenTerminal) onOpenTerminal(skill.localPath);
@@ -146,7 +145,7 @@ export function SkillDetailModal({
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => void handleUninstall()}
+              onClick={requestUninstall}
               disabled={isProcessing}
               className="text-status-err hover:text-status-err"
             >
