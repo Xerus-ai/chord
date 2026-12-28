@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -20,5 +20,22 @@ describe('isWorkspaceDeliverablePath', () => {
   it('refuses agent machinery however its folder is cased', () => {
     expect(isWorkspaceDeliverablePath(join(cwd, '.Claude', 'draft.md'), cwd)).toBe(false);
     expect(isWorkspaceDeliverablePath(join(cwd, '.Chord', 'Plans', 'plan.md'), cwd)).toBe(false);
+  });
+
+  it('judges a linked folder by where it leads', () => {
+    mkdirSync(join(root, 'elsewhere'));
+    mkdirSync(join(cwd, 'docs'));
+    symlinkSync(join(root, 'elsewhere'), join(cwd, 'out'), 'junction');
+    symlinkSync(join(cwd, '.claude'), join(cwd, 'drafts'), 'junction');
+    symlinkSync(join(cwd, 'docs'), join(cwd, 'notes'), 'junction');
+    expect(isWorkspaceDeliverablePath(join(cwd, 'out', 'a.md'), cwd)).toBe(false);
+    expect(isWorkspaceDeliverablePath(join(cwd, 'drafts', 'plans', 'a.md'), cwd)).toBe(false);
+    expect(isWorkspaceDeliverablePath(join(cwd, 'notes', 'a.md'), cwd)).toBe(true);
+  });
+
+  it('takes a file in a workspace opened through a link', () => {
+    const link = join(root, 'repo-link');
+    symlinkSync(cwd, link, 'junction');
+    expect(isWorkspaceDeliverablePath(join(link, 'new', 'a.md'), link)).toBe(true);
   });
 });

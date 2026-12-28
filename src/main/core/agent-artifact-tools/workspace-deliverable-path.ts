@@ -1,4 +1,4 @@
-import { relativeInside } from '@main/utils/path-containment';
+import { relativeInside, resolveRealTarget } from '@main/utils/path-containment';
 
 /**
  * Whether a file inside an agent session is a work-item deliverable at all.
@@ -10,10 +10,19 @@ import { relativeInside } from '@main/utils/path-containment';
  * sits inside the workspace. The publish tool and the document-write
  * recorder apply the same rule, so a file the agent cannot publish never
  * turns up as an "Add to artifacts" chip either.
+ *
+ * Both hold for the path as named and for where its links lead: a link in the
+ * workspace does not make a file elsewhere a deliverable.
  */
 export function isWorkspaceDeliverablePath(filePath: string, cwd: string): boolean {
-  if (isAgentMachinery(filePath)) return false;
-  return Boolean(relativeInside(cwd, filePath));
+  const realFile = resolveRealTarget(filePath);
+  const realCwd = resolveRealTarget(cwd);
+  if (realFile === null || realCwd === null) return false;
+  return isDeliverableIn(cwd, filePath) && isDeliverableIn(realCwd, realFile);
+}
+
+function isDeliverableIn(cwd: string, filePath: string): boolean {
+  return !isAgentMachinery(filePath) && Boolean(relativeInside(cwd, filePath));
 }
 
 function isAgentMachinery(filePath: string): boolean {
