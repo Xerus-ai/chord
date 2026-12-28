@@ -25,6 +25,7 @@ import type { Result } from '@shared/result';
 import type { IExecutionContext } from '@main/core/execution-context/types';
 import type { FileSystemProvider } from '@main/core/fs/types';
 import type { IDisposable } from '@main/lib/lifecycle';
+import { limited } from '../bounded-git';
 import { queueIndexOp } from '../git-index-queue';
 import type { GitProvider } from '../types';
 import { CatFileBatch } from './cat-file-batch';
@@ -105,7 +106,7 @@ export class GitService implements GitProvider, IDisposable {
   }
 
   async revertFiles(filePaths: string[]): Promise<void> {
-    return statusOps.revertFiles(this.ctx, this.fs, filePaths);
+    return statusOps.revertFiles(this.ctx, filePaths);
   }
 
   async revertAllFiles(): Promise<void> {
@@ -184,7 +185,10 @@ export class GitService implements GitProvider, IDisposable {
   }
 
   async softReset(): Promise<Result<{ subject: string; body: string }, SoftResetError>> {
-    return queueIndexOp(this.ctx, () => remoteOps.softReset(this.ctx, (opts) => this.getLog(opts)));
+    const ctx = limited(this.ctx);
+    return queueIndexOp(ctx, () =>
+      remoteOps.softReset(ctx, (opts) => logOps.getLog(ctx, this.authCtx, opts))
+    );
   }
 
   async getRemotes(): Promise<{ name: string; url: string }[]> {

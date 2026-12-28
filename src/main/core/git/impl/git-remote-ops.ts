@@ -330,7 +330,7 @@ export async function softReset(
     const { stdout: subject } = await ctx.exec(GIT_EXECUTABLE, ['log', '-1', '--pretty=format:%s']);
     const { stdout: body } = await ctx.exec(GIT_EXECUTABLE, ['log', '-1', '--pretty=format:%b']);
 
-    await ctx.exec(GIT_EXECUTABLE, ['reset', '--soft', 'HEAD~1'], within(QUEUED_TIMEOUT_MS));
+    await ctx.exec(GIT_EXECUTABLE, ['reset', '--soft', 'HEAD~1']);
 
     return ok({ subject: subject.trim(), body: body.trim() });
   } catch (error: unknown) {

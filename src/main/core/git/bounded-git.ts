@@ -1,4 +1,4 @@
-import type { ExecOptions } from '@main/core/execution-context/types';
+import type { ExecOptions, IExecutionContext } from '@main/core/execution-context/types';
 
 /**
  * How long a git command may hold a checkout's index queue. Hooks run inside a
@@ -13,8 +13,9 @@ const GIVE_UP_AFTER_MS = 5_000;
 
 /**
  * A time limit for a command that holds a queue. `timeout` stops git and waits
- * until it let go of the index lock; the signal is for a host that has no
- * child to stop (SSH honours only the signal), or a git that does not end.
+ * for it to exit, so it can let go of the index lock; a merge a pull started is
+ * a process of its own and may finish later. The signal is for a host that has
+ * no child to stop (SSH honours only the signal), or a git that does not end.
  */
 export function within(limitMs: number): ExecOptions {
   return { timeout: limitMs, signal: AbortSignal.timeout(limitMs + GIVE_UP_AFTER_MS) };
@@ -28,4 +29,15 @@ function isTimeoutError(error: unknown): boolean {
 export function ranOutOfTime(error: unknown): boolean {
   const failure = error as { killed?: boolean; cause?: unknown } | undefined;
   return failure?.killed === true || isTimeoutError(error) || isTimeoutError(failure?.cause);
+}
+
+/** `ctx` with that limit on each `exec`, for a queued operation that also reads. */
+export function limited(ctx: IExecutionContext, limitMs = QUEUED_TIMEOUT_MS): IExecutionContext {
+  return {
+    root: ctx.root,
+    supportsLocalSpawn: ctx.supportsLocalSpawn,
+    exec: (command, args, opts) => ctx.exec(command, args, { ...within(limitMs), ...opts }),
+    execStreaming: (...args) => ctx.execStreaming(...args),
+    dispose: () => ctx.dispose(),
+  };
 }
