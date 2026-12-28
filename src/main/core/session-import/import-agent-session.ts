@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { and, eq, isNull } from 'drizzle-orm';
+import { z } from 'zod';
 import type { AgentProviderId } from '@shared/agent-provider-registry';
 import { err, ok, type Result } from '@shared/result';
 import {
@@ -57,6 +58,15 @@ function resolveLanePath(
   return ok(lane.path);
 }
 
+/**
+ * Whether the id is one the provider could have given a session. Claude and
+ * Codex name sessions by UUID; an ACP agent's ids are its own, and are matched
+ * against the sessions it lists for the lane (`readAcpSessionHistory`).
+ */
+function isProviderSessionId(source: SessionImportSource, id: string): boolean {
+  return source === 'acp' || z.guid().safeParse(id).success;
+}
+
 function readHistory(
   source: SessionImportSource,
   args: ImportAgentSessionArgs,
@@ -83,6 +93,9 @@ export async function importAgentSession(
 ): Promise<Result<{ sessionId: string; messageCount: number }, SessionImportError>> {
   const source = sessionImportSource(args.providerId);
   if (source === null) return err({ type: 'provider_unsupported', providerId: args.providerId });
+  if (!isProviderSessionId(source, args.providerSessionId)) {
+    return err({ type: 'session_not_found' });
+  }
   const lane = resolveLanePath(args.workItemId, args.worktreeId);
   if (!lane.success) return lane;
   const holder = findSessionHolding(args.providerSessionId);

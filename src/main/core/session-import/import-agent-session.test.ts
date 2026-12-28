@@ -313,6 +313,25 @@ describe('importAgentSession', () => {
     expect(db.select().from(agentSessions).all()).toEqual([]);
   });
 
+  it('finds no session for an id that points at another folder, and writes nothing', async () => {
+    const elsewhere = writeOutsideSession();
+    const { renameSync } = await import('node:fs');
+    const otherProject = join(configDir, 'projects', 'other-project');
+    mkdirSync(otherProject, { recursive: true });
+    renameSync(elsewhere.file, join(otherProject, `${elsewhere.sessionId}.jsonl`));
+    const providerSessionId = `../other-project/${elsewhere.sessionId}`;
+
+    for (const providerId of ['claude', 'codex'] as const) {
+      expect(await importInto(elsewhere, { providerId, providerSessionId })).toEqual({
+        success: false,
+        error: { type: 'session_not_found' },
+      });
+    }
+    expect(db.select().from(agentSessions).all()).toEqual([]);
+    expect(db.select().from(chatMessages).all()).toEqual([]);
+    expect(db.select().from(syncQueue).all()).toEqual([]);
+  });
+
   it('reports a transcript it cannot read as a read failure, writing nothing', async () => {
     const outside = writeOutsideSession();
     const { appendFileSync } = await import('node:fs');
