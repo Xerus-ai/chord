@@ -185,6 +185,8 @@ jobs:
   # The node test projects on Windows (devstation-2dgv.132.6): the win32-only tests run nowhere
   # else in CI. Vitest splits the files over the shards; a red shard leaves the others running, so
   # one run names every Windows failure.
+  # The ruleset does not require it, but a red shard still holds auto-merge and a release: both
+  # wait for every check of the run.
   test-windows:
     name: test node projects (Windows, ${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: windows-2025
