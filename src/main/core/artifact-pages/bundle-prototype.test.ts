@@ -198,7 +198,20 @@ export default function Old() { return <b>{label(9)}</b>; }`,
     expect(code).toContain('jsxDEV');
   });
 
-  it('bundles a page whose other root cannot be read', async () => {
+  it('names the error of a root it cannot read, rather than calling its files outside', async () => {
+    const loop = join(root, 'loop');
+    symlinkSync(loop, loop, 'junction');
+    for (const allowedRoots of [
+      [loop, repo],
+      [repo, loop],
+    ]) {
+      await expect(
+        bundlePrototype({ entryPath: join(repo, 'stamped.tsx'), allowedRoots })
+      ).rejects.toThrow(/ELOOP/);
+    }
+  });
+
+  it('bundles a page whose other root is gone', async () => {
     const { code } = await bundlePrototype({
       entryPath: join(repo, 'stamped.tsx'),
       allowedRoots: [repo, join(repo, 'counter.tsx', 'not-a-folder')],

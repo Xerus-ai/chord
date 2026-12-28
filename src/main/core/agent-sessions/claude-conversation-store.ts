@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { realPathOrNull } from '@main/core/utils/real-path';
 
 /** Encoded cwds longer than this are cut and suffixed with a hash (SDK `Rs`). */
 const MAX_ENCODED_LENGTH = 200;
@@ -14,12 +15,7 @@ function hashPath(value: string): number {
 
 /** `cwd` through `resolve`, composed on macOS; a folder that is gone keeps its spelling (SDK `Ps`). */
 function resolvedCwd(cwd: string, resolve: (path: string) => string): string {
-  let resolved = cwd;
-  try {
-    resolved = resolve(cwd);
-  } catch {
-    // Gone: Claude names it as given too.
-  }
+  const resolved = realPathOrNull(cwd, resolve) ?? cwd;
   return process.platform === 'darwin' ? resolved.normalize('NFC') : resolved;
 }
 
@@ -60,9 +56,9 @@ export function claudeConfigDir(): string {
 
 /**
  * Directories that can hold `cwd`'s transcripts: the CLI's name for it, the
- * SDK's (a fork it wrote), and the spelling given. For a long path, every directory sharing its 200-character prefix — the CLI runs
- * under Bun and hashes the tail with `Bun.hash`, so the SDK looks them up by
- * prefix too (`sdk.mjs` `ir`). Case-insensitive on Windows, as there.
+ * SDK's (a fork it wrote), and the spelling given. For a long path, every
+ * directory sharing its 200-character prefix — the CLI runs under Bun and
+ * hashes the tail with `Bun.hash`, so the SDK looks them up by prefix too (`sdk.mjs` `ir`). Case-insensitive on Windows, as there.
  */
 function candidateProjectDirs(cwd: string): string[] {
   const names = new Set([cliCwd(cwd), sdkCwd(cwd), cwd].map(encodeProjectPath));

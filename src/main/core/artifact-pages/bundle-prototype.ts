@@ -1,8 +1,8 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type * as esbuild from 'esbuild';
+import { realPathOrNull } from '@main/core/utils/real-path';
 import { createBundleInputsPlugin } from './bundle-inputs-plugin';
-import { realPathOrNull } from './path-containment';
 
 /**
  * Bare imports a prototype may use, and the global the vendored runtime

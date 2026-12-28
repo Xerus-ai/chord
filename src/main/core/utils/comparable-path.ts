@@ -1,22 +1,21 @@
-import { realpathSync } from 'node:fs';
 import path from 'node:path';
+import { realPathOrNull } from './real-path';
 
 /**
  * `folder` with its Windows short names (`C:\\Users\\RUNNER~1`) spelled out, as git prints them.
  * Only the disk knows a short name's long one, so the part of the path that is gone keeps its
- * spelling. A path with no short name is never looked up.
+ * spelling. A path with no short name is never looked up. A folder that cannot be read throws: the
+ * deletion guards compare the result, and a wrong spelling would let a repository be removed.
  */
-function expandShortNames(folder: string): string {
+export function expandShortNames(folder: string): string {
   if (!/~\d/.test(folder)) return folder;
   let existing = folder;
   for (;;) {
-    try {
-      return path.win32.join(realpathSync.native(existing), path.win32.relative(existing, folder));
-    } catch {
-      const parent = path.win32.dirname(existing);
-      if (parent === existing) return folder;
-      existing = parent;
-    }
+    const real = realPathOrNull(existing);
+    if (real !== null) return path.join(real, path.relative(existing, folder));
+    const parent = path.dirname(existing);
+    if (parent === existing) return folder;
+    existing = parent;
   }
 }
 

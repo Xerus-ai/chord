@@ -1,5 +1,6 @@
 import { realpathSync } from 'node:fs';
 import { normalize, sep } from 'node:path';
+import { realPathOrNull } from '@main/core/utils/real-path';
 
 /**
  * Windows and macOS default to case-insensitive filesystems, so `/Site` and
@@ -22,29 +23,17 @@ export function isPathInside(root: string, candidate: string): boolean {
   );
 }
 
-/** `path` as the disk names it, or null when it cannot be resolved (moved, or on a lost drive). */
-export function realPathOrNull(path: string): string | null {
-  try {
-    return realpathSync.native(path);
-  } catch {
-    return null;
-  }
-}
-
 /** Whether a link leads to `folder`. A Windows short name or `subst` drive is not one. */
 function isReachedByLink(folder: string): boolean {
-  try {
-    return comparable(realpathSync(folder)) !== comparable(folder);
-  } catch {
-    return true;
-  }
+  const followed = realPathOrNull(folder, realpathSync);
+  return followed !== null && comparable(followed) !== comparable(folder);
 }
 
 /**
  * A page's roots (its repository, then its own folder) as the disk names them, for `isPathInside`
  * against real paths. The repository may be registered through a link. The page's folder may not:
- * a link the repository holds would make a folder outside it a root. One that cannot be resolved
- * contains nothing.
+ * a link the repository holds would make a folder outside it a root. One that is gone contains
+ * nothing; one that cannot be read fails the page with its own error.
  */
 export function realRoots([repository, ...folders]: string[]): string[] {
   return [repository, ...folders.filter((folder) => !isReachedByLink(folder))].flatMap(

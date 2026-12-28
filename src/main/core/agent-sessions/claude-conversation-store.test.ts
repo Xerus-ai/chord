@@ -111,6 +111,13 @@ describe('a lane reached by another spelling of its folder', () => {
     expect(resolveClaudeTranscriptPath(linked, session)).toBe(file);
   });
 
+  // "No conversation" starts a fresh one, or retires the chat: not an answer to a failed read.
+  it('fails on a folder it cannot read', () => {
+    const loop = join(root, 'loop');
+    symlinkSync(loop, loop, 'junction');
+    expect(() => resolveClaudeResumeId(loop, true, session)).toThrow(/ELOOP/);
+  });
+
   it('names the directory Claude runs from: the link followed', () => {
     expect(encodeClaudeProjectDir(linked)).toBe(lane.replace(/[^A-Za-z0-9]/g, '-'));
   });
