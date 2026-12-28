@@ -50,6 +50,25 @@ function findAnsweredOption(
 }
 
 /**
+ * The option the agent is told. "Allow always" can store a rule on the
+ * owner's machine that outlives the work item and the teammate's access to
+ * it, while the policy lets a teammate answer this one request: theirs allows
+ * once. Applied before the answer reaches any transport.
+ */
+function permittedOption(
+  option: CloudPermissionOption,
+  options: CloudPermissionOption[],
+  command: CloudCommand
+): CloudPermissionOption {
+  if (option.kind !== 'allow_always' || command.issuer_id === command.work_item_creator_id) {
+    return option;
+  }
+  const once = options.find((o) => o.kind === 'allow_once');
+  if (!once) throw new CommandExecutionError('only the owner can always allow this request');
+  return once;
+}
+
+/**
  * Delivers a teammate's prompt into the thread they typed it in
  * (`command.session_id`), via the same sendInput the owner-typed path uses,
  * prefixed with that thread's digest
@@ -189,7 +208,7 @@ export async function executePermissionResponse(command: CloudCommand): Promise<
   const outcome = await respondToWorkItemPermission(
     command.work_item_id,
     requestId,
-    option.optionId,
+    permittedOption(option, published.options, command).optionId,
     command.issuer_id
   );
   if (!outcome.ok) {

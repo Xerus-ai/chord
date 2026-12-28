@@ -141,4 +141,22 @@ describe('a delivered permission response', () => {
     expect(answers(first.agent)).toEqual([]);
     expect(publishedRequest('sibling-1')?.status).toBe('pending');
   });
+
+  it("allows once for a teammate's Allow always, and always for the owner's", async () => {
+    const teammate = await startWaitingChat('teammate-always', 'item-a');
+    await executePermissionResponse(
+      permissionResponse('item-a', teammate.requestId, 'allow_always')
+    );
+    await vi.waitFor(() =>
+      expect(answers(teammate.agent)).toEqual([picked(ACP_TEST_PERMISSION.allowOnce)])
+    );
+
+    const owner = await startWaitingChat('owner-always', 'item-a');
+    await executePermissionResponse(
+      permissionResponse('item-a', owner.requestId, 'allow_always', OWNER)
+    );
+    await vi.waitFor(() =>
+      expect(answers(owner.agent)).toEqual([picked(ACP_TEST_PERMISSION.allowAlways)])
+    );
+  });
 });
