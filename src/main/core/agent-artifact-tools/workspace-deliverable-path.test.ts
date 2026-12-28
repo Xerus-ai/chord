@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -31,6 +31,11 @@ describe('isWorkspaceDeliverablePath', () => {
     expect(isWorkspaceDeliverablePath(join(cwd, 'out', 'a.md'), cwd)).toBe(false);
     expect(isWorkspaceDeliverablePath(join(cwd, 'drafts', 'plans', 'a.md'), cwd)).toBe(false);
     expect(isWorkspaceDeliverablePath(join(cwd, 'notes', 'a.md'), cwd)).toBe(true);
+  });
+
+  it('answers for a path that cannot exist instead of throwing', () => {
+    writeFileSync(join(root, 'plain.md'), '# A file, not a folder');
+    expect(isWorkspaceDeliverablePath(join(root, 'plain.md', 'x.md'), cwd)).toBe(false);
   });
 
   it('takes a file in a workspace opened through a link', () => {

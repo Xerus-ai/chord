@@ -15,10 +15,10 @@ import { relativeInside, resolveRealTarget } from '@main/utils/path-containment'
  * workspace does not make a file elsewhere a deliverable.
  */
 export function isWorkspaceDeliverablePath(filePath: string, cwd: string): boolean {
+  if (!isDeliverableIn(cwd, filePath)) return false;
   const realFile = resolveRealTarget(filePath);
   const realCwd = resolveRealTarget(cwd);
-  if (realFile === null || realCwd === null) return false;
-  return isDeliverableIn(cwd, filePath) && isDeliverableIn(realCwd, realFile);
+  return realFile !== null && realCwd !== null && isDeliverableIn(realCwd, realFile);
 }
 
 function isDeliverableIn(cwd: string, filePath: string): boolean {
