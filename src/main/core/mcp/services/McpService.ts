@@ -9,7 +9,7 @@ import type {
 } from '@shared/mcp/types';
 import { isReservedMcpServerName } from '@main/core/agent-artifact-tools/chord-server-name';
 import { log } from '@main/lib/logger';
-import { adaptForward, adaptReverse } from '../utils/adapters';
+import { adaptForward, adaptReverse, statedTransport } from '../utils/adapters';
 import { loadCatalog } from '../utils/catalog';
 import { readServers, updateServers } from '../utils/config-io';
 import { getAgentMcpMeta, getAllMcpAgentIds } from '../utils/config-paths';
@@ -97,12 +97,14 @@ export class McpService {
         `"${server.name}" is reserved for Chord's built-in artifact tools. Choose another name.`
       );
     }
-    return this.withWriteLock(() => {
+    return this.withWriteLock(async () => {
       const selectedProviders = new Set(server.providers);
       const raw = mcpServerToRaw(server);
+      const sseAgents = server.transport === 'http' ? await this.agentsUsingSse(server) : null;
       return this.updateEachAgent((meta, servers) => {
         if (!selectedProviders.has(meta.agentId)) return removeEntry(servers, server.name);
-        const adaptedEntry = adaptForward(meta.adapter, { [server.name]: raw })[server.name];
+        const wanted = sseAgents?.has(meta.agentId) ? { ...raw, type: 'sse' } : raw;
+        const adaptedEntry = adaptForward(meta.adapter, { [server.name]: wanted })[server.name];
         if (!adaptedEntry) {
           // Chord cannot write this server for the agent. That is fine only when the agent's own
           // entry already agrees with it; otherwise the save reports the agent.
@@ -120,6 +122,42 @@ export class McpService {
   async removeServer(serverName: string): Promise<void> {
     return this.withWriteLock(() =>
       this.updateEachAgent((_meta, servers) => removeEntry(servers, serverName))
+    );
+  }
+
+  /**
+   * The agents a server with a URL is written to as SSE. The form does not tell SSE from HTTP, so
+   * the agents' files decide: an agent keeps the transport it states for this URL, and one that
+   * states none gets SSE when all that do state SSE. After an edit of the URL no file holds it,
+   * and what they state for the old one counts.
+   */
+  private async agentsUsingSse(server: McpServer): Promise<Set<string>> {
+    const held: { agentId: string; url: unknown; transport: 'http' | 'sse' | undefined }[] = [];
+    for (const agentId of getAllMcpAgentIds()) {
+      const meta = getAgentMcpMeta(agentId, this.homeDir);
+      if (!meta) continue;
+      let servers: ServerMap;
+      try {
+        servers = await readServers(meta);
+      } catch (err) {
+        // The save reads this file again and reports the agent.
+        log.warn(`Failed to read MCP config for ${agentId}:`, err);
+        continue;
+      }
+      if (!Object.hasOwn(servers, server.name)) continue;
+      const entry = servers[server.name];
+      const transport = statedTransport(meta.adapter, entry);
+      held.push({ agentId, url: entry.httpUrl ?? entry.url, transport });
+    }
+
+    const sameUrl = held.filter(({ url }) => url === server.url);
+    const known = (sameUrl.length ? sameUrl : held).filter(({ transport }) => transport);
+    const others = known.length > 0 && known.every(({ transport }) => transport === 'sse');
+    return new Set(
+      getAllMcpAgentIds().filter((agentId) => {
+        const own = known.find((entry) => entry.agentId === agentId);
+        return own ? own.transport === 'sse' : others;
+      })
     );
   }
 

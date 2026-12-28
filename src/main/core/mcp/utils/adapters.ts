@@ -6,6 +6,10 @@ function isHttpServer(s: RawServerEntry): boolean {
   return s.type === 'http';
 }
 
+function isSseServer(s: RawServerEntry): boolean {
+  return s.type === 'sse';
+}
+
 function isStdio(s: RawServerEntry): boolean {
   return !isHttpServer(s) && s.command !== undefined;
 }
@@ -54,8 +58,9 @@ function fwdPassthrough(servers: ServerMap): ServerMap {
   return deepClone(servers);
 }
 
+/** Gemini CLI and Qwen Code tell the transports apart by key: `httpUrl`, or `url` for SSE. */
 function fwdGemini(servers: ServerMap): ServerMap {
-  return transformHttpServers(servers, (s) => {
+  const result = transformHttpServers(servers, (s) => {
     const url = s.url ?? '';
     const headers: Record<string, string> = {
       ...((s.headers as Record<string, string>) ?? {}),
@@ -65,6 +70,10 @@ function fwdGemini(servers: ServerMap): ServerMap {
     if (s.env && typeof s.env === 'object') result.env = s.env;
     return result;
   });
+  for (const entry of Object.values(result)) {
+    if (isSseServer(entry)) delete entry.type;
+  }
+  return result;
 }
 
 function fwdCursor(servers: ServerMap): ServerMap {
@@ -94,7 +103,8 @@ function fwdOpencode(servers: ServerMap): ServerMap {
       result[k] = v;
       continue;
     }
-    if (isHttpServer(v)) {
+    if (isHttpServer(v) || isSseServer(v)) {
+      // A remote entry has no transport to state: OpenCode finds out which one the server speaks.
       const headers: Record<string, string> = {
         ...((v.headers as Record<string, string>) ?? {}),
       };
@@ -142,6 +152,8 @@ function revGemini(servers: ServerMap): ServerMap {
       const entry = { ...rest, type: 'http', url: httpUrl } as RawServerEntry;
       stripInjectedHeaders(entry);
       result[k] = entry;
+    } else if ('url' in v && !('command' in v) && v.type === undefined) {
+      result[k] = { ...deepClone(v), type: 'sse' };
     } else {
       result[k] = deepClone(v);
     }
@@ -153,7 +165,7 @@ function revCursor(servers: ServerMap): ServerMap {
   const result: ServerMap = {};
   for (const [k, v] of Object.entries(servers)) {
     if (typeof v === 'object' && v !== null && 'url' in v && !('command' in v)) {
-      result[k] = { ...deepClone(v), type: 'http' };
+      result[k] = { ...deepClone(v), type: isSseServer(v) ? 'sse' : 'http' };
     } else {
       result[k] = deepClone(v);
     }
@@ -233,4 +245,16 @@ export function adaptForward(adapter: AdapterType, servers: ServerMap): ServerMa
 
 export function adaptReverse(adapter: AdapterType, servers: ServerMap): ServerMap {
   return REVERSE[adapter](servers);
+}
+
+/**
+ * The transport an agent's own entry names for its URL. `undefined` when it names none (a bare
+ * url in Cursor, a remote server in OpenCode): the agent then finds out by itself.
+ */
+export function statedTransport(
+  adapter: AdapterType,
+  entry: RawServerEntry
+): 'http' | 'sse' | undefined {
+  if (isSseServer(adaptReverse(adapter, { entry }).entry)) return 'sse';
+  return isHttpServer(entry) || 'httpUrl' in entry ? 'http' : undefined;
 }
