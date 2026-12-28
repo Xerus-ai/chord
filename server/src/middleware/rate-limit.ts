@@ -23,10 +23,9 @@ function userOrIpKey(req: Request): string {
 //
 // Proxy note: IP-keyed limits below use Express's `req.ip`. Behind a reverse
 // proxy that is the proxy's address unless TRUST_PROXY names the hop count
-// (server.ts sets `trust proxy` from it; DEPLOYMENT.md documents one proxy).
-// Without it every caller behind the proxy shares one IP-keyed bucket;
-// trusting X-Forwarded-For from more hops than really exist would let a
-// client spoof its IP and defeat IP-keying.
+// (client-ip.ts; DEPLOYMENT.md documents one proxy). Without it every caller
+// behind the proxy shares one IP-keyed bucket; a count above the real number
+// of proxies would key on an address the client wrote itself.
 
 // express-rate-limit populates req.rateLimit at runtime but doesn't ship an
 // Express.Request ambient augmentation reliably picked up by this project's
