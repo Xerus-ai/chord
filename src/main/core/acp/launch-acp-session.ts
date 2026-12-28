@@ -112,7 +112,6 @@ export async function launchAcpSession(
       bridge.resolvePermissionItem(opts.workItemId, requestId);
       permissionPublicationService.expireRequest(requestId, opts.workItemId);
     },
-    onFileWrite: (filePath) => bridge.handleFileWrite(filePath),
     onError: (e) => bridge.handleError(opts.workItemId, e),
     onExit: (code) => {
       log.info('acp: session exited', { sessionId, code });

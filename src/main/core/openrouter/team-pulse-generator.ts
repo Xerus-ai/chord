@@ -1,7 +1,5 @@
-import { CHORD_VERSION_HEADER } from '@chord/protocol';
-import { APP_VERSION } from '@shared/app-version';
-import { chordAccountService } from '@main/core/account/services/chord-account-service';
 import { appSettingsService } from '@main/core/settings/settings-service';
+import { cloudFetch } from '@main/core/work-items/cloud-work-items-client';
 import { log } from '@main/lib/logger';
 import { openRouterService } from './openrouter-service';
 
@@ -88,41 +86,17 @@ function extractPrRefs(items: WorkItemContext[]): Array<{ url: string; title: st
   return refs;
 }
 
-/**
- * Team Pulse's requests to the sync server, both through here: the server
- * refuses one that does not name the app's version (devstation-mg6u.13).
- */
-function syncServerRequest(url: string, token: string, init?: RequestInit): Promise<Response> {
-  return fetch(url, {
-    ...init,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      [CHORD_VERSION_HEADER]: APP_VERSION,
-      'Content-Type': 'application/json',
-    },
-  });
-}
-
 export async function generateTeamPulse(
-  orgId: string,
-  cloudApiBase: string
+  orgId: string
 ): Promise<{ success: boolean; count: number; error?: string }> {
   const key = await openRouterService.getKey();
   if (!key) {
     return { success: false, count: 0, error: 'OpenRouter API key not configured.' };
   }
 
-  const token = await chordAccountService.getAccessToken();
-  if (!token) {
-    return { success: false, count: 0, error: 'Not signed in.' };
-  }
-
   let members: MemberActivity[];
   try {
-    const res = await syncServerRequest(
-      `${cloudApiBase}/team-pulse/${orgId}/activity-context`,
-      token
-    );
+    const res = await cloudFetch(`/team-pulse/${orgId}/activity-context`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     members = (await res.json()) as MemberActivity[];
   } catch (error) {
@@ -186,7 +160,7 @@ export async function generateTeamPulse(
   }
 
   try {
-    const res = await syncServerRequest(`${cloudApiBase}/team-pulse/${orgId}/summaries`, token, {
+    const res = await cloudFetch(`/team-pulse/${orgId}/summaries`, {
       method: 'POST',
       body: JSON.stringify({ summaries }),
     });

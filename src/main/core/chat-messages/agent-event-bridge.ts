@@ -208,10 +208,6 @@ export class AgentEventBridge {
     this.questions.resolve(workItemId, requestId, answers);
   }
 
-  handleFileWrite(reportedPath: string): void {
-    this.artifacts.writes.recordWrite(reportedPath);
-  }
-
   handlePlanRequest(workItemId: string, event: AgentOutputEvent & { type: 'plan_request' }): void {
     this.ensureTurnStarted(workItemId);
 

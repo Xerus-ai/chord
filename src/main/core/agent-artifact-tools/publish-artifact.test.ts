@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -134,6 +134,27 @@ describe('publishArtifact — rejections', () => {
     await expect(publishArtifact(context(), { path: outsideFile })).rejects.toThrow(
       /outside the session workspace/
     );
+  });
+
+  it('rejects a file or a source that a link takes outside the workspace', async () => {
+    const elsewhere = join(root, 'elsewhere');
+    mkdirSync(elsewhere, { recursive: true });
+    const page = '<!doctype html><title>Private</title><p>private</p>';
+    writeFileSync(join(elsewhere, 'page.html'), page);
+    // 'junction' needs no privilege on Windows and is a plain symlink elsewhere.
+    symlinkSync(elsewhere, join(repoDir, 'linked'), 'junction');
+    try {
+      await expect(publishArtifact(context(), { path: 'linked/page.html' })).rejects.toThrow(
+        /outside the session workspace/
+      );
+      await expect(
+        publishArtifact(context(), { path: 'plan.md', sources: ['linked/page.html'] })
+      ).rejects.toThrow(/outside the session workspace/);
+      expect(db.select().from(artifacts).all()).toHaveLength(0);
+      expect(readFileSync(join(elsewhere, 'page.html'), 'utf-8')).toBe(page);
+    } finally {
+      rmSync(join(repoDir, 'linked'), { force: true });
+    }
   });
 
   it('rejects agent machinery inside the workspace', async () => {

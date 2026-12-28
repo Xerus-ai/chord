@@ -138,13 +138,13 @@ describe('main names its version to the sync server', () => {
   });
 
   // Team Pulse's two sync-server requests (the activity read and the summaries
-  // post) go through one request function, so this read covers the header both
+  // post) both go through cloudFetch, so this read covers the header both
   // send; the post itself needs a live model completion to be reached.
   it("on Team Pulse generation's read of the team's activity", async () => {
     const version = await appService.getCachedAppVersion();
     await encryptedAppSecretsStore.setSecret('chord-openrouter-api-key', 'test-key');
     const from = requests.length;
-    const result = await generateTeamPulse('org-v', BASE);
+    const result = await generateTeamPulse('org-v');
     expect(result).toEqual({ success: true, count: 0 });
     const reads = sentTo('/team-pulse/org-v/activity-context', from);
     expect(reads.length).toBe(1);

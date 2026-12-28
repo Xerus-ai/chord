@@ -1,19 +1,21 @@
 import { stat, writeFile } from 'node:fs/promises';
-import { join, relative, resolve, sep } from 'node:path';
+import { join, resolve } from 'node:path';
 import { err, ok, type Result } from '@shared/result';
+import { relativeInside, resolvesInside } from '@main/utils/path-containment';
 
 /**
  * A repo-relative path resolved inside one checkout, or null when it would
- * leave it (`..`, an absolute path elsewhere) or names the checkout itself.
+ * leave it (`..`, an absolute path elsewhere, a link that leads out) or names
+ * the checkout itself.
  * Paths arrive from tabs and rendered agent output, so every read, write and
  * preview of a repo file goes through here.
  */
 export function confineToCheckout(checkoutPath: string, filePath: string): string | null {
-  const root = resolve(checkoutPath);
-  const absolute = resolve(root, filePath);
-  if (!absolute.startsWith(root + sep)) return null;
+  const absolute = resolve(checkoutPath, filePath);
+  const relative = relativeInside(checkoutPath, absolute);
+  if (!relative || !resolvesInside(checkoutPath, absolute)) return null;
   // Spelled from the caller's checkout path, as every other path under it is.
-  return join(checkoutPath, relative(root, absolute));
+  return join(checkoutPath, relative);
 }
 
 export type WriteRepoFileError =

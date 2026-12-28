@@ -111,9 +111,7 @@ export function TeamPulseSidebar({
     setGenerating(true);
     setGenerateStatus(null);
     try {
-      const cloudApiBase = (import.meta as ImportMeta & { env: Record<string, string> }).env
-        .VITE_CLOUD_API_URL;
-      const result = await rpc.openRouter.generateTeamPulse({ orgId, cloudApiBase });
+      const result = await rpc.openRouter.generateTeamPulse({ orgId });
       if (!result.success) {
         setGenerateStatus({ tone: 'error', message: result.error ?? 'Failed to generate pulse.' });
         return;

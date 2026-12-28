@@ -113,8 +113,8 @@ export function createMainWindow(): BrowserWindow {
     void mainWindow.loadURL(`${APP_ORIGIN}/index.html`);
   }
 
-  // Route external links to the user’s default browser
-  registerExternalLinkHandlers(mainWindow, import.meta.env.DEV);
+  // Only the app’s own document in this window; links open in the default browser
+  registerExternalLinkHandlers(mainWindow);
   guardArtifactFrameNavigation(mainWindow);
 
   // Show when ready

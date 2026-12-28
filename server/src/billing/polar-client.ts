@@ -1,4 +1,5 @@
 import { Polar } from '@polar-sh/sdk';
+import type { Subscription } from '@polar-sh/sdk/models/components/subscription.js';
 
 // Chord team pricing: `free` is the default state of every org (no Polar
 // object exists for it), `pro` is the only self-serve purchasable plan, and
@@ -79,4 +80,24 @@ export async function getCustomerPortalUrl(customerId: string): Promise<string> 
     customerId,
   });
   return session.customerPortalUrl;
+}
+
+// Polar gives a webhook 10 seconds to answer. Each lookup gives up before
+// that, so a hanging API becomes a 5xx of ours, with the reason in our log.
+const LIST_TIMEOUT_MS = 8_000;
+
+/**
+ * Every subscription Polar holds for a Chord org, ended ones included. Looked
+ * up by the org_id metadata rather than by customer: two admins of one org
+ * check out as two customers, and one customer can pay for two orgs. Needs the
+ * `subscriptions:read` scope on POLAR_ACCESS_TOKEN.
+ */
+export async function listOrgSubscriptions(orgId: string): Promise<Subscription[]> {
+  const pages = await getPolarClient().subscriptions.list(
+    { metadata: { org_id: orgId }, limit: 100 },
+    { signal: AbortSignal.timeout(LIST_TIMEOUT_MS) }
+  );
+  const subscriptions: Subscription[] = [];
+  for await (const page of pages) subscriptions.push(...page.result.items);
+  return subscriptions;
 }

@@ -6,18 +6,22 @@ import {
   identify,
   setTelemetryEnabledViaUser,
 } from '@main/lib/telemetry';
+import { telemetryArgSchemas } from './controller-args';
 
-export const telemetryController = createRPCController({
-  capture: (args: { event: TelemetryEvent; properties?: Record<string, unknown> }) => {
-    capture(args.event, args.properties);
+export const telemetryController = createRPCController(
+  {
+    capture: (args: { event: TelemetryEvent; properties?: Record<string, unknown> }) => {
+      capture(args.event, args.properties);
+    },
+    getStatus: () => {
+      return { status: getTelemetryStatus() };
+    },
+    setEnabled: (enabled: boolean) => {
+      setTelemetryEnabledViaUser(enabled);
+    },
+    identify: (username: string) => {
+      identify(username);
+    },
   },
-  getStatus: () => {
-    return { status: getTelemetryStatus() };
-  },
-  setEnabled: (enabled: boolean) => {
-    setTelemetryEnabledViaUser(enabled);
-  },
-  identify: (username: string) => {
-    identify(username);
-  },
-});
+  telemetryArgSchemas
+);

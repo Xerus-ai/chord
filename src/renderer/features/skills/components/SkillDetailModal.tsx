@@ -4,7 +4,7 @@ import { useCallback, useState } from 'react';
 import type { CatalogSkill } from '@shared/skills/types';
 import { parseFrontmatter } from '@shared/skills/validation';
 import { rpc } from '@renderer/lib/ipc';
-import type { BaseModalProps } from '@renderer/lib/modal/modal-provider';
+import { useShowModal, type BaseModalProps } from '@renderer/lib/modal/modal-provider';
 import { Button } from '@renderer/lib/ui/button';
 import { ConfirmButton } from '@renderer/lib/ui/confirm-button';
 import {
@@ -16,6 +16,8 @@ import {
 import { MarkdownRenderer } from '@renderer/lib/ui/markdown-renderer';
 import SkillIconRenderer from './SkillIconRenderer';
 import { resolveCatalogSourceIcon } from './skillIcons';
+import { describeSkillUninstall } from './uninstall-confirm';
+import { skillDetailQueryKey } from './useSkills';
 
 export interface SkillDetailModalProps extends BaseModalProps<void> {
   /** Catalog entry the row was rendered from — shown while the full detail loads. */
@@ -39,6 +41,7 @@ export function SkillDetailModal({
   onClose,
 }: SkillDetailModalProps) {
   const [isProcessing, setIsProcessing] = useState(false);
+  const showConfirm = useShowModal('confirmActionModal');
 
   const {
     data: detail,
@@ -46,7 +49,7 @@ export function SkillDetailModal({
     refetch,
     isFetching,
   } = useQuery({
-    queryKey: ['skills', 'detail', catalogSkill.id],
+    queryKey: skillDetailQueryKey(catalogSkill.id),
     queryFn: async () => {
       const result = await rpc.skills.getDetail({ skillId: catalogSkill.id });
       if (result.success && result.data) return result.data;
@@ -65,20 +68,20 @@ export function SkillDetailModal({
     }
   }, [skill.id, onInstall, onSuccess]);
 
-  const handleUninstall = useCallback(async () => {
-    setIsProcessing(true);
-    try {
-      if (await onUninstall(skill.id)) onSuccess();
-    } finally {
-      setIsProcessing(false);
-    }
-  }, [skill.id, onUninstall, onSuccess]);
+  // Uninstall deletes the skill's folder, so it asks first; the confirm takes
+  // this modal's place, and the uninstall reports its outcome as a toast.
+  const requestUninstall = (managedPath: string) =>
+    showConfirm({
+      ...describeSkillUninstall(skill, managedPath),
+      onSuccess: () => void onUninstall(skill.id),
+    });
 
   const handleOpen = useCallback(() => {
     if (skill.localPath && onOpenTerminal) onOpenTerminal(skill.localPath);
   }, [skill.localPath, onOpenTerminal]);
 
   const body = skill.skillMdContent ? parseFrontmatter(skill.skillMdContent).body.trim() : '';
+  const { managedPath } = skill;
   const sourceLogo = resolveCatalogSourceIcon(skill.source);
 
   return (
@@ -138,21 +141,30 @@ export function SkillDetailModal({
             className="max-h-60 overflow-y-auto rounded-md bg-surface-raised  py-2 text-body tracking-body text-text-muted"
           />
         )}
+
+        {skill.installed && !managedPath && (
+          <p className="wrap-anywhere text-tiny tracking-tiny text-text-muted">
+            Chord did not install this skill, so it cannot uninstall it. Its files are in{' '}
+            {skill.localPath}
+          </p>
+        )}
       </DialogContentArea>
 
       <DialogFooter className="gap-2 sm:gap-2">
         {skill.installed && (
           <>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => void handleUninstall()}
-              disabled={isProcessing}
-              className="text-status-err hover:text-status-err"
-            >
-              <Trash2 className="mr-1.5 h-3.5 w-3.5" />
-              Uninstall
-            </Button>
+            {managedPath && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => requestUninstall(managedPath)}
+                disabled={isProcessing}
+                className="text-status-err hover:text-status-err"
+              >
+                <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                Uninstall
+              </Button>
+            )}
             {skill.localPath && onOpenTerminal && (
               <Button variant="outline" size="sm" onClick={handleOpen}>
                 <FolderOpen className="mr-1.5 h-3.5 w-3.5" />

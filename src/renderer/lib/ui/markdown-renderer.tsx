@@ -9,8 +9,8 @@ import { oneDark, oneLight } from 'react-syntax-highlighter/dist/esm/styles/pris
 import type { PluggableList } from 'unified';
 import { filePathTab } from '@renderer/features/work-list/center-tab';
 import { useTheme } from '@renderer/lib/hooks/useTheme';
-import { rpc } from '@renderer/lib/ipc';
 import { resolveFileReference } from '@renderer/lib/ui/file-reference';
+import { MarkdownLink } from '@renderer/lib/ui/markdown-link';
 import { buildMarkdownPlugins, type MarkdownVariant } from '@renderer/lib/ui/markdown-pipeline';
 import { resolvePrismLanguage } from '@renderer/lib/ui/prism-language';
 import { useRepoFilesContext } from '@renderer/lib/ui/repo-files-context';
@@ -227,26 +227,11 @@ function useFullComponents(
           <pre className="mb-3 overflow-x-auto rounded-md border border-border">{children}</pre>
         );
       },
-      a: ({ href, children }: AnchorProps) => {
-        const isHttp = typeof href === 'string' && /^https?:\/\//i.test(href);
-        const handleClick = (e: React.MouseEvent) => {
-          if (isHttp) {
-            e.preventDefault();
-            rpc.app.openExternal(href).catch(() => {});
-          }
-        };
-        return (
-          <a
-            href={href}
-            className="text-text underline decoration-text/50 hover:decoration-text"
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={handleClick}
-          >
-            {children}
-          </a>
-        );
-      },
+      a: ({ href, children }: AnchorProps) => (
+        <MarkdownLink href={href} className="decoration-text/50 hover:decoration-text">
+          {children}
+        </MarkdownLink>
+      ),
       blockquote: ({ children }: WithChildren) => (
         <blockquote className="mb-3 rounded-r-sm border-l-2 border-border-strong bg-surface-active py-1.5 pl-3 pr-2.5 text-content tracking-body text-text-muted">
           {children}
@@ -334,26 +319,7 @@ function useCompactComponents(repoFiles: ReadonlySet<string> | null) {
       strong: ({ children }: WithChildren) => (
         <strong className="font-semibold text-text">{children}</strong>
       ),
-      a: ({ href, children }: AnchorProps) => {
-        const isHttp = typeof href === 'string' && /^https?:\/\//i.test(href);
-        const handleClick = (e: React.MouseEvent) => {
-          if (isHttp) {
-            e.preventDefault();
-            rpc.app.openExternal(href).catch(() => {});
-          }
-        };
-        return (
-          <a
-            href={href}
-            className="text-text underline"
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={handleClick}
-          >
-            {children}
-          </a>
-        );
-      },
+      a: ({ href, children }: AnchorProps) => <MarkdownLink href={href}>{children}</MarkdownLink>,
     }),
     [repoFiles]
   );
