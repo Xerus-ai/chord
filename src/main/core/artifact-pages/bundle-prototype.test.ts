@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { shortNameOf } from '@main/core/utils/_testing/short-name-of';
 import { removeDirSync } from '@main/lib/remove-dir-sync';
 import { bundlePrototype } from './bundle-prototype';
 
@@ -151,12 +152,22 @@ export default function Old() { return <b>{label(9)}</b>; }`,
       join(repo, 'pages', 'page.tsx'),
       `import cred from './cred.json';\nexport default function P() { return <b>{cred.secret}</b>; }\n`
     );
-    await expect(
-      bundlePrototype({
-        entryPath: join(repo, 'pages', 'page.tsx'),
-        allowedRoots: [repo, join(repo, 'pages')],
-      })
-    ).rejects.toThrow(/outside the work item repository/);
+    // Whichever of the two is spelled through a link to the repository.
+    const alias = join(root, 'alias');
+    symlinkSync(repo, alias, 'junction');
+    for (const [repoPath, pageRepo] of [
+      [repo, repo],
+      [alias, repo],
+      [repo, alias],
+    ]) {
+      await expect(
+        bundlePrototype({
+          entryPath: join(pageRepo, 'pages', 'page.tsx'),
+          allowedRoots: [repoPath, join(pageRepo, 'pages')],
+        }),
+        `repository ${repoPath}, page in ${pageRepo}`
+      ).rejects.toThrow(/outside the work item repository/);
+    }
   });
 
   it('bundles a page whose other root cannot be read', async () => {
@@ -177,6 +188,19 @@ export default function Old() { return <b>{label(9)}</b>; }`,
     });
     expect(alone.code).toContain('alone');
   });
+
+  it.runIf(process.platform === 'win32')(
+    'keeps machine folders out of the stamps of a repository named by its short name',
+    async () => {
+      const { code } = await bundlePrototype({
+        entryPath: join(shortNameOf(repo), 'stamped.tsx'),
+        allowedRoots: [shortNameOf(repo)],
+      });
+      expect(shortNameOf(repo)).toContain('~');
+      expect(code).toMatch(/fileName:\s*"stamped\.tsx"/);
+      expect(code).toMatch(/fileName:\s*"ui\/badge\.tsx"/);
+    }
+  );
 
   it('stamps a stored source with the entry file’s path too', async () => {
     const { code } = await bundlePrototype({

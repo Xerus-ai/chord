@@ -1,5 +1,5 @@
 import { realpathSync } from 'node:fs';
-import { normalize, sep } from 'node:path';
+import { dirname, normalize, sep } from 'node:path';
 
 /**
  * Windows and macOS default to case-insensitive filesystems, so `/Site` and
@@ -22,23 +22,34 @@ export function isPathInside(root: string, candidate: string): boolean {
   );
 }
 
+/** `path` as the disk names it, or null when it cannot be resolved (moved, or on a lost drive). */
+export function realPathOrNull(path: string): string | null {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return null;
+  }
+}
+
+/** Whether a folder above `path` is one of `folders`, all real paths, however `path` is spelled. */
+function isBelowOneOf(folders: string[], path: string): boolean {
+  for (let parent = dirname(path); ; parent = dirname(parent)) {
+    const real = realPathOrNull(parent);
+    if (real !== null && folders.includes(real)) return true;
+    if (dirname(parent) === parent) return false;
+  }
+}
+
 /**
- * `roots` as the disk names them, for `isPathInside` against real paths. A root spelled inside
- * another adds nothing and is dropped: resolved, a folder the repository links elsewhere would
- * otherwise become a root of its own. One that cannot be resolved (moved, or on a disconnected
- * drive) contains nothing.
+ * `roots` as the disk names them, for `isPathInside` against real paths. A root inside another
+ * adds nothing and is dropped: resolved, a folder the repository links elsewhere would otherwise
+ * become a root of its own. One that cannot be resolved contains nothing.
  */
 export function realRoots(roots: string[]): string[] {
-  const outermost = roots.filter(
-    (root) => !roots.some((other) => isPathInside(other, root) && !isPathInside(root, other))
+  const resolved = roots.flatMap((root) => realPathOrNull(root) ?? []);
+  return roots.flatMap((root) =>
+    isBelowOneOf(resolved, root) ? [] : (realPathOrNull(root) ?? [])
   );
-  return outermost.flatMap((root) => {
-    try {
-      return [realpathSync.native(root)];
-    } catch {
-      return [];
-    }
-  });
 }
 
 /**

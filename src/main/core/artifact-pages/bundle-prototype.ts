@@ -2,6 +2,7 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type * as esbuild from 'esbuild';
 import { createBundleInputsPlugin } from './bundle-inputs-plugin';
+import { realPathOrNull } from './path-containment';
 
 /**
  * Bare imports a prototype may use, and the global the vendored runtime
@@ -121,9 +122,11 @@ export interface BundlePrototypeArgs {
 export async function bundlePrototype(args: BundlePrototypeArgs): Promise<PrototypeBundle> {
   const source = args.source ?? readFileSync(args.entryPath, 'utf-8');
   if (!source.trim()) throw new Error('Prototype entry file is empty');
-  const [sourceRoot] = args.allowedRoots;
-  if (!sourceRoot) throw new Error('A prototype needs at least one allowed root');
-  // esbuild loads the entry by its real path, which the stored source and the inputs are matched by.
+  const [firstRoot] = args.allowedRoots;
+  if (!firstRoot) throw new Error('A prototype needs at least one allowed root');
+  // Both by real path: esbuild follows links but keeps a Windows short name, and a root spelled
+  // unlike the files it holds puts the machine's folders into the stamps.
+  const sourceRoot = realPathOrNull(firstRoot) ?? firstRoot;
   const entryPath = realpathSync.native(args.entryPath);
 
   const stub = [
