@@ -10,8 +10,13 @@ import type { AgentQuestionAnswers } from '@shared/agent-questions';
 export interface ChatSessionHandle {
   /** Delivers a user message; one sent mid-turn is taken after the running turn. */
   sendMessage: (text: string) => void;
-  /** Applies a model/effort/fast pick from the next turn on, keeping the conversation. */
-  applySelection: (selection: CatalogSelection) => Promise<void>;
+  /**
+   * Applies a model/effort/fast pick from the next turn on, keeping the
+   * conversation, and returns what the session now runs. `resolve` narrows the
+   * pick to what the session's catalog offers at that moment, so an agent whose
+   * catalog changes with its model asks again after switching.
+   */
+  applySelection: (resolve: () => Promise<CatalogSelection>) => Promise<CatalogSelection>;
   /** Switches to a mode id from the session's catalog (already resolved, never null). */
   setPermissionMode: (mode: string) => Promise<void>;
   interrupt: () => Promise<void>;

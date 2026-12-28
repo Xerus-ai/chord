@@ -33,8 +33,8 @@ export class AcpChatSession implements ChatSessionHandle {
       });
   }
 
-  async applySelection(selection: CatalogSelection): Promise<void> {
-    await this.controls.applySelection(() => selection);
+  applySelection(resolve: () => Promise<CatalogSelection>): Promise<CatalogSelection> {
+    return this.controls.applySelection(resolve);
   }
 
   setPermissionMode(mode: string): Promise<void> {

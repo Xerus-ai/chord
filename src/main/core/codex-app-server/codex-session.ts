@@ -160,8 +160,9 @@ class CodexSession implements ChatSessionHandle {
     void this.startTurn(text);
   }
 
-  async applySelection(selection: CatalogSelection): Promise<void> {
-    this.selection = selection;
+  async applySelection(resolve: () => Promise<CatalogSelection>): Promise<CatalogSelection> {
+    this.selection = await resolve();
+    return this.selection;
   }
 
   /** The mode is read from `opts.permissionMode` as each turn starts. */
