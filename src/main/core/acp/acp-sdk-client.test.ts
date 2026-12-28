@@ -176,4 +176,43 @@ describe('AcpSDKClient permission requests', () => {
     expect(opened?.params).toMatchObject({ mcpServers: [] });
     expect(JSON.stringify(opened)).not.toContain('permissionMode');
   });
+
+  it('cancels the running turn when asked, and says so when there is no session', async () => {
+    const { agent, connection } = await openSession('cancelled-turn');
+    let ended = false;
+    const turn = connection.sendPrompt(ACP_TEST_PROMPTS.runUntilCancelled).then(() => {
+      ended = true;
+    });
+    await connection.requestForSession('session/set_config_option', {});
+    expect(ended).toBe(false);
+
+    await connection.cancel();
+    await turn;
+
+    expect(
+      readAcpTestAgentLog(agent).filter((message) => message.method === 'session/cancel')
+    ).toMatchObject([{ params: { sessionId: ACP_TEST_AGENT_SESSION_ID } }]);
+
+    const unstarted = new AcpSDKClient({
+      command: process.execPath,
+      args: [],
+      cwd: root,
+      onSessionUpdate: () => {},
+      onPermissionRequest: () => {},
+      onPermissionWithdrawn: () => {},
+      onError: () => {},
+      onExit: () => {},
+    });
+    await expect(unstarted.cancel()).rejects.toThrow('ACP session not started');
+  });
+
+  it('answers a waiting request as cancelled when the turn is cancelled', async () => {
+    const { agent, connection, requests, withdrawn } = await openSession('cancelled-asking');
+    const turn = connection.sendPrompt(ACP_TEST_PROMPTS.askPermission);
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    await connection.cancel();
+    await turn;
+    expect(permissionReplies(agent)).toEqual([{ outcome: { outcome: 'cancelled' } }]);
+    expect(withdrawn).toEqual([requests[0].requestId]);
+  });
 });

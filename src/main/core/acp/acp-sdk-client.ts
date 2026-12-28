@@ -251,8 +251,17 @@ export class AcpSDKClient {
     this.permissions.answer(requestId, optionId);
   }
 
+  /**
+   * Asks the agent to end the running turn; its prompt then resolves. Requests
+   * still waiting are answered as cancelled, as ACP asks of a client.
+   */
   async cancel(): Promise<void> {
-    // The SDK handles cancellation through the session
+    if (!this.agent || !this.sessionId) throw new Error('ACP session not started');
+    try {
+      await this.agent.notify('session/cancel', { sessionId: this.sessionId });
+    } finally {
+      this.permissions.withdrawAll();
+    }
   }
 
   /**
