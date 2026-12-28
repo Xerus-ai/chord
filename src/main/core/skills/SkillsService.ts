@@ -139,6 +139,7 @@ export class SkillsService {
             frontmatter,
             installed: true,
             localPath: skillDir,
+            managedPath: dir === SKILLS_ROOT ? path.join(dir, entry.name) : undefined,
             skillMdContent: content,
           });
         } catch {
@@ -186,16 +187,21 @@ export class SkillsService {
 
     const localPath = await addManagedSkill(skillId, content);
     this.catalogCache = null;
-    return { ...skill, installed: true, localPath, skillMdContent: content };
+    return {
+      ...skill,
+      installed: true,
+      localPath,
+      managedPath: localPath,
+      skillMdContent: content,
+    };
   }
 
   async uninstallSkill(skillId: string): Promise<void> {
     const skillDir = resolveManagedSkillDir(skillId);
-    // Skills found in an agent's own folder are listed too, but are not Chord's to delete.
-    if (!(await pathEntryExists(skillDir))) {
-      throw new Error(
-        `Skill "${skillId}" is not installed by Chord (no ${skillDir}); remove it where it lives.`
-      );
+    // Skills found in an agent's own folder are listed too, but are not Chord's to
+    // delete; neither is a folder here that holds no skill.
+    if (!(await pathEntryExists(path.join(skillDir, 'SKILL.md')))) {
+      throw new Error(`Skill "${skillId}" is not installed by Chord (no SKILL.md in ${skillDir}).`);
     }
     await removeManagedSkill(skillId);
     this.catalogCache = null;
@@ -222,6 +228,7 @@ export class SkillsService {
       frontmatter,
       installed: true,
       localPath,
+      managedPath: localPath,
       skillMdContent: skillContent,
     };
   }
@@ -252,6 +259,7 @@ export class SkillsService {
           ...skill,
           installed: true,
           localPath: local.localPath,
+          managedPath: local.managedPath,
           skillMdContent: local.skillMdContent,
         };
       }

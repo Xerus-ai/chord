@@ -37,7 +37,7 @@ export function ConfirmActionDialog({
         </DialogTitle>
       </DialogHeader>
       <DialogContentArea className="pt-0">
-        <p>{description}</p>
+        <p className="wrap-anywhere">{description}</p>
       </DialogContentArea>
       <DialogFooter>
         <Button variant="outline" onClick={onClose}>

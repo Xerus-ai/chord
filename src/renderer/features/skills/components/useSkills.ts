@@ -6,6 +6,7 @@ import { rpc } from '@renderer/lib/ipc';
 import { captureTelemetry } from '@renderer/utils/telemetryClient';
 
 const CATALOG_QUERY_KEY = ['skills', 'catalog'] as const;
+export const skillDetailQueryKey = (skillId: string) => ['skills', 'detail', skillId] as const;
 
 export function useSkills() {
   const { toast } = useToast();
@@ -69,6 +70,8 @@ export function useSkills() {
         title: 'Skill installed',
         description: `${skillId} is now available across your agents`,
       });
+      // Dropped, not refetched: a failed refetch would keep showing the old install state.
+      queryClient.removeQueries({ queryKey: skillDetailQueryKey(skillId) });
       void queryClient.invalidateQueries({ queryKey: CATALOG_QUERY_KEY });
     },
   });
@@ -97,10 +100,12 @@ export function useSkills() {
         variant: 'destructive',
       });
     },
-    onSuccess: () => {
+    onSuccess: (skillId) => {
       captureTelemetry('skill_uninstalled');
 
       toast({ title: 'Skill removed', description: 'Skill has been uninstalled' });
+      // Dropped, not refetched: a failed refetch would keep showing the old install state.
+      queryClient.removeQueries({ queryKey: skillDetailQueryKey(skillId) });
       void queryClient.invalidateQueries({ queryKey: CATALOG_QUERY_KEY });
     },
   });
