@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { createRPCController } from '@shared/ipc/rpc';
 import { ok } from '@shared/result';
 import { gitStateCaptureService } from './git-state-capture';
@@ -10,7 +11,7 @@ import { syncQueueService } from './sync-queue-service';
  * the renderer badge and the protocol probe can assert on sync state
  * programmatically.
  */
-export const syncQueueController = createRPCController({
+const handlers = {
   getFailedOperations: async () => {
     return ok({ operations: syncQueueService.getFailedOperations() });
   },
@@ -38,4 +39,11 @@ export const syncQueueController = createRPCController({
     gitStateCaptureService.kick();
     return ok();
   },
+};
+
+export const syncQueueController = createRPCController(handlers, {
+  getFailedOperations: z.tuple([]),
+  getQueueHealth: z.tuple([]),
+  retryAll: z.tuple([]),
+  kickGitStateCapture: z.tuple([]),
 });

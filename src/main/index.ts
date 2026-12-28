@@ -10,6 +10,7 @@ import { app, BrowserWindow, dialog, ipcMain } from 'electron';
 import dockIcon from '@/assets/images/chord/app-icon-mac.png?asset';
 import { PRODUCT_NAME } from '@shared/app-identity';
 import { registerRPCRouter } from '@shared/ipc/rpc';
+import { assertAppSender } from './app/app-sender';
 import { setupApplicationMenu } from './app/menu';
 import { resolveProfileDir } from './app/profile';
 import { registerPrivilegedSchemes, setupAppProtocol } from './app/protocol';
@@ -189,7 +190,7 @@ void app.whenReady().then(async () => {
   providerTokenRegistry.register('github', (token) => githubConnectionService.storeToken(token));
 
   markBoot('services-initialized');
-  registerRPCRouter(rpcRouter, ipcMain);
+  registerRPCRouter(rpcRouter, ipcMain, assertAppSender);
 
   setupAppProtocol(join(app.getAppPath(), 'out', 'renderer'));
   const artifactRuntimeDir = join(app.getAppPath(), 'out', 'artifact-runtime');

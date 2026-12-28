@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { eq, isNull, sql } from 'drizzle-orm';
+import { z } from 'zod';
 import { createRPCController } from '@shared/ipc/rpc';
 import {
   isRepoIconKey,
   parseRepoIcon,
+  REPO_ICON_KEYS,
   serializeRepoIcon,
   type RepoIcon,
   type RepoIconChoice,
@@ -14,6 +16,15 @@ import { repos, workItems } from '@main/db/schema-work-items';
 import { initGitRepository, isGitRepo } from './init-repository';
 import { detectAndPersistRepoIcon, startRepoIconDetection } from './repo-icon-persistence';
 import { listRepoOrigins } from './repo-remotes';
+
+const iconChoiceSchema = z.discriminatedUnion(
+  'type',
+  [
+    z.strictObject({ type: z.literal('lucide'), key: z.enum(REPO_ICON_KEYS) }),
+    z.strictObject({ type: z.literal('letter') }),
+  ],
+  { error: 'must be a lucide key or the letter tile; an image only comes from detection' }
+);
 
 function validateRepoIconChoice(choice: RepoIconChoice): RepoIcon {
   if (choice?.type === 'letter') return { type: 'letter' };
@@ -46,7 +57,7 @@ async function countWorkItemsForRepo(repoId: string): Promise<number> {
   return row?.total ?? 0;
 }
 
-export const reposController = createRPCController({
+const handlers = {
   /**
    * Archived repos are omitted by default: every caller that is not the
    * management UI is a create-a-work-item picker, and hiding the repo from
@@ -217,4 +228,15 @@ export const reposController = createRPCController({
     await db.delete(repos).where(eq(repos.id, id));
     return ok();
   },
+};
+
+export const reposController = createRPCController(handlers, {
+  getAll: z.tuple([z.strictObject({ includeArchived: z.boolean().optional() }).optional()]),
+  listRemotes: z.tuple([]),
+  create: z.tuple([z.strictObject({ path: z.string(), alias: z.string() })]),
+  init: z.tuple([z.strictObject({ path: z.string(), alias: z.string() })]),
+  setArchived: z.tuple([z.strictObject({ id: z.string(), archived: z.boolean() })]),
+  setIcon: z.tuple([z.strictObject({ id: z.string(), icon: iconChoiceSchema })]),
+  detectIcon: z.tuple([z.strictObject({ id: z.string() })]),
+  remove: z.tuple([z.string()]),
 });

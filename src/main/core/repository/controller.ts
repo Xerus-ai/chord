@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { gitRefChangedChannel } from '@shared/events/gitEvents';
 import type { BranchesPayload, LocalBranchesPayload, RemoteBranchesPayload } from '@shared/git';
 import { createRPCController } from '@shared/ipc/rpc';
@@ -18,7 +19,7 @@ function resolveRepository(projectId: string, workspaceId?: string): GitReposito
   return project.repository;
 }
 
-export const repositoryController = createRPCController({
+const handlers = {
   getBranches: async (projectId: string): Promise<BranchesPayload> => {
     const project = projectManager.getProject(projectId);
     if (!project) {
@@ -114,4 +115,15 @@ export const repositoryController = createRPCController({
     if (!result.success) return err(result.error);
     return ok({ localBranch: headRefName });
   },
+};
+
+export const repositoryController = createRPCController(handlers, {
+  getBranches: z.tuple([z.string()]),
+  getLocalBranches: z.tuple([z.string(), z.string().optional()]),
+  getRemoteBranches: z.tuple([z.string(), z.string().optional()]),
+  getRemotes: z.tuple([z.string()]),
+  addRemote: z.tuple([z.string(), z.string(), z.string()]),
+  renameBranch: z.tuple([z.string(), z.string(), z.string()]),
+  fetch: z.tuple([z.string(), z.string().optional()]),
+  fetchPrForReview: z.tuple([z.string(), z.number(), z.string(), z.string(), z.boolean()]),
 });
