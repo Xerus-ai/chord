@@ -1,12 +1,13 @@
 import * as fs from 'node:fs';
-import * as https from 'node:https';
 import * as path from 'node:path';
 import { skillScanPaths } from '@shared/skills/agentTargets';
 import type { CatalogIndex, CatalogSkill } from '@shared/skills/types';
 import { generateSkillMd, isValidSkillName, parseFrontmatter } from '@shared/skills/validation';
 import { log } from '@main/lib/logger';
 import bundledCatalog from './bundled-catalog.json';
+import { httpsGet } from './https-get';
 import { addManagedSkill, assertSkillCanBeAdded, removeManagedSkill } from './managed-skills';
+import { fetchAnthropicCatalog, fetchOpenAICatalog, getSkillMdUrl } from './remote-catalogs';
 import {
   CATALOG_INDEX_PATH,
   CHORD_META,
@@ -14,43 +15,6 @@ import {
   resolveManagedSkillDir,
   SKILLS_ROOT,
 } from './skill-paths';
-
-const MAX_REDIRECTS = 5;
-
-function httpsGet(url: string, redirectCount = 0): Promise<string> {
-  return new Promise((resolve, reject) => {
-    if (redirectCount >= MAX_REDIRECTS) {
-      reject(new Error(`Too many redirects (>${MAX_REDIRECTS}) for ${url}`));
-      return;
-    }
-    const req = https.get(
-      url,
-      { headers: { 'User-Agent': 'chord-skills', Accept: 'application/vnd.github.v3+json' } },
-      (res) => {
-        if (res.statusCode === 301 || res.statusCode === 302) {
-          const location = res.headers.location;
-          if (location) {
-            const resolved = new URL(location, url).href;
-            httpsGet(resolved, redirectCount + 1).then(resolve, reject);
-            return;
-          }
-        }
-        if (res.statusCode && res.statusCode >= 400) {
-          reject(new Error(`HTTP ${res.statusCode} for ${url}`));
-          return;
-        }
-        let data = '';
-        res.on('data', (chunk) => (data += chunk));
-        res.on('end', () => resolve(data));
-        res.on('error', reject);
-      }
-    );
-    req.on('error', reject);
-    req.setTimeout(15000, () => {
-      req.destroy(new Error('Request timed out'));
-    });
-  });
-}
 
 export class SkillsService {
   private static readonly CATALOG_VERSION = 2;
@@ -87,8 +51,8 @@ export class SkillsService {
   async refreshCatalog(): Promise<CatalogIndex> {
     try {
       const [openaiSkills, anthropicSkills] = await Promise.allSettled([
-        this.fetchOpenAICatalog(),
-        this.fetchAnthropicCatalog(),
+        fetchOpenAICatalog(),
+        fetchAnthropicCatalog(),
       ]);
 
       const allSkills: CatalogSkill[] = [];
@@ -191,48 +155,17 @@ export class SkillsService {
     const skill = catalog.skills.find((s) => s.id === skillId);
     if (!skill) return null;
 
-    // If installed, load the full SKILL.md from disk
+    // A failed read or download is the detail modal's error to show, with Retry.
     if (skill.installed && skill.localPath) {
-      try {
-        const content = await fs.promises.readFile(path.join(skill.localPath, 'SKILL.md'), 'utf-8');
-        return { ...skill, skillMdContent: content };
-      } catch {
-        // Return what we have
-      }
+      const content = await fs.promises.readFile(path.join(skill.localPath, 'SKILL.md'), 'utf-8');
+      return { ...skill, skillMdContent: content };
     }
-
-    // For uninstalled catalog skills, fetch SKILL.md from GitHub
     if (!skill.installed && !skill.skillMdContent) {
-      try {
-        const mdUrl = this.getSkillMdUrl(skill);
-        if (mdUrl) {
-          const content = await httpsGet(mdUrl);
-          return { ...skill, skillMdContent: content };
-        }
-      } catch {
-        // Return what we have
-      }
+      const mdUrl = getSkillMdUrl(skill);
+      if (mdUrl) return { ...skill, skillMdContent: await httpsGet(mdUrl) };
     }
 
     return skill;
-  }
-
-  private getSkillMdUrl(skill: CatalogSkill): string | null {
-    if (skill.source === 'openai' && skill.sourceUrl) {
-      // e.g. https://github.com/openai/skills/tree/main/skills/.curated/linear
-      // → https://raw.githubusercontent.com/openai/skills/main/skills/.curated/linear/SKILL.md
-      const match = skill.sourceUrl.match(/github\.com\/([^/]+\/[^/]+)\/tree\/main\/(.+)/);
-      if (match) {
-        return `https://raw.githubusercontent.com/${match[1]}/main/${match[2]}/SKILL.md`;
-      }
-    }
-    if (skill.source === 'anthropic' && skill.sourceUrl) {
-      const match = skill.sourceUrl.match(/github\.com\/([^/]+\/[^/]+)\/tree\/main\/(.+)/);
-      if (match) {
-        return `https://raw.githubusercontent.com/${match[1]}/main/${match[2]}/SKILL.md`;
-      }
-    }
-    return null;
   }
 
   async installSkill(skillId: string): Promise<CatalogSkill> {
@@ -244,18 +177,12 @@ export class SkillsService {
 
     await assertSkillCanBeAdded(skillId);
 
-    // Try to download the real SKILL.md from GitHub; fall back to generated stub
-    let content: string;
-    try {
-      const mdUrl = this.getSkillMdUrl(skill);
-      if (mdUrl) {
-        content = await httpsGet(mdUrl);
-      } else {
-        content = generateSkillMd(skill.displayName, skill.description);
-      }
-    } catch {
-      content = generateSkillMd(skill.displayName, skill.description);
-    }
+    // A library skill is its SKILL.md: a failed download fails the install. Only
+    // a skill with no SKILL.md to download gets a generated one.
+    const mdUrl = getSkillMdUrl(skill);
+    const content = mdUrl
+      ? await httpsGet(mdUrl)
+      : generateSkillMd(skill.displayName, skill.description);
 
     const localPath = await addManagedSkill(skillId, content);
     this.catalogCache = null;
@@ -337,157 +264,6 @@ export class SkillsService {
     }
 
     return { ...catalog, skills: mergedSkills };
-  }
-
-  private async fetchOpenAICatalog(): Promise<CatalogSkill[]> {
-    const baseUrl = 'https://api.github.com/repos/openai/skills/contents/skills';
-    const rawBase = 'https://raw.githubusercontent.com/openai/skills/main/skills';
-
-    // Fetch both curated and system skills
-    const [curatedData, systemData] = await Promise.all([
-      httpsGet(`${baseUrl}/.curated`),
-      httpsGet(`${baseUrl}/.system`).catch(() => '[]'),
-    ]);
-
-    const curatedEntries = JSON.parse(curatedData) as Array<{
-      name: string;
-      type: string;
-      html_url?: string;
-    }>;
-    const systemEntries = JSON.parse(systemData) as Array<{
-      name: string;
-      type: string;
-      html_url?: string;
-    }>;
-
-    const allEntries = [
-      ...curatedEntries.map((e) => ({ ...e, category: '.curated' as const })),
-      ...systemEntries.map((e) => ({ ...e, category: '.system' as const })),
-    ].filter((e) => e.type === 'dir');
-
-    // Fetch openai.yaml for each skill in parallel (with fallback)
-    const skills = await Promise.all(
-      allEntries.map(async (entry) => {
-        const fallbackName = entry.name
-          .split('-')
-          .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-          .join(' ');
-
-        let displayName = fallbackName;
-        let description = '';
-        let iconUrl: string | undefined;
-        let brandColor: string | undefined;
-        let defaultPrompt: string | undefined;
-
-        try {
-          const yamlUrl = `${rawBase}/${entry.category}/${entry.name}/agents/openai.yaml`;
-          const yamlContent = await httpsGet(yamlUrl);
-          const parsed = this.parseSimpleYaml(yamlContent);
-          displayName = parsed['display_name'] || fallbackName;
-          description = parsed['short_description'] || '';
-          defaultPrompt = parsed['default_prompt'];
-          brandColor = parsed['brand_color'];
-
-          // Resolve icon URL from relative path
-          const iconPath = parsed['icon_small'] || parsed['icon_large'];
-          if (iconPath) {
-            const cleanPath = iconPath.replace(/^\.\//, '');
-            iconUrl = `${rawBase}/${entry.category}/${entry.name}/${cleanPath}`;
-          }
-        } catch {
-          // No openai.yaml — use fallback
-        }
-
-        // If still no description, try fetching SKILL.md frontmatter
-        if (!description) {
-          try {
-            const mdUrl = `${rawBase}/${entry.category}/${entry.name}/SKILL.md`;
-            const md = await httpsGet(mdUrl);
-            const { frontmatter: fm } = parseFrontmatter(md);
-            if (fm.description) description = fm.description;
-          } catch {
-            // Use empty string
-          }
-        }
-
-        if (!description) {
-          description = `${entry.name.replace(/-/g, ' ')}`;
-        }
-
-        const skill: CatalogSkill = {
-          id: entry.name,
-          displayName,
-          description,
-          source: 'openai',
-          sourceUrl: entry.html_url,
-          iconUrl,
-          brandColor: brandColor || '#10a37f',
-          defaultPrompt,
-          frontmatter: { name: entry.name, description },
-          installed: false,
-        };
-        return skill;
-      })
-    );
-
-    return skills;
-  }
-
-  private async fetchAnthropicCatalog(): Promise<CatalogSkill[]> {
-    const url = 'https://api.github.com/repos/anthropics/skills/contents/skills';
-    const rawBase = 'https://raw.githubusercontent.com/anthropics/skills/main/skills';
-    const data = await httpsGet(url);
-    const entries = JSON.parse(data) as Array<{ name: string; type: string; html_url?: string }>;
-    const skills: CatalogSkill[] = [];
-
-    for (const entry of entries) {
-      if (entry.type !== 'dir') continue;
-      const fallbackName = entry.name
-        .split('-')
-        .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-        .join(' ');
-
-      let description = '';
-
-      // Try to get description from SKILL.md frontmatter
-      try {
-        const mdUrl = `${rawBase}/${entry.name}/SKILL.md`;
-        const md = await httpsGet(mdUrl);
-        const { frontmatter: fm } = parseFrontmatter(md);
-        if (fm.description) description = fm.description;
-      } catch {
-        // Use fallback
-      }
-
-      if (!description) {
-        description = `${entry.name.replace(/-/g, ' ')}`;
-      }
-
-      skills.push({
-        id: entry.name,
-        displayName: fallbackName,
-        description,
-        source: 'anthropic',
-        sourceUrl: entry.html_url,
-        brandColor: '#d4a574',
-        frontmatter: { name: entry.name, description },
-        installed: false,
-      });
-    }
-
-    return skills;
-  }
-
-  /** Minimal YAML parser for openai.yaml interface block */
-  private parseSimpleYaml(content: string): Record<string, string> {
-    const result: Record<string, string> = {};
-    for (const line of content.split('\n')) {
-      const match = line.match(/^\s+(\w+):\s*"?([^"]*)"?\s*$/);
-      if (match) {
-        result[match[1]] = match[2].trim();
-      }
-    }
-    return result;
   }
 }
 
