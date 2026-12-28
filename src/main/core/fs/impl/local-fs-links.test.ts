@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { removeDirSync } from '@main/lib/remove-dir-sync';
-import { FileSystemErrorCodes } from '../types';
+import { FileSystemError, FileSystemErrorCodes } from '../types';
 import { LocalFileSystem } from './local-fs';
 
 /**
@@ -78,6 +78,15 @@ describe('LocalFileSystem and links', () => {
     await expect(projectFs.read('src/a.txt/x.txt')).rejects.toMatchObject({
       code: FileSystemErrorCodes.NOT_FOUND,
     });
+  });
+
+  it('refuses a name no filesystem can hold with its own error, wherever it is', async () => {
+    const tooLong = 'x'.repeat(5000);
+    await expect(projectFs.read(tooLong)).rejects.toBeInstanceOf(FileSystemError);
+    await expect(projectFs.write(tooLong, 'x')).rejects.toBeInstanceOf(FileSystemError);
+    await expect(projectFs.write(`docs/${tooLong}`, 'x')).rejects.toMatchObject(escape);
+    expect(fs.readdirSync(project).sort()).toEqual(['alias', 'docs', 'src']);
+    expect(outsideFiles()).toEqual(['secret.png', 'secret.txt']);
   });
 
   it('follows a link that stays in the project', async () => {

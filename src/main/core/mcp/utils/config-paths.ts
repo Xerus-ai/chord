@@ -1,4 +1,3 @@
-import os from 'os';
 import path from 'path';
 import type { AdapterType, AgentMcpMeta } from '@shared/mcp/types';
 
@@ -86,14 +85,13 @@ const AGENT_CONFIGS: Record<string, AgentConfigDef> = {
   },
 };
 
-export function getAgentMcpMeta(agentId: string): AgentMcpMeta | undefined {
+export function getAgentMcpMeta(agentId: string, homeDir: string): AgentMcpMeta | undefined {
   const def = AGENT_CONFIGS[agentId];
   if (!def) return undefined;
 
-  const home = os.homedir();
   return {
     agentId,
-    configPath: path.join(home, ...def.pathSegments),
+    configPath: path.join(homeDir, ...def.pathSegments),
     serversPath: def.serversPath,
     template: def.template,
     isToml: def.isToml,
