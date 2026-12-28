@@ -3,6 +3,7 @@ import {
   copyFileSync,
   mkdirSync,
   mkdtempSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   unlinkSync,
@@ -43,7 +44,9 @@ const git = (cwd: string, ...args: string[]) => {
   return r.stdout.trim();
 };
 const repo = (files: Record<string, string>) => {
-  const dir = mkdtempSync(join(tmpdir(), 'mutation-run-'));
+  // Vite resolves imports to real paths: under a Windows short name (`RUNNER~1`) no test would be
+  // related to the mutated file.
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'mutation-run-')));
   dirs.push(dir);
   put(dir, files);
   git(dir, 'init', '-q', '-b', 'main');

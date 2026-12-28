@@ -1,4 +1,4 @@
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -13,12 +13,26 @@ function hashPath(value: string): number {
 }
 
 /**
+ * `cwd` as the SDK names it (`Ps`): the folder's real path, so one folder has one project
+ * directory whatever link or Windows short name (`RUNNER~1`) it is reached by. A folder that is
+ * gone keeps the spelling given, there as here.
+ */
+function realCwd(cwd: string): string {
+  try {
+    return realpathSync.native(cwd);
+  } catch {
+    return cwd;
+  }
+}
+
+/**
  * The project directory Claude keeps `cwd`'s transcripts in — the SDK 0.3.265
  * rule (`rm`): every character outside [A-Za-z0-9] becomes '-'
  * (`D:\Kami` -> `D--Kami`), and an encoding past 200 characters keeps its
  * first 200 plus `-<base36 hash of cwd>`.
  */
-export function encodeClaudeProjectDir(cwd: string): string {
+export function encodeClaudeProjectDir(folder: string): string {
+  const cwd = realCwd(folder);
   const encoded = cwd.replace(/[^A-Za-z0-9]/g, '-');
   if (encoded.length <= MAX_ENCODED_LENGTH) return encoded;
   return `${encoded.slice(0, MAX_ENCODED_LENGTH)}-${Math.abs(hashPath(cwd)).toString(36)}`;

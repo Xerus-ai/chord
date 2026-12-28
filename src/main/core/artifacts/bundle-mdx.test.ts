@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -82,6 +82,21 @@ describe('bundleMdx', () => {
   it('refuses an import that resolves outside the allowed roots instead of bundling it', async () => {
     await expect(
       bundleMdx({ filePath: join(repo, 'docs', 'leaky.mdx'), allowedRoots: [repo] })
+    ).rejects.toThrow(/outside the work item repository/);
+  });
+
+  // A repository opened through a link, or by its Windows short name (`RUNNER~1`).
+  it('bundles a repository registered under another spelling of its folder', async () => {
+    const linked = join(root, 'linked');
+    symlinkSync(repo, linked, 'junction');
+    const { code } = await bundleMdx({
+      filePath: join(linked, 'docs', 'page.mdx'),
+      allowedRoots: [linked],
+    });
+    expect(code).toMatch(/fileName:\s*"docs\/page\.mdx"/);
+    expect(code).toMatch(/fileName:\s*"ui\/badge\.tsx"/);
+    await expect(
+      bundleMdx({ filePath: join(linked, 'docs', 'leaky.mdx'), allowedRoots: [linked] })
     ).rejects.toThrow(/outside the work item repository/);
   });
 

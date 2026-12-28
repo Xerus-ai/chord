@@ -23,6 +23,19 @@ export function isPathInside(root: string, candidate: string): boolean {
 }
 
 /**
+ * `root` as the disk names it, for `isPathInside` against real paths. A root that is gone (a
+ * repository's folder was moved) holds no file, so it keeps its spelling and matches none.
+ */
+export function realRoot(root: string): string {
+  try {
+    return realpathSync.native(root);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return root;
+    throw error;
+  }
+}
+
+/**
  * Containment after resolving symlinks on both sides, so a link inside `root`
  * that points elsewhere does not pass. Both paths must exist; a missing one
  * throws ENOENT for the caller to map to its own 404.

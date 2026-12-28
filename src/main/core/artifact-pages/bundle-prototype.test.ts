@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -10,7 +10,7 @@ let repo: string;
 let outsidePath: string;
 
 beforeAll(() => {
-  root = mkdtempSync(join(tmpdir(), 'chord-proto-'));
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), 'chord-proto-')));
   repo = join(root, 'repo');
   mkdirSync(join(repo, 'ui'), { recursive: true });
   writeFileSync(
@@ -117,6 +117,24 @@ export default function Old() { return <b>{label(9)}</b>; }`,
     expect(code).not.toContain('entry:');
     expect(code).not.toContain(JSON.stringify(repo).slice(1, -1));
     expect(code).toContain('jsxDEV');
+  });
+
+  // A repository opened through a link, or by its Windows short name (`RUNNER~1`): the files
+  // esbuild reads come back under the real path, which is still inside that repository.
+  it('bundles a repository registered under another spelling of its folder', async () => {
+    const linked = join(root, 'linked');
+    symlinkSync(repo, linked, 'junction');
+    for (const source of [undefined, 'export default function Old() { return <b>old</b>; }']) {
+      const { code } = await bundlePrototype({
+        entryPath: join(linked, 'stamped.tsx'),
+        allowedRoots: [linked],
+        source,
+      });
+      expect(code).toMatch(/fileName:\s*"stamped\.tsx"/);
+    }
+    await expect(
+      bundlePrototype({ entryPath: join(linked, 'leaky.tsx'), allowedRoots: [linked] })
+    ).rejects.toThrow(/outside the work item repository/);
   });
 
   it('stamps a stored source with the entry file’s path too', async () => {

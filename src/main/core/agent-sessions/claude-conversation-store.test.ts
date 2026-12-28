@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -70,6 +70,25 @@ describe('resolveClaudeResumeId', () => {
   it('starts fresh when no resume was asked for, or there is no id', () => {
     expect(resolveClaudeResumeId(cwd, false, kept)).toBeUndefined();
     expect(resolveClaudeResumeId(cwd, true, undefined)).toBeUndefined();
+  });
+});
+
+describe('a lane reached by another spelling of its folder', () => {
+  // The SDK names the project directory after the folder's real path, so a lane under a link or
+  // a Windows short name (`RUNNER~1`) has its transcripts there.
+  it('finds the conversation kept under the real path', () => {
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'claude-lane-')));
+    const lane = join(root, 'lane');
+    const linked = join(root, 'linked');
+    mkdirSync(lane);
+    symlinkSync(lane, linked, 'junction');
+    const session = '44444444-4444-4444-8444-444444444444';
+    const dir = join(configDir, 'projects', lane.replace(/[^A-Za-z0-9]/g, '-'));
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `${session}.jsonl`), '{}\n');
+
+    expect(resolveClaudeResumeId(linked, true, session)).toBe(session);
+    removeDirSync(root);
   });
 });
 
