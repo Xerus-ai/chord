@@ -1,0 +1,149 @@
+/**
+ * Skill create/install/uninstall must touch only what Chord owns
+ * (devstation-tv8n.76, .77, .85). Every test runs against a real temporary
+ * HOME: the skills root (~/.agentskills) and the agent dirs
+ * (~/.claude/commands, ~/.codex/skills, ...) are read from `os.homedir()` when
+ * the modules load, so each test points HOME/USERPROFILE at a fresh directory
+ * and loads the modules anew.
+ */
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CatalogSkill } from '@shared/skills/types';
+
+let home: string;
+const savedEnv = { USERPROFILE: process.env.USERPROFILE, HOME: process.env.HOME };
+
+beforeEach(() => {
+  home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'chord-skills-')));
+  process.env.USERPROFILE = home;
+  process.env.HOME = home;
+});
+
+afterEach(() => {
+  for (const key of ['USERPROFILE', 'HOME'] as const) {
+    if (savedEnv[key] === undefined) delete process.env[key];
+    else process.env[key] = savedEnv[key];
+  }
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+/** Loads the skills service on the temp HOME, and refuses to run against the real one. */
+async function loadSkills() {
+  if (os.homedir() !== home) throw new Error(`os.homedir() is ${os.homedir()}, not ${home}`);
+  vi.resetModules();
+  const { skillsService } = await import('./SkillsService');
+  return skillsService;
+}
+
+const skillsRoot = () => path.join(home, '.agentskills');
+
+function writeFile(relative: string, content: string): string {
+  const file = path.join(home, relative);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, content);
+  return file;
+}
+
+function link(relativeLink: string, target: string): string {
+  const linkPath = path.join(home, relativeLink);
+  fs.mkdirSync(path.dirname(linkPath), { recursive: true });
+  fs.symlinkSync(target, linkPath, 'junction');
+  return linkPath;
+}
+
+function linkTarget(linkPath: string): string {
+  return path.resolve(path.dirname(linkPath), fs.readlinkSync(linkPath));
+}
+
+/** The catalog Chord cached on disk; no `sourceUrl` means no SKILL.md to download. */
+function writeCatalog(id: string): void {
+  const skill: CatalogSkill = {
+    id,
+    displayName: id,
+    description: `${id} skill`,
+    source: 'openai',
+    frontmatter: { name: id, description: `${id} skill` },
+    installed: false,
+  };
+  writeFile(
+    path.join('.agentskills', '.chord', 'catalog-index.json'),
+    JSON.stringify({ version: 2, lastUpdated: new Date().toISOString(), skills: [skill] })
+  );
+}
+
+describe('creating or installing a skill never replaces an agent entry Chord did not make', () => {
+  it('rejects createSkill when ~/.claude/commands/<name> is the user’s own folder', async () => {
+    const userCommand = writeFile(path.join('.claude', 'commands', 'workflows', 'dev.md'), '# dev');
+    const skills = await loadSkills();
+
+    await expect(skills.createSkill('workflows', 'test')).rejects.toThrow(
+      path.dirname(userCommand)
+    );
+
+    expect(fs.readFileSync(userCommand, 'utf-8')).toBe('# dev');
+    expect(fs.lstatSync(path.dirname(userCommand)).isSymbolicLink()).toBe(false);
+    expect(fs.existsSync(path.join(skillsRoot(), 'workflows'))).toBe(false);
+  });
+
+  it('rejects installSkill when a later agent has the user’s own folder, and links no agent', async () => {
+    fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
+    const userFile = writeFile(path.join('.codex', 'skills', 'linear', 'notes.txt'), 'mine');
+    writeCatalog('linear');
+    const skills = await loadSkills();
+
+    await expect(skills.installSkill('linear')).rejects.toThrow(path.dirname(userFile));
+
+    expect(fs.readFileSync(userFile, 'utf-8')).toBe('mine');
+    expect(fs.readdirSync(skillsRoot())).toEqual(['.chord']);
+    expect(fs.existsSync(path.join(home, '.claude', 'commands', 'linear'))).toBe(false);
+  });
+
+  it('rejects installSkill when ~/.agentskills/<id> already holds files, and keeps them', async () => {
+    const kept = writeFile(path.join('.agentskills', 'linear', 'draft.md'), 'mine');
+    writeCatalog('linear');
+    const skills = await loadSkills();
+
+    await expect(skills.installSkill('linear')).rejects.toThrow(/already exists/);
+
+    expect(fs.readFileSync(kept, 'utf-8')).toBe('mine');
+  });
+
+  it('treats a link that points outside ~/.agentskills as a conflict and leaves it', async () => {
+    const elsewhere = path.dirname(writeFile(path.join('elsewhere', 'keep.md'), 'keep'));
+    const userLink = link(path.join('.claude', 'commands', 'ext'), elsewhere);
+    const skills = await loadSkills();
+
+    await expect(skills.createSkill('ext', 'test')).rejects.toThrow(userLink);
+
+    expect(linkTarget(userLink)).toBe(elsewhere);
+  });
+
+  it('links a new skill into each installed agent and replaces Chord’s own dangling link', async () => {
+    fs.mkdirSync(path.join(home, '.codex'), { recursive: true });
+    const skillDir = path.join(skillsRoot(), 'again');
+    const chordLink = link(path.join('.claude', 'commands', 'again'), skillDir);
+    const skills = await loadSkills();
+
+    await skills.createSkill('again', 'test');
+
+    expect(linkTarget(chordLink)).toBe(skillDir);
+    expect(linkTarget(path.join(home, '.codex', 'skills', 'again'))).toBe(skillDir);
+    expect(fs.readFileSync(path.join(chordLink, 'SKILL.md'), 'utf-8')).toContain('name: "again"');
+    expect(fs.existsSync(path.join(home, '.gemini'))).toBe(false);
+  });
+
+  it('removes the new skill and its links again when an agent cannot be linked', async () => {
+    fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
+    // A file where Codex keeps its skills folder: no link can be made below it.
+    const blocker = writeFile(path.join('.codex', 'skills'), 'a file');
+    const skills = await loadSkills();
+
+    await expect(skills.createSkill('blocked', 'test')).rejects.toThrow();
+
+    expect(fs.existsSync(path.join(skillsRoot(), 'blocked'))).toBe(false);
+    expect(fs.existsSync(path.join(home, '.claude', 'commands', 'blocked'))).toBe(false);
+    expect(fs.readFileSync(blocker, 'utf-8')).toBe('a file');
+  });
+});
