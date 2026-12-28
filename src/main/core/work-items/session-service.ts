@@ -268,7 +268,19 @@ export function sendInput(sessionId: string, content: string): boolean {
   return true;
 }
 
-export async function stopSession(sessionId: string): Promise<void> {
+/** Stops still running, so everyone who stops a session waits for the same end of it. */
+const stopsInProgress = new Map<string, Promise<void>>();
+
+/** Resolves once the session is gone and can be started again. */
+export function stopSession(sessionId: string): Promise<void> {
+  const running = stopsInProgress.get(sessionId);
+  if (running) return running;
+  const stop = endSession(sessionId).finally(() => stopsInProgress.delete(sessionId));
+  stopsInProgress.set(sessionId, stop);
+  return stop;
+}
+
+async function endSession(sessionId: string): Promise<void> {
   // Run even when the session is already gone from the map: a crashed
   // session sits outside activeSessions during the respawn delay, and an
   // explicit stop in that window must still clear the desired flag and

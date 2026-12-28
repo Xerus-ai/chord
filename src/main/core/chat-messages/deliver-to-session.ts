@@ -133,8 +133,13 @@ export async function deliverToTargetSession(
         targetRow.id,
         isSlashCommand ? content : digest.wrap(content)
       );
-      if (sent && !isSlashCommand) digest.commit();
-      return;
+      if (sent) {
+        if (!isSlashCommand) digest.commit();
+        return;
+      }
+      // It takes no more input: it is being stopped. Once it is gone, the
+      // message resumes the chat below.
+      await sessionService.stopSession(targetRow.id);
     }
 
     const cwdResult = resolveTargetSessionCwd(targetRow.id);
@@ -211,9 +216,11 @@ export async function deliverToDefaultSession(
           content,
           isSlashCommand,
         });
+        if (!isSlashCommand) digest.commit();
+        return;
       }
-      if (delivered && !isSlashCommand) digest.commit();
-      return;
+      // Being stopped, as in `deliverToTargetSession`: resumed once it is gone.
+      await sessionService.stopSession(nowActive.sessionId);
     }
 
     const enrichedPrompt = isSlashCommand

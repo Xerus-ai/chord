@@ -1,5 +1,5 @@
+import { withTimeout } from '@shared/result';
 import { stopBridge } from '@main/core/chat-messages/pty-chat-bridge';
-import { withTimeout } from '@main/core/projects/utils';
 import { ptySessionRegistry } from '@main/core/pty/pty-session-registry';
 import { log } from '@main/lib/logger';
 import { capture } from '@main/lib/telemetry';
