@@ -1,4 +1,4 @@
-import { isAbsolute, relative } from 'node:path';
+import { relativeInside } from '@main/utils/path-containment';
 
 /**
  * Whether a file inside an agent session is a work-item deliverable at all.
@@ -12,10 +12,11 @@ import { isAbsolute, relative } from 'node:path';
  * turns up as an "Add to artifacts" chip either.
  */
 export function isWorkspaceDeliverablePath(filePath: string, cwd: string): boolean {
-  const segments = filePath.split(/[\\/]/);
-  if (segments.includes('.claude')) return false;
-  const normalized = filePath.replace(/\\/g, '/').toLowerCase();
-  if (normalized.includes('/.chord/plans/')) return false;
-  const rel = relative(cwd, filePath);
-  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
+  if (isAgentMachinery(filePath)) return false;
+  return Boolean(relativeInside(cwd, filePath));
+}
+
+function isAgentMachinery(filePath: string): boolean {
+  const normalized = `/${filePath.replace(/\\/g, '/').toLowerCase()}/`;
+  return normalized.includes('/.claude/') || normalized.includes('/.chord/plans/');
 }

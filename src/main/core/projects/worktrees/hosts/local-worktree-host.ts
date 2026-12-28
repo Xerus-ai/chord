@@ -2,19 +2,8 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { glob } from 'glob';
 import { FileSystemError, FileSystemErrorCodes, type FileEntry } from '@main/core/fs/types';
+import { isPathInside } from '@main/utils/path-containment';
 import type { WorktreeHost } from './worktree-host';
-
-type PathApi = Pick<typeof path, 'isAbsolute' | 'relative'>;
-
-export function isPathInsideRoot(
-  child: string,
-  parent: string,
-  options: { pathApi?: PathApi } = {}
-): boolean {
-  const pathApi = options.pathApi ?? path;
-  const rel = pathApi.relative(parent, child);
-  return rel === '' || (!rel.startsWith('..') && !pathApi.isAbsolute(rel));
-}
 
 function isNotFound(error: unknown): boolean {
   const code = (error as NodeJS.ErrnoException).code;
@@ -62,7 +51,7 @@ export class LocalWorktreeHost implements WorktreeHost {
   }
 
   private assertInsideAllowedRoots(resolved: string, originalPath: string): void {
-    if (!this.roots.some((root) => isPathInsideRoot(resolved, root))) {
+    if (!this.roots.some((root) => isPathInside(root, resolved))) {
       throw new FileSystemError(
         `Path outside allowed roots: ${originalPath}`,
         FileSystemErrorCodes.PATH_ESCAPE,

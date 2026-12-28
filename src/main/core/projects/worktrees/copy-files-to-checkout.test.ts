@@ -66,6 +66,20 @@ describe('copyFilesToCheckout', () => {
     expect(fs.readFileSync(path.join(checkoutDir, '.env.example'), 'utf8')).toBe('TRACKED=1');
   });
 
+  it('copies a file whose name starts with two dots', async () => {
+    fs.appendFileSync(path.join(repoDir, '.gitignore'), '..local.env\n');
+    fs.writeFileSync(path.join(repoDir, '..local.env'), 'DOTS=1');
+
+    const result = await copyFilesToCheckout({
+      repoPath: repoDir,
+      checkoutPath: checkoutDir,
+      patterns: ['..local.env'],
+    });
+
+    expect(result).toEqual({ success: true, data: { copied: ['..local.env'], kept: [] } });
+    expect(fs.readFileSync(path.join(checkoutDir, '..local.env'), 'utf8')).toBe('DOTS=1');
+  });
+
   it('never copies from outside the repository', async () => {
     fs.writeFileSync(path.join(root, 'outside.txt'), 'private');
 

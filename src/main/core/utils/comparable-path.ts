@@ -1,7 +1,9 @@
 import path from 'node:path';
+import { foldPathCase } from '@main/utils/path-containment';
 
 /**
- * Windows paths are case-insensitive; two spellings of one folder must match.
+ * Two spellings of one folder must match where the platform ignores case
+ * (`foldPathCase`).
  * `platform` is the one the paths belong to, this host by default: a path
  * recorded on Windows compares as Windows wherever it is read.
  */
@@ -9,6 +11,6 @@ export function comparablePath(
   folder: string,
   platform: NodeJS.Platform = process.platform
 ): string {
-  if (platform === 'win32') return path.win32.resolve(folder).toLowerCase();
-  return path.posix.resolve(folder);
+  const { resolve } = platform === 'win32' ? path.win32 : path.posix;
+  return foldPathCase(resolve(folder), platform);
 }

@@ -3,6 +3,7 @@ import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
+import { isPathInside } from '@main/utils/path-containment';
 import { enqueueRepoIndexOp } from './git-index-queue';
 
 const execFileAsync = promisify(execFile);
@@ -38,9 +39,7 @@ export async function getStagedPaths(repoPath: string): Promise<Set<string>> {
 }
 
 function assertInsideRepo(repoPath: string, filePath: string): void {
-  const resolved = path.resolve(repoPath, filePath);
-  const relative = path.relative(path.resolve(repoPath), resolved);
-  if (relative.startsWith('..') || path.isAbsolute(relative)) {
+  if (!isPathInside(repoPath, path.resolve(repoPath, filePath))) {
     throw new Error(`path resolves outside the repo: ${filePath}`);
   }
 }

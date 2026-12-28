@@ -69,6 +69,14 @@ describe('file-revert', () => {
       expect(fs.existsSync(path.join(repo, 'c.txt'))).toBe(false);
     });
 
+    it('reverts a file whose name starts with two dots', async () => {
+      write(repo, '..notes.md', 'scratch');
+
+      await revertWorkItemFile(repo, '..notes.md');
+
+      expect(fs.existsSync(path.join(repo, '..notes.md'))).toBe(false);
+    });
+
     it('rejects a file with staged changes and leaves it untouched', async () => {
       write(repo, 'a.txt', 'staged edit');
       git(repo, 'add', 'a.txt');

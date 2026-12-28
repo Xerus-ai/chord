@@ -4,6 +4,7 @@ import { glob } from 'glob';
 import { err, ok, type Result } from '@shared/result';
 import { LocalExecutionContext } from '@main/core/execution-context/local-execution-context';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
+import { relativeInside } from '@main/utils/path-containment';
 
 /**
  * Copies a repository's "files to copy" (`.env` and friends) from the main
@@ -30,11 +31,6 @@ export type CopyFilesError = {
   limits: CopyFilesLimits;
   message: string;
 };
-
-function isInside(root: string, candidate: string): boolean {
-  const relative = path.relative(root, candidate);
-  return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
-}
 
 async function pathExists(candidate: string): Promise<boolean> {
   try {
@@ -90,7 +86,7 @@ export async function copyFilesToCheckout(args: {
       ignore: ['.git/**', '**/.git/**'],
     });
     for (const hit of hits) {
-      if (isInside(repoRoot, path.resolve(repoRoot, hit))) matched.add(path.normalize(hit));
+      if (relativeInside(repoRoot, path.resolve(repoRoot, hit))) matched.add(path.normalize(hit));
     }
   }
 
