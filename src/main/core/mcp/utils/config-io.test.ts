@@ -36,10 +36,6 @@ function tomlMeta(): AgentMcpMeta {
   });
 }
 
-function jsoncMeta(): AgentMcpMeta {
-  return makeMeta({ configPath: path.join(dir, 'settings.jsonc') });
-}
-
 const addServer =
   (name: string, entry: ServerMap[string]) =>
   (servers: ServerMap): ServerMap => ({ ...servers, [name]: entry });
@@ -90,10 +86,28 @@ describe('readServers', () => {
     await expect(read).rejects.toThrow(meta.configPath);
   });
 
-  it('throws McpConfigParseError for invalid JSONC', async () => {
-    const meta = jsoncMeta();
-    await fs.writeFile(meta.configPath, '{ // comment\n "mcpServers": { "a": ');
-    await expect(readServers(meta)).rejects.toBeInstanceOf(McpConfigParseError);
+  it('reads a JSON config with comments and trailing commas', async () => {
+    const meta = makeMeta();
+    await fs.writeFile(
+      meta.configPath,
+      '{\n  // servers\n  "mcpServers": { "s1": { "command": "npx" }, },\n}\n'
+    );
+    expect(await readServers(meta)).toEqual({ s1: { command: 'npx' } });
+  });
+
+  it('names the position of a parse error without quoting the config, which holds keys', async () => {
+    const json = makeMeta();
+    await fs.writeFile(json.configPath, '{\n  "env": { "API_KEY": "sk-secret" ]\n');
+    const codex = tomlMeta();
+    await fs.mkdir(path.dirname(codex.configPath), { recursive: true });
+    await fs.writeFile(codex.configPath, 'model = "o3"\nAPI_KEY = "sk-secret" oops\n');
+
+    for (const meta of [json, codex]) {
+      const error = await readServers(meta).catch((err: unknown) => err);
+      expect(error).toBeInstanceOf(McpConfigParseError);
+      expect((error as Error).message).toContain('line 2');
+      expect((error as Error).message).not.toContain('sk-secret');
+    }
   });
 
   it('throws McpConfigParseError for invalid TOML', async () => {
@@ -131,14 +145,33 @@ describe('updateServers', () => {
     });
   });
 
-  it('keeps the comments of a JSONC config', async () => {
-    const meta = jsoncMeta();
-    await fs.writeFile(meta.configPath, '{\n  // keep me\n  "mcpServers": {}\n}\n');
+  it('changes only the edited entry of a commented config, keeping the rest as written', async () => {
+    const meta = makeMeta();
+    const original = [
+      '{',
+      '  // keep me',
+      '  "theme":   "dark",',
+      '  "mcpServers": {',
+      '    // why this server is here',
+      '    "old": { "command": "old" }',
+      '  }',
+      '}',
+      '',
+    ].join('\n');
+    await fs.writeFile(meta.configPath, original);
 
     await updateServers(meta, addServer('s1', { command: 'npx' }));
 
-    expect(await fs.readFile(meta.configPath, 'utf-8')).toContain('// keep me');
-    expect(await readServers(meta)).toEqual({ s1: { command: 'npx' } });
+    const added = await fs.readFile(meta.configPath, 'utf-8');
+    expect(added).toContain('  // keep me\n  "theme":   "dark",\n');
+    expect(added).toContain('    // why this server is here\n');
+    expect(await readServers(meta)).toEqual({ old: { command: 'old' }, s1: { command: 'npx' } });
+
+    await updateServers(meta, ({ s1: _s1, ...rest }) => rest);
+
+    const removed = await fs.readFile(meta.configPath, 'utf-8');
+    expect(removed).toContain('    // why this server is here\n');
+    expect(await readServers(meta)).toEqual({ old: { command: 'old' } });
   });
 
   it('writes a TOML config, keeping its other keys', async () => {

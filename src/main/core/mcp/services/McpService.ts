@@ -139,7 +139,7 @@ export class McpService {
 }
 
 function removeEntry(servers: ServerMap, name: string): ServerMap | null {
-  if (!(name in servers)) return null;
+  if (!Object.hasOwn(servers, name)) return null;
   const next = { ...servers };
   delete next[name];
   return next;

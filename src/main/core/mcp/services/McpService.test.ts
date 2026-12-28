@@ -109,6 +109,12 @@ describe('McpService.saveServer', () => {
     expect((await fs.readdir(home)).sort()).toEqual(['.claude.json', '.cursor']);
   });
 
+  it('writes only the selected agent for a name every object inherits', async () => {
+    await service.saveServer(stdioServer('constructor', ['claude']));
+
+    expect(await fs.readdir(home)).toEqual(['.claude.json']);
+  });
+
   it('rejects an empty or unsafe server name', async () => {
     await expect(service.saveServer(stdioServer('', ['claude']))).rejects.toThrow(
       'Invalid server name'

@@ -16,14 +16,14 @@ type ConfigObject = Record<string, unknown>;
 /** The new servers map, or null to leave the file untouched. */
 export type ServersChange = (servers: ServerMap) => ServerMap | null;
 
+/** The file does not hold a config Chord can edit; it is left as it is. */
 export class McpConfigParseError extends Error {
   constructor(
     readonly configPath: string,
-    format: string,
     detail: string
   ) {
     super(
-      `${configPath} is not valid ${format} (${detail}). Chord will not overwrite it; ` +
+      `Cannot read the MCP servers in ${configPath}: ${detail}. Chord will not overwrite it; ` +
         'fix the file or let the agent finish writing it, then try again.'
     );
     this.name = 'McpConfigParseError';
@@ -52,34 +52,40 @@ export async function readServers(meta: AgentMcpMeta): Promise<ServerMap> {
 /** The parsed config; undefined when the file is absent or blank. Throws McpConfigParseError. */
 function parseConfig(meta: AgentMcpMeta, raw: string | undefined): ConfigObject | undefined {
   if (raw === undefined || !raw.trim()) return undefined;
-
-  let parsed: unknown;
-  const format = formatOf(meta);
-  if (meta.isToml) {
-    try {
-      parsed = toml.parse(raw);
-    } catch (err: unknown) {
-      throw new McpConfigParseError(meta.configPath, format, errorMessage(err));
-    }
-  } else if (isJsonc(meta)) {
-    const errors: jsoncParser.ParseError[] = [];
-    parsed = jsoncParser.parse(raw, errors, { allowTrailingComma: true });
-    if (errors.length) {
-      const detail = errors
-        .map((e) => `${jsoncParser.printParseErrorCode(e.error)} at offset ${e.offset}`)
-        .join(', ');
-      throw new McpConfigParseError(meta.configPath, format, detail);
-    }
-  } else {
-    try {
-      parsed = JSON.parse(raw);
-    } catch (err: unknown) {
-      throw new McpConfigParseError(meta.configPath, format, errorMessage(err));
-    }
-  }
-
+  const parsed = meta.isToml ? parseToml(meta, raw) : parseJson(meta, raw);
   if (!isConfigObject(parsed)) {
-    throw new McpConfigParseError(meta.configPath, format, 'the top level is not an object');
+    throw new McpConfigParseError(meta.configPath, 'the top level is not an object');
+  }
+  return parsed;
+}
+
+// Parse errors name a position and never quote the file: it holds API keys and tokens, and the
+// message goes to the log and the UI.
+
+function parseToml(meta: AgentMcpMeta, raw: string): unknown {
+  try {
+    return toml.parse(raw);
+  } catch (err: unknown) {
+    if (!(err instanceof toml.TomlError)) throw err;
+    throw new McpConfigParseError(
+      meta.configPath,
+      `invalid TOML at line ${err.line}, column ${err.column}`
+    );
+  }
+}
+
+/** Comments and trailing commas are accepted: several agents allow them in their .json config. */
+function parseJson(meta: AgentMcpMeta, raw: string): unknown {
+  const errors: jsoncParser.ParseError[] = [];
+  const parsed: unknown = jsoncParser.parse(raw, errors, { allowTrailingComma: true });
+  if (errors.length) {
+    const { error, offset } = errors[0];
+    const lines = raw.slice(0, offset).split('\n');
+    throw new McpConfigParseError(
+      meta.configPath,
+      `invalid JSON at line ${lines.length}, column ${lines[lines.length - 1].length + 1} ` +
+        `(${jsoncParser.printParseErrorCode(error)})`
+    );
   }
   return parsed;
 }
@@ -117,11 +123,7 @@ function locateServers(meta: AgentMcpMeta, config: ConfigObject | undefined): Lo
 }
 
 function notAnObject(meta: AgentMcpMeta, keyPath: string[]): McpConfigParseError {
-  return new McpConfigParseError(
-    meta.configPath,
-    formatOf(meta),
-    `"${keyPath.join('.')}" is not an object`
-  );
+  return new McpConfigParseError(meta.configPath, `"${keyPath.join('.')}" is not an object`);
 }
 
 // ── Write ──────────────────────────────────────────────────────────────────
@@ -137,14 +139,16 @@ export async function updateServers(meta: AgentMcpMeta, change: ServersChange): 
     // A blank existing file is most likely an agent's CLI mid-write (truncate, then write):
     // writing the template over it would lose everything the CLI is about to put back.
     if (raw !== undefined && !raw.trim()) {
-      throw new McpConfigParseError(meta.configPath, formatOf(meta), 'the file is empty');
+      throw new McpConfigParseError(meta.configPath, 'the file is empty');
     }
     const parsed = parseConfig(meta, raw);
     const { servers: current, others } = locateServers(meta, parsed);
     const servers = change(current);
     if (servers === null) return;
 
-    const content = serializeConfig(meta, raw, parsed, { ...others, ...servers });
+    const content = meta.isToml
+      ? serializeToml(meta, parsed, { ...others, ...servers })
+      : editJson(meta, raw, current, servers);
     await fs.mkdir(path.dirname(meta.configPath), { recursive: true });
     if (await replaceFileIfUnchanged(meta.configPath, raw, content)) return;
     log.info(`${meta.configPath} changed while updating its MCP servers; re-applying`);
@@ -152,22 +156,37 @@ export async function updateServers(meta: AgentMcpMeta, change: ServersChange): 
   throw new McpConfigConflictError(meta.configPath, MAX_UPDATE_ATTEMPTS);
 }
 
-function serializeConfig(
+/** Edits only the entries that changed, so comments and formatting elsewhere survive. */
+function editJson(
   meta: AgentMcpMeta,
   raw: string | undefined,
+  current: ServerMap,
+  servers: ServerMap
+): string {
+  let text = raw ?? JSON.stringify(meta.template, null, 2);
+  const setEntry = (name: string, entry: RawServerEntry | undefined): void => {
+    const edits = jsoncParser.modify(text, [...meta.serversPath, name], entry, {
+      formattingOptions: { insertSpaces: true, tabSize: 2 },
+    });
+    text = jsoncParser.applyEdits(text, edits);
+  };
+  for (const name of Object.keys(current)) {
+    if (!Object.hasOwn(servers, name)) setEntry(name, undefined);
+  }
+  for (const [name, entry] of Object.entries(servers)) {
+    if (entry !== current[name]) setEntry(name, entry);
+  }
+  return text;
+}
+
+function serializeToml(
+  meta: AgentMcpMeta,
   parsed: ConfigObject | undefined,
   entries: ConfigObject
 ): string {
-  // JSONC is edited in place so its comments and formatting survive.
-  if (isJsonc(meta) && raw !== undefined && parsed) {
-    return jsoncParser.applyEdits(raw, jsoncParser.modify(raw, meta.serversPath, entries, {}));
-  }
-  const config = parsed ?? (structuredClone(meta.template) as ConfigObject);
+  const config = parsed ?? structuredClone(meta.template);
   setAtPath(config, meta.serversPath, entries);
-  if (meta.isToml) {
-    return toml.stringify(config as Parameters<typeof toml.stringify>[0]);
-  }
-  return JSON.stringify(config, null, 2);
+  return toml.stringify(config as Parameters<typeof toml.stringify>[0]);
 }
 
 function setAtPath(obj: ConfigObject, pathSegments: string[], value: unknown): void {
@@ -184,19 +203,6 @@ function setAtPath(obj: ConfigObject, pathSegments: string[], value: unknown): v
   }
 }
 
-function formatOf(meta: AgentMcpMeta): string {
-  if (meta.isToml) return 'TOML';
-  return isJsonc(meta) ? 'JSONC' : 'JSON';
-}
-
-function isJsonc(meta: AgentMcpMeta): boolean {
-  return !meta.isToml && meta.configPath.endsWith('.jsonc');
-}
-
 function isConfigObject(value: unknown): value is ConfigObject {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }
