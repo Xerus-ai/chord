@@ -1,6 +1,5 @@
 import { permissionPublicationService } from '@main/core/commands/permission-publication-service';
 import { getActiveSessions } from '@main/core/work-items/active-sessions';
-import { getAcpConnection } from './acp-session-store';
 
 export type RespondToPermissionOutcome =
   | { ok: true }
@@ -25,24 +24,13 @@ export async function respondToWorkItemPermission(
 ): Promise<RespondToPermissionOutcome> {
   const sessions = getActiveSessions(workItemId);
 
-  // Structured chat sessions (Claude canUseTool, Codex approval requests)
-  // park permission prompts in-process; the owner is the one that knows this
-  // requestId.
+  // The session that parked the prompt is the one that knows this requestId.
   for (const session of sessions) {
-    if (session.chatHandle?.respondToPermission(requestId, optionId)) {
-      completeResolution(session.bridge, workItemId, requestId, optionId, resolvedBy);
-      return { ok: true };
-    }
-  }
-
-  for (const session of sessions) {
-    if (session.mode !== 'acp') continue;
-    const connection = getAcpConnection(session.sessionId);
-    if (!connection) continue;
+    if (!session.chatHandle) continue;
     try {
-      connection.respondToPermission(requestId, optionId);
+      if (!session.chatHandle.respondToPermission(requestId, optionId)) continue;
     } catch (e) {
-      return { ok: false, reason: 'failed', message: String((e as Error)?.message || e) };
+      return { ok: false, reason: 'failed', message: e instanceof Error ? e.message : String(e) };
     }
     completeResolution(session.bridge, workItemId, requestId, optionId, resolvedBy);
     return { ok: true };
@@ -52,12 +40,12 @@ export async function respondToWorkItemPermission(
 }
 
 function completeResolution(
-  bridge: { resolvePermissionItem: (workItemId: string, requestId: string) => void } | undefined,
+  bridge: { resolvePermissionItem: (workItemId: string, requestId: string) => void },
   workItemId: string,
   requestId: string,
   optionId: string,
   resolvedBy: string | null
 ): void {
-  bridge?.resolvePermissionItem(workItemId, requestId);
+  bridge.resolvePermissionItem(workItemId, requestId);
   permissionPublicationService.resolve(workItemId, requestId, optionId, resolvedBy);
 }

@@ -74,19 +74,46 @@ export type AcpTestAgentFailure = 'initialize' | 'session/new' | 'session/set_co
 /** The session's model select, as `session/new` reports it: `model-a` current, `model-b` offered. */
 export const ACP_TEST_AGENT_MODELS = { current: 'model-a', other: 'model-b' } as const;
 
-const CONFIG_OPTIONS = [
-  {
-    id: 'model',
-    name: 'Model',
-    category: 'model',
-    type: 'select',
-    currentValue: ACP_TEST_AGENT_MODELS.current,
-    options: [
-      { value: ACP_TEST_AGENT_MODELS.current, name: 'Model A' },
-      { value: ACP_TEST_AGENT_MODELS.other, name: 'Model B' },
-    ],
-  },
-];
+/** The levels `model-b` runs at; `model-a` has none. */
+export const ACP_TEST_AGENT_EFFORTS = { current: 'low', other: 'high' } as const;
+
+export const ACP_TEST_AGENT_MODES = { current: 'build', plan: 'plan' } as const;
+
+const MODEL_OPTION = {
+  id: 'model',
+  name: 'Model',
+  category: 'model',
+  type: 'select',
+  currentValue: ACP_TEST_AGENT_MODELS.current as string,
+  options: [
+    { value: ACP_TEST_AGENT_MODELS.current, name: 'Model A' },
+    { value: ACP_TEST_AGENT_MODELS.other, name: 'Model B' },
+  ],
+};
+
+const EFFORT_OPTION = {
+  id: 'effort',
+  name: 'Effort',
+  category: 'thought_level',
+  type: 'select',
+  currentValue: ACP_TEST_AGENT_EFFORTS.current as string,
+  options: [
+    { value: ACP_TEST_AGENT_EFFORTS.current, name: 'Low' },
+    { value: ACP_TEST_AGENT_EFFORTS.other, name: 'High' },
+  ],
+};
+
+const MODE_OPTION = {
+  id: 'mode',
+  name: 'Mode',
+  category: 'mode',
+  type: 'select',
+  currentValue: ACP_TEST_AGENT_MODES.current as string,
+  options: [
+    { value: ACP_TEST_AGENT_MODES.current, name: 'Build' },
+    { value: ACP_TEST_AGENT_MODES.plan, name: 'Plan' },
+  ],
+};
 
 export function writeAcpTestAgent(
   dir: string,
@@ -104,10 +131,17 @@ export function writeAcpTestAgent(
       "const helper = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });",
       `writeFileSync(${JSON.stringify(pidFile)}, JSON.stringify({ agent: process.pid, helper: helper.pid }));`,
       `const failOn = ${JSON.stringify(failOn)};`,
+      `const controls = ${JSON.stringify({ model: MODEL_OPTION, effort: EFFORT_OPTION, mode: MODE_OPTION })};`,
+      // Like a real agent, it reports effort levels for the running model alone.
+      'const configOptions = () => [controls.model, controls.mode].concat(',
+      `  controls.model.currentValue === ${JSON.stringify(ACP_TEST_AGENT_MODELS.other)} ? [controls.effort] : []);`,
       'const results = {',
-      '  initialize: { protocolVersion: 1, agentCapabilities: {} },',
-      `  'session/new': { sessionId: ${JSON.stringify(ACP_TEST_AGENT_SESSION_ID)}, configOptions: ${JSON.stringify(CONFIG_OPTIONS)} },`,
-      "  'session/set_config_option': {},",
+      '  initialize: () => ({ protocolVersion: 1, agentCapabilities: {} }),',
+      `  'session/new': () => ({ sessionId: ${JSON.stringify(ACP_TEST_AGENT_SESSION_ID)}, configOptions: configOptions() }),`,
+      "  'session/set_config_option': ({ configId, value }) => {",
+      '    if (configId) controls[configId].currentValue = value;',
+      '    return { configOptions: configOptions() };',
+      '  },',
       '};',
       `const prompts = ${JSON.stringify(ACP_TEST_PROMPTS)};`,
       `const permissionParams = ${JSON.stringify(PERMISSION_PARAMS)};`,
@@ -155,7 +189,7 @@ export function writeAcpTestAgent(
       "  } else if (message.method === 'session/prompt') {",
       '    prompt(message.id, message.params.prompt[0].text);',
       '  } else {',
-      '    send({ id: message.id, result: results[message.method] });',
+      '    send({ id: message.id, result: results[message.method](message.params) });',
       '  }',
       '};',
       "let buffered = '';",

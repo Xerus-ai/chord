@@ -8,7 +8,6 @@ import { mapAcpUsageUpdate } from '@main/core/acp/acp-adapter';
 import { AcpChatSession } from '@main/core/acp/acp-chat-session';
 import { AcpLiveControls } from '@main/core/acp/acp-live-controls';
 import { AcpSDKClient } from '@main/core/acp/acp-sdk-client';
-import { removeAcpConnection, setAcpConnection } from '@main/core/acp/acp-session-store';
 import { resolveAcpBridge } from '@main/core/acp/resolve-acp-bridge';
 import {
   chordAcpMcpServer,
@@ -137,15 +136,13 @@ export async function launchAcpSession(
     (method, params) => connection.requestForSession(method, params),
     (modeId) => reportPermissionMode(opts.workItemId, sessionId, modeId)
   );
-  setAcpConnection(sessionId, connection, controls);
   // A launch that fails from here registers no session, so no teardown would
-  // ever stop the agent: it is forgotten and stopped before the launch rejects.
+  // ever stop the agent: it is stopped before the launch rejects.
   let launch: CatalogSelection;
   try {
     launch = await controls.applySelection(opts.resolveSelection);
     await controls.applyPermissionMode(opts.permissionMode);
   } catch (e) {
-    removeAcpConnection(sessionId);
     toolAccess?.dispose();
     await connection.abandon();
     throw e;

@@ -1,4 +1,3 @@
-import { getAcpConnection, removeAcpConnection } from '@main/core/acp/acp-session-store';
 import { stopBridge } from '@main/core/chat-messages/pty-chat-bridge';
 import { ptySessionRegistry } from '@main/core/pty/pty-session-registry';
 import { capture } from '@main/lib/telemetry';
@@ -19,22 +18,7 @@ export async function teardownSession(
     // Awaited: lane Delete removes the checkout once this resolves.
     await session.chatHandle.close();
     session.abortController?.abort();
-  } else if (session.mode === 'acp') {
-    const connection = getAcpConnection(session.sessionId);
-    if (connection) {
-      if (!opts.isOrphaned) {
-        try {
-          await connection.cancel();
-        } catch {}
-      }
-      // Awaited: lane Delete removes the checkout once this resolves.
-      try {
-        await connection.stop();
-      } finally {
-        removeAcpConnection(session.sessionId);
-      }
-    }
-  } else if (session.mode === 'pty' || session.mode === 'shell') {
+  } else {
     if (session.kind === 'chat') {
       stopBridge(session.sessionId);
     }

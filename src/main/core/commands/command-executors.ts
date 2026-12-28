@@ -1,8 +1,7 @@
 import type { CloudCommand, CloudPermissionOption } from '@chord/protocol';
 import { eq } from 'drizzle-orm';
-import { getAcpConnection } from '@main/core/acp/acp-session-store';
-import { respondToWorkItemPermission } from '@main/core/acp/respond-to-permission';
-import { respondToWorkItemPlan } from '@main/core/acp/respond-to-plan';
+import { respondToWorkItemPermission } from '@main/core/agent-sessions/respond-to-permission';
+import { respondToWorkItemPlan } from '@main/core/agent-sessions/respond-to-plan';
 import { buildThreadDigest } from '@main/core/chat-messages/thread-digest';
 import { validateTargetSession } from '@main/core/chat-messages/validate-target-session';
 import { getActiveSessions } from '@main/core/work-items/active-sessions';
@@ -246,9 +245,8 @@ export async function executePlanResponse(command: CloudCommand): Promise<void> 
 
 /**
  * The same targets the renderer's stop button reaches: every active chat
- * session on the work item — a structured session (Claude, Codex) handles
- * interrupt in-process, ACP cancels over the connection. No session at all is a FAILED delivery
- * (interrupt has nothing to park against, by design).
+ * session on the work item. No session at all is a FAILED delivery (interrupt
+ * has nothing to park against, by design).
  */
 export function executeInterrupt(command: CloudCommand): void {
   assertIssuerMayDriveAgent(command);
@@ -263,20 +261,11 @@ export function executeInterrupt(command: CloudCommand): void {
   let interrupted = 0;
 
   for (const session of chatSessions) {
-    if (session.chatHandle) {
-      void session.chatHandle.interrupt().catch((e: unknown) => {
-        log.warn(`[commands] interrupt of ${session.sessionId} failed:`, e);
-      });
-      interrupted += 1;
-    } else if (session.mode === 'acp') {
-      const connection = getAcpConnection(session.sessionId);
-      if (connection) {
-        void connection.cancel().catch((e: unknown) => {
-          log.warn(`[commands] cancel of ${session.sessionId} failed:`, e);
-        });
-        interrupted += 1;
-      }
-    }
+    if (!session.chatHandle) continue;
+    void session.chatHandle.interrupt().catch((e: unknown) => {
+      log.warn(`[commands] interrupt of ${session.sessionId} failed:`, e);
+    });
+    interrupted += 1;
   }
 
   if (interrupted === 0) {

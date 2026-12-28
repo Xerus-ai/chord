@@ -6,6 +6,9 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import type { StreamItem } from '@shared/stream-items';
 import { removeDirSync } from '@main/lib/remove-dir-sync';
 import {
+  ACP_TEST_AGENT_EFFORTS,
+  ACP_TEST_AGENT_MODELS,
+  ACP_TEST_AGENT_MODES,
   ACP_TEST_PROMPTS,
   readAcpTestAgentLog,
   writeAcpTestAgent,
@@ -164,5 +167,38 @@ describe('an ACP chat', () => {
       expect(finishedTurns('crashes').at(-1)).toEqual(['error: ACP connection closed'])
     );
     expect(bridge?.hasTurnInFlight()).toBe(false);
+  });
+
+  it('switches the live session to a model with its effort, and to a mode', async () => {
+    const agent = await startChat('switches');
+    const { chatControlProcedures } = await import(
+      '@main/core/agent-sessions/chat-control-procedures'
+    );
+    const settings = () =>
+      readAcpTestAgentLog(agent)
+        .filter((message) => message.method === 'session/set_config_option')
+        .map(({ params }) => [params?.configId, params?.value]);
+
+    // The effort levels of model-b are unknown until the session runs it.
+    await chatControlProcedures.setChatSessionConfig({
+      sessionId: 'switches',
+      model: ACP_TEST_AGENT_MODELS.other,
+      effort: ACP_TEST_AGENT_EFFORTS.other,
+    });
+    expect(settings()).toEqual([
+      ['model', ACP_TEST_AGENT_MODELS.other],
+      ['effort', ACP_TEST_AGENT_EFFORTS.other],
+    ]);
+    expect(getActiveSession('switches')?.launch).toMatchObject({
+      model: ACP_TEST_AGENT_MODELS.other,
+      effort: ACP_TEST_AGENT_EFFORTS.other,
+    });
+
+    await chatControlProcedures.setChatPermissionMode({
+      workItemId: WORK_ITEM_ID,
+      sessionId: 'switches',
+      mode: ACP_TEST_AGENT_MODES.plan,
+    });
+    expect(settings().at(-1)).toEqual(['mode', ACP_TEST_AGENT_MODES.plan]);
   });
 });

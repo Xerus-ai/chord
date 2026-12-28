@@ -20,10 +20,10 @@ describe('findPlanOwner', () => {
     expect(findPlanOwner(sessions, 's2')?.sessionId).toBe('s2');
   });
 
-  it('finds an ACP owner, which has no structured handle', () => {
+  it('finds an ACP owner', () => {
     const sessions = [
       session({ sessionId: 's1' }),
-      session({ sessionId: 's2', providerId: 'opencode', mode: 'acp', chatHandle: undefined }),
+      session({ sessionId: 's2', providerId: 'opencode', mode: 'acp' }),
     ];
     expect(findPlanOwner(sessions, 's2')?.sessionId).toBe('s2');
   });

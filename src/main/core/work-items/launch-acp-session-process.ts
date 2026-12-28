@@ -1,7 +1,6 @@
 import type { AgentControlCatalog, CatalogSelection } from '@shared/agent-control-catalog';
 import type { AgentProviderId } from '@shared/agent-provider-registry';
 import type { PreferredArtifactFormat } from '@shared/artifact-formats';
-import { removeAcpConnection } from '@main/core/acp/acp-session-store';
 import { launchAcpSession } from '@main/core/acp/launch-acp-session';
 import type { ChatSessionHandle } from '@main/core/agent-sessions/chat-handle';
 import type { ChatPermissionMode } from '@main/core/agent-sessions/permission-mode-store';
@@ -46,10 +45,7 @@ export async function launchAcpProcess(
     permissionMode: opts.permissionMode,
     artifactTools: opts.artifactTools,
     env: opts.env,
-    onExit: () => {
-      removeAcpConnection(sessionId);
-      callbacks.onExit(undefined);
-    },
+    onExit: () => callbacks.onExit(undefined),
   });
 
   // The agent's own catalog can narrow the pick differently from the launch

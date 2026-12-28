@@ -5,22 +5,34 @@ import { scheduleSessionCloudSync } from '@main/core/agent-sessions/session-clou
 import type { LaunchConfig } from '@main/core/agent-sessions/session-config-store';
 import type { AgentEventBridge } from '@main/core/chat-messages/agent-event-bridge';
 
-/** `shell` is a plain shell terminal (`launchShellProcess`), not an agent. */
-export type TransportMode = 'acp' | 'pty' | 'claude-sdk' | 'codex-app-server' | 'shell';
-
-export interface ActiveSession {
+interface ActiveSessionBase {
   sessionId: string;
   workItemId: string;
   /** Null only for a `shell` session. */
   providerId: AgentProviderId | null;
-  mode: TransportMode;
   kind: 'chat' | 'terminal';
-  bridge?: AgentEventBridge;
-  /** Set for the structured in-process transports (claude-sdk, codex-app-server). */
-  chatHandle?: ChatSessionHandle;
   abortController?: AbortController;
   launch?: LaunchConfig;
 }
+
+/** An agent on a structured protocol: every one is driven through its `chatHandle`. */
+interface StructuredSession extends ActiveSessionBase {
+  mode: 'acp' | 'claude-sdk' | 'codex-app-server';
+  bridge: AgentEventBridge;
+  chatHandle: ChatSessionHandle;
+}
+
+/** A process in a PTY: input is keystrokes, and it has no live controls. */
+interface PtySession extends ActiveSessionBase {
+  mode: 'pty' | 'shell';
+  bridge?: undefined;
+  chatHandle?: undefined;
+}
+
+export type ActiveSession = StructuredSession | PtySession;
+
+/** `shell` is a plain shell terminal (`launchShellProcess`), not an agent. */
+export type TransportMode = ActiveSession['mode'];
 
 /**
  * The sessions running in this app: every live agent and terminal, by id and

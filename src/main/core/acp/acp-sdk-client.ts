@@ -322,8 +322,4 @@ export class AcpSDKClient {
       });
     }
   }
-
-  isAlive(): boolean {
-    return this.process !== null && !this.closed;
-  }
 }

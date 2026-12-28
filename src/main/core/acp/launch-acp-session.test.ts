@@ -10,17 +10,14 @@ import {
   writeAcpTestAgent,
 } from './_testing/acp-test-agent';
 import { laneEnvWithPathFirst, writeOpencodeShim } from './_testing/opencode-shim';
-import { getAcpConnection } from './acp-session-store';
 import { launchAcpSession } from './launch-acp-session';
 
 /**
  * A launch that fails after the agent's session is open leaves nothing
- * running in the lane. The connection is registered as soon as the session
- * is open, then the stored model and mode are applied to it; when the agent
- * refused that, the launch rejected with the agent, what it started in the
- * lane, and its registration all left behind — no session was registered, so
- * no teardown would ever stop it, and on Windows the lane's folder could then
- * not be removed.
+ * running in the lane. The stored model and mode are applied once the session
+ * is open; when the agent refuses that, the launch rejects and no session is
+ * registered, so no teardown would ever stop the agent and what it started,
+ * and on Windows the lane's folder could then not be removed.
  *
  * The real launch runs opencode's ACP bridge (`opencode acp`), found on the
  * PATH of the lane environment it is given; that PATH leads first to an
@@ -40,7 +37,7 @@ afterAll(() => {
 });
 
 describe('launchAcpSession', () => {
-  it('stops the agent and forgets the session when applying the stored model fails', async () => {
+  it('stops the agent when applying the stored model fails', async () => {
     const sessionId = 'session-launch-refused';
     const lane = join(root, 'lane');
     mkdirSync(lane);
@@ -61,7 +58,6 @@ describe('launchAcpSession', () => {
     ).rejects.toThrow('test agent refused session/set_config_option');
 
     const pids = readAcpTestAgentPids(agent);
-    expect(getAcpConnection(sessionId)).toBeUndefined();
     expect({
       agent: isProcessRunning(pids.agent),
       helper: isProcessRunning(pids.helper),
