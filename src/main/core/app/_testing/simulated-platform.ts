@@ -3,12 +3,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 /**
- * A POSIX machine that looks like Windows to the "Open in" code: the platform
- * reads `win32`, PATH holds one folder of stub programs, and ComSpec is a stub
- * too. The stubs are real processes that write down the folder they started in
- * and the arguments they were given, so a suite reads what was launched, not
- * what was asked for. What cmd.exe itself makes of its line is proven on
- * Windows, in `cmd-exe-command-line.test.ts` and the win32-only suite here.
+ * A POSIX machine that looks like another platform to the "Open in" code:
+ * `process.platform` reads as asked, PATH holds one folder of stub programs,
+ * and ComSpec is a stub too. The stubs are real processes that write down the
+ * folder they started in and the arguments they were given, so a suite reads
+ * what was launched, not what was asked for. What cmd.exe itself makes of its
+ * line is proven on Windows, in `cmd-exe-command-line.test.ts` and the
+ * win32-only suite of `open-in-windows.test.ts`.
  */
 export interface LaunchRecord {
   program: string;
@@ -16,7 +17,7 @@ export interface LaunchRecord {
   args: string[];
 }
 
-export interface SimulatedWindows {
+export interface SimulatedPlatform {
   /** The one folder on PATH. */
   bin: string;
   /** A folder the user opens, with the given name. */
@@ -30,7 +31,7 @@ export interface SimulatedWindows {
 
 const ENV_KEYS = ['PATH', 'PATHEXT', 'ComSpec', 'comspec'] as const;
 
-export function simulateWindows(): SimulatedWindows {
+export function simulatePlatform(name: 'win32' | 'darwin' | 'linux'): SimulatedPlatform {
   const base = mkdtempSync(join(tmpdir(), 'chord-open-in-'));
   const bin = join(base, 'bin');
   const record = join(base, 'record');
@@ -56,7 +57,7 @@ export function simulateWindows(): SimulatedWindows {
 
   const comSpec = join(base, 'comspec.exe');
   install('comspec.exe', base);
-  Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
+  Object.defineProperty(process, 'platform', { ...platform, value: name });
   process.env.PATH = bin;
   process.env.PATHEXT = '.COM;.EXE;.BAT;.CMD';
   process.env.ComSpec = comSpec;

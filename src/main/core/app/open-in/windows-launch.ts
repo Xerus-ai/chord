@@ -1,7 +1,6 @@
 import { spawn } from 'node:child_process';
 import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import type { WindowsLaunch } from '@shared/openInApps';
 import {
   batchFileInvocation,
   isWindowsBatchFile,
@@ -9,6 +8,20 @@ import {
 import { log } from '@main/lib/logger';
 import { buildExternalToolEnv } from '@main/utils/childProcessEnv';
 import { findInstalledCommand } from '../check-command';
+
+/** One way to open a folder on Windows: a program and its arguments, never a shell line. */
+export type WindowsLaunch = {
+  /** A program name, looked up on PATH. */
+  program: string;
+  args: (path: string) => string[];
+  /**
+   * The program is a Store app execution alias. Its file cannot be read like
+   * other files, so it is started by name instead of looked up.
+   */
+  appAlias?: boolean;
+  /** Start in the opened folder. The program must take the folder from there. */
+  inTarget?: boolean;
+};
 
 /**
  * Starts `file` and resolves once it runs. An editor may stay in the

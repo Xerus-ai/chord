@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { simulateWindows, type SimulatedWindows } from '../_testing/simulated-windows';
+import { simulatePlatform, type SimulatedPlatform } from '../_testing/simulated-platform';
 
 /**
  * "Open in" on Windows, through the real controller: a folder's name reaches
@@ -23,9 +23,9 @@ const { appController } = await import('../controller');
 const isWindows = process.platform === 'win32';
 
 describe.skipIf(isWindows)('openIn on a simulated Windows', () => {
-  let windows: SimulatedWindows;
+  let windows: SimulatedPlatform;
   beforeEach(() => {
-    windows = simulateWindows();
+    windows = simulatePlatform('win32');
   });
   afterEach(() => {
     windows.restore();
