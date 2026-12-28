@@ -7,6 +7,13 @@ import { isPathInside, isRealPathInside, relativeInside, resolvesInside } from '
 
 const win = String.raw;
 
+/**
+ * Longer than any filesystem's name limit. Linux reports ENAMETOOLONG for it
+ * and Windows ENOENT, as for a file not there yet, so inside the root the
+ * answer differs by system; no file can exist under it either way.
+ */
+const TOO_LONG = 'x'.repeat(5000);
+
 /** One table for every caller: which platform folds case, and what `..` means in a name. */
 describe('relativeInside', () => {
   it.each<[string, NodeJS.Platform, string, string, string | null]>([
@@ -66,7 +73,7 @@ describe('containment through links', () => {
     ['a new file below a link that leaves', join('out', 'new', 'x.md'), false],
     ['a new file below real folders', join('real', 'new', 'x.md'), true],
     ['a path below a file', join('real', 'a.md', 'x.md'), true],
-    ['a name no filesystem can hold', 'x'.repeat(5000), false],
+    ['a name no filesystem can hold, below a link that leaves', join('out', TOO_LONG), false],
     ['a link to nothing', 'dangling', false],
     ['a new file below a link to nothing', join('dangling', 'x.md'), false],
   ])('resolvesInside: %s', (_name, candidate, expected) => {
