@@ -1,5 +1,5 @@
 import { promises as fs } from 'node:fs';
-import { basename, extname, join, relative } from 'node:path';
+import { extname } from 'node:path';
 
 const ALLOWED_IMAGE_EXTENSIONS = new Set([
   '.png',
@@ -30,7 +30,8 @@ export async function localRemove(
 ): Promise<{ success: boolean; error?: string }> {
   let stat;
   try {
-    stat = await fs.stat(fullPath);
+    // A link is removed as itself; what it points at is not touched.
+    stat = await fs.lstat(fullPath);
   } catch {
     return { success: false, error: `File not found: ${path}` };
   }
@@ -52,7 +53,7 @@ export async function localRemove(
     return { success: true };
   } catch (err: unknown) {
     const code = (err as NodeJS.ErrnoException).code;
-    if (code === 'EACCES' || code === 'EPERM') {
+    if ((code === 'EACCES' || code === 'EPERM') && !stat.isSymbolicLink()) {
       try {
         await fs.chmod(fullPath, 0o666);
         await fs.unlink(fullPath);
@@ -61,67 +62,6 @@ export async function localRemove(
         return { success: false, error: `Permission denied: ${path}` };
       }
     }
-    return { success: false, error: err instanceof Error ? err.message : String(err) };
-  }
-}
-
-export async function localSaveAttachment(
-  projectPath: string,
-  srcPath: string,
-  subdir?: string
-): Promise<{
-  success: boolean;
-  absPath?: string;
-  relPath?: string;
-  fileName?: string;
-  error?: string;
-}> {
-  const ALLOWED_ATTACHMENT_EXTENSIONS = new Set([
-    '.png',
-    '.jpg',
-    '.jpeg',
-    '.gif',
-    '.webp',
-    '.bmp',
-    '.svg',
-  ]);
-
-  try {
-    try {
-      await fs.access(srcPath);
-    } catch {
-      return { success: false, error: 'Source file not found' };
-    }
-
-    const ext = extname(srcPath).toLowerCase();
-    if (!ALLOWED_ATTACHMENT_EXTENSIONS.has(ext)) {
-      return { success: false, error: 'Unsupported attachment type' };
-    }
-
-    const destDir = join(projectPath, '.chord', subdir ?? 'attachments');
-    await fs.mkdir(destDir, { recursive: true });
-
-    const baseName = basename(srcPath);
-    let destName = baseName;
-    let counter = 1;
-    let destAbs = join(destDir, destName);
-
-    while (true) {
-      try {
-        await fs.access(destAbs);
-        const nameWithoutExt = basename(baseName, ext);
-        destName = `${nameWithoutExt}-${counter}${ext}`;
-        destAbs = join(destDir, destName);
-        counter++;
-      } catch {
-        break;
-      }
-    }
-
-    await fs.copyFile(srcPath, destAbs);
-    const relPath = relative(projectPath, destAbs);
-    return { success: true, absPath: destAbs, relPath, fileName: destName };
-  } catch (err: unknown) {
     return { success: false, error: err instanceof Error ? err.message : String(err) };
   }
 }

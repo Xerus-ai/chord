@@ -1,7 +1,7 @@
 import { statSync } from 'node:fs';
-import { relative } from 'node:path';
 import parcelWatcher from '@parcel/watcher';
 import type { FileWatchEvent } from '@shared/fs';
+import { relativeInside } from '@main/utils/path-containment';
 import type { FileWatcher } from '../types';
 
 const WATCH_IGNORED_NAMES = [
@@ -60,16 +60,14 @@ export function createLocalWatcher(
     flushTimer = setTimeout(flush, stabilityMs);
   };
 
-  const toRel = (absPath: string) => relative(projectPath, absPath).replace(/\\/g, '/');
-
   void parcelWatcher
     .subscribe(
       projectPath,
       (err, events) => {
         if (err) return;
         for (const e of events) {
-          const rel = toRel(e.path);
-          if (rel.startsWith('..')) continue;
+          const rel = relativeInside(projectPath, e.path)?.replace(/\\/g, '/');
+          if (rel === undefined) continue;
 
           let entryType: 'file' | 'directory' = 'file';
           if (e.type !== 'delete') {

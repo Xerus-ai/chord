@@ -1,6 +1,4 @@
 import type { ChildProcess } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
 import type {
   ClientConnection,
   McpServer,
@@ -12,7 +10,6 @@ import type { AcpPermissionRequest, AcpSessionUpdate } from '@shared/acp-types';
 import type { UsageInfo } from '@shared/events/agentOutputEvents';
 import { describeAcpSessionSupport } from '@main/core/session-import/acp-history';
 import { log } from '@main/lib/logger';
-import { resolveAgentReportedPath } from '@main/utils/agent-reported-path';
 import { mapAcpPromptUsage } from './acp-adapter';
 import type { AcpControlsReply } from './acp-session-controls';
 import { spawnAcpProcess, stopAcpProcess, type AcpProcess } from './spawn-acp-process';
@@ -33,7 +30,6 @@ export interface AcpSDKClientOptions {
   mcpServers?: (transport: { http: boolean }) => McpServer[];
   onSessionUpdate: (update: AcpSessionUpdate) => void;
   onPermissionRequest: (request: AcpPermissionRequest) => void;
-  onFileWrite?: (filePath: string) => void;
   onError: (error: Error) => void;
   onExit: (code: number | null) => void;
 }
@@ -129,43 +125,6 @@ export class AcpSDKClient {
             : { outcome: 'selected' as const, optionId: '' },
         };
       })
-      // The ACP twin of the claude-sdk PreToolUse hook: here Chord is the one
-      // that opens the file, so an agent that reports its workspace in MSYS
-      // form (`/tmp/repo/plan.md` for a repo under `%TEMP%`) would have Chord
-      // resolve the leading slash against the current drive and mirror the
-      // whole tree into `C:\tmp\...`. Translate before touching the disk.
-      .onRequest('fs/read_text_file', ({ params }) => {
-        const p = params as Record<string, unknown>;
-        const reported = (p.path ?? p.file_path ?? p.filePath) as string | undefined;
-        const filePath = reported ? resolveAgentReportedPath(reported, cwd) : undefined;
-        let content = '';
-        if (filePath) {
-          try {
-            content = readFileSync(filePath, 'utf-8');
-          } catch {
-            /* file not found */
-          }
-        }
-        return { content };
-      })
-      .onRequest('fs/write_text_file', ({ params }) => {
-        const p = params as Record<string, unknown>;
-        const reported = (p.path ?? p.file_path ?? p.filePath) as string | undefined;
-        const filePath = reported ? resolveAgentReportedPath(reported, cwd) : undefined;
-        const content = (p.content ?? '') as string;
-        if (filePath) {
-          try {
-            mkdirSync(dirname(filePath), { recursive: true });
-            writeFileSync(filePath, content, 'utf-8');
-          } catch (e) {
-            log.warn('AcpSDKClient: writeTextFile error', { error: String(e) });
-          }
-        }
-        if (filePath && this.options.onFileWrite) {
-          this.options.onFileWrite(filePath);
-        }
-        return {};
-      })
       .onNotification('session/update', ({ params }) => {
         if (this.replaying) return;
         const notification = params as Record<string, unknown>;
@@ -186,8 +145,9 @@ export class AcpSDKClient {
     });
 
     // ACP opens with `initialize`: it is where the agent says what it can do.
-    // The client advertises no fs or terminal capability — the agent keeps
-    // doing its own file IO, as it did before this handshake was sent.
+    // The client advertises no fs or terminal capability, and has no handler
+    // for either: the agent does its own file IO, and a file request it sends
+    // anyway is answered with JSON-RPC's method-not-found.
     const initialized = await connection.agent.request('initialize', {
       protocolVersion: PROTOCOL_VERSION,
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },

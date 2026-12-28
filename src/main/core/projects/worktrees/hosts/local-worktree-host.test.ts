@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FileSystemErrorCodes } from '@main/core/fs/types';
 import { removeDirSync } from '@main/lib/remove-dir-sync';
-import { isPathInsideRoot, LocalWorktreeHost } from './local-worktree-host';
+import { LocalWorktreeHost } from './local-worktree-host';
 
 describe('LocalWorktreeHost', () => {
   let repoDir: string;
@@ -76,6 +76,18 @@ describe('LocalWorktreeHost', () => {
     });
   });
 
+  it('does not copy through a link whose target is not there yet', async () => {
+    const host = await makeHost();
+    const src = path.join(repoDir, '.env');
+    fs.writeFileSync(src, 'SECRET=abc');
+    fs.symlinkSync(path.join(outsideDir, 'later'), path.join(worktreeDir, '.env'), 'junction');
+
+    await expect(host.copyFileAbsolute(src, path.join(worktreeDir, '.env'))).rejects.toMatchObject({
+      code: FileSystemErrorCodes.PATH_ESCAPE,
+    });
+    expect(fs.readdirSync(outsideDir)).toEqual([]);
+  });
+
   it('returns false/null for out-of-scope existence checks', async () => {
     const host = await makeHost();
     const outside = path.join(outsideDir, 'file.txt');
@@ -83,28 +95,5 @@ describe('LocalWorktreeHost', () => {
 
     await expect(host.existsAbsolute(outside)).resolves.toBe(false);
     await expect(host.statAbsolute(outside)).resolves.toBeNull();
-  });
-
-  it('matches Windows paths by drive-aware containment rules', () => {
-    expect(
-      isPathInsideRoot(String.raw`C:\repo\.env`, String.raw`C:\repo`, {
-        pathApi: path.win32,
-      })
-    ).toBe(true);
-    expect(
-      isPathInsideRoot(String.raw`C:\repo2\.env`, String.raw`C:\repo`, {
-        pathApi: path.win32,
-      })
-    ).toBe(false);
-    expect(
-      isPathInsideRoot(String.raw`D:\repo\.env`, String.raw`C:\repo`, {
-        pathApi: path.win32,
-      })
-    ).toBe(false);
-    expect(
-      isPathInsideRoot(String.raw`c:\repo\.env`, String.raw`C:\Repo`, {
-        pathApi: path.win32,
-      })
-    ).toBe(true);
   });
 });
