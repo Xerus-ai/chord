@@ -272,6 +272,18 @@ describe('updateServers', () => {
     });
   });
 
+  it('keeps non-object entries under the servers key of a TOML config', async () => {
+    const meta = tomlMeta();
+    await fs.mkdir(path.dirname(meta.configPath), { recursive: true });
+    await fs.writeFile(meta.configPath, '[mcp_servers]\nnote = "keep me"\n');
+
+    await updateServers(meta, addServer('s1', { command: 'npx' }));
+
+    const written = await fs.readFile(meta.configPath, 'utf-8');
+    expect(written).toContain('note = "keep me"');
+    expect((await readServers(meta)).s1.command).toBe('npx');
+  });
+
   it('writes nothing when the change is null', async () => {
     await updateServers(makeMeta(), () => null);
 
