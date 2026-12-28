@@ -1,8 +1,9 @@
 import { promises as fs, type Stats } from 'node:fs';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { glob } from 'glob';
 import type { FileWatchEvent } from '@shared/fs';
 import { log } from '@main/lib/logger';
+import { isPathInside, resolvesInside } from '@main/utils/path-containment';
 import {
   FileSystemError,
   FileSystemErrorCodes,
@@ -51,23 +52,39 @@ export class LocalFileSystem implements FileSystemProvider {
     }
   }
 
+  /** The file or folder `relPath` names, links followed: every read and write goes through here. */
   private resolvePath(relPath: string): string {
+    const fullPath = this.resolveLexically(relPath);
+    if (!resolvesInside(this.projectPath, fullPath)) {
+      throw new FileSystemError(
+        `Path leads outside the project through a link: ${relPath}`,
+        FileSystemErrorCodes.PATH_ESCAPE,
+        relPath
+      );
+    }
+    return fullPath;
+  }
+
+  /**
+   * The directory entry `relPath` names, a link standing for itself: a link
+   * that leads out of the project is still the project's to see and remove.
+   */
+  private resolveEntry(relPath: string): string {
+    const fullPath = this.resolveLexically(relPath);
+    if (fullPath !== this.projectPath) this.resolvePath(this.relPath(dirname(fullPath)));
+    return fullPath;
+  }
+
+  private resolveLexically(relPath: string): string {
     const normalizedRelPath = relPath.replace(/\\/g, '/').replace(/^\//, '');
     const fullPath = resolve(join(this.projectPath, normalizedRelPath));
-
-    const projectPathWithSep = this.projectPath.endsWith(sep)
-      ? this.projectPath
-      : this.projectPath + sep;
-    const fullPathWithSep = fullPath.endsWith(sep) ? fullPath : fullPath + sep;
-
-    if (!fullPathWithSep.startsWith(projectPathWithSep) && fullPath !== this.projectPath) {
+    if (!isPathInside(this.projectPath, fullPath)) {
       throw new FileSystemError(
         `Path traversal detected: ${relPath}`,
         FileSystemErrorCodes.PATH_ESCAPE,
         relPath
       );
     }
-
     return fullPath;
   }
 
@@ -250,7 +267,7 @@ export class LocalFileSystem implements FileSystemProvider {
 
   async exists(path: string): Promise<boolean> {
     try {
-      await fs.access(this.resolvePath(path));
+      await fs.lstat(this.resolveEntry(path));
       return true;
     } catch {
       return false;
@@ -275,7 +292,7 @@ export class LocalFileSystem implements FileSystemProvider {
     path: string,
     options?: { recursive?: boolean }
   ): Promise<{ success: boolean; error?: string }> {
-    return localRemove(this.resolvePath(path), path, options);
+    return localRemove(this.resolveEntry(path), path, options);
   }
 
   async saveAttachment(

@@ -30,7 +30,8 @@ export async function localRemove(
 ): Promise<{ success: boolean; error?: string }> {
   let stat;
   try {
-    stat = await fs.stat(fullPath);
+    // A link is removed as itself; what it points at is not touched.
+    stat = await fs.lstat(fullPath);
   } catch {
     return { success: false, error: `File not found: ${path}` };
   }
@@ -52,7 +53,7 @@ export async function localRemove(
     return { success: true };
   } catch (err: unknown) {
     const code = (err as NodeJS.ErrnoException).code;
-    if (code === 'EACCES' || code === 'EPERM') {
+    if ((code === 'EACCES' || code === 'EPERM') && !stat.isSymbolicLink()) {
       try {
         await fs.chmod(fullPath, 0o666);
         await fs.unlink(fullPath);
