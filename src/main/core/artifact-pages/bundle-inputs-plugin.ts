@@ -1,7 +1,7 @@
 import { realpathSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import type * as esbuild from 'esbuild';
-import { isPathInside, realRoot } from './path-containment';
+import { isPathInside, realRoots } from './path-containment';
 
 export interface BundleInputsCollector {
   plugin: esbuild.Plugin;
@@ -38,7 +38,7 @@ interface ResolvePassthrough {
  */
 export function createBundleInputsPlugin(allowedRoots: string[]): BundleInputsCollector {
   const inputs = new Set<string>();
-  const roots = allowedRoots.map(realRoot);
+  const roots = realRoots(allowedRoots);
   const plugin: esbuild.Plugin = {
     name: 'chord-bundle-inputs',
     setup(build) {

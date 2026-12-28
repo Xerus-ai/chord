@@ -1,20 +1,10 @@
-import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { removeDirSync } from '@main/lib/remove-dir-sync';
+import { shortNameOf } from './_testing/short-name-of';
 import { comparablePath } from './comparable-path';
-
-/** The 8.3 name Windows gives `folder` (`C:\\Users\\RUNNER~1`), as cmd.exe spells it. */
-function shortNameOf(folder: string): string {
-  const result = spawnSync('cmd.exe', ['/d', '/c', `for %I in ("${folder}") do @echo %~sI`], {
-    encoding: 'utf8',
-    windowsVerbatimArguments: true,
-  });
-  if (result.status !== 0) throw new Error(`cmd.exe: ${result.stderr}`);
-  return result.stdout.trim();
-}
 
 describe('comparablePath', () => {
   // git prints a worktree's long path whatever spelling it was added under. A registered

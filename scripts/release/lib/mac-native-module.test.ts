@@ -21,9 +21,9 @@ describe('macNativeModule', () => {
     // The name is the one the module builds, by its own build file.
     const targets = readFileSync(join(ROOT, 'node_modules', native.name, 'binding.gyp'), 'utf8');
     expect(targets).toContain(`'target_name': '${basename(native.path, '.node')}'`);
-    // An install that compiled the module has the same file. One that took a prebuild (Windows
-    // CI, which skips the rebuild) has no build folder to compare with.
-    if (existsSync(join(ROOT, 'node_modules', native.name, 'build'))) {
+    // An install that compiled the module has the same file. A Windows one may take the prebuild,
+    // which has other binaries (conpty) and never this one.
+    if (process.platform !== 'win32') {
       const installed = join(ROOT, 'node_modules', native.path.slice(unpacked.length + 1));
       expect(existsSync(installed)).toBe(true);
     }

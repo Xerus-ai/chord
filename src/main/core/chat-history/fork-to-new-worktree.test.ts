@@ -31,7 +31,9 @@ vi.mock('@main/db/client', async () => {
 });
 
 // The SDK reads CLAUDE_CONFIG_DIR once, at first use.
-const claudeConfigDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'chord-fork-wt-claude-')));
+const claudeConfigDir = realpathSync.native(
+  mkdtempSync(path.join(tmpdir(), 'chord-fork-wt-claude-'))
+);
 const previousConfigDir = process.env.CLAUDE_CONFIG_DIR;
 process.env.CLAUDE_CONFIG_DIR = claudeConfigDir;
 

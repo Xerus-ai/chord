@@ -10,6 +10,7 @@ import {
   removeGitFixture,
   type GitRemoteFixture,
 } from '@main/core/git/_testing/git-remote-fixture';
+import { githubConnectionService } from '@main/core/github/services/github-connection-service';
 import { appSettingsService } from '@main/core/settings/settings-service';
 import { workspaceRegistry } from '@main/core/workspaces/workspace-registry';
 import { db } from '@main/db/client';
@@ -62,6 +63,9 @@ let signedIn: Promise<void> | null = null;
 export async function createWorkItemTemplate(): Promise<string> {
   signedIn ??= signInTestAccount({ username: 'test-owner', email: 'owner@chord.test' });
   await signedIn;
+  // Lane fetches ask for the user's GitHub token: with none stored, that runs the machine's own
+  // `gh auth token` (over 20 s on a Windows runner) and stores whoever is logged in there.
+  await githubConnectionService.storeToken('test-github-token');
   return createGitRemoteTemplate();
 }
 

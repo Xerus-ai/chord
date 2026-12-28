@@ -12,30 +12,45 @@ function hashPath(value: string): number {
   return hash;
 }
 
-/**
- * `cwd` as the SDK names it (`Ps`): the folder's real path, so one folder has one project
- * directory whatever link or Windows short name (`RUNNER~1`) it is reached by. A folder that is
- * gone keeps the spelling given, there as here.
- */
-function realCwd(cwd: string): string {
+/** `cwd` through `resolve`, composed on macOS; a folder that is gone keeps its spelling (SDK `Ps`). */
+function resolvedCwd(cwd: string, resolve: (path: string) => string): string {
+  let resolved = cwd;
   try {
-    return realpathSync.native(cwd);
+    resolved = resolve(cwd);
   } catch {
-    return cwd;
+    // Gone: Claude names it as given too.
   }
+  return process.platform === 'darwin' ? resolved.normalize('NFC') : resolved;
 }
 
 /**
- * The project directory Claude keeps `cwd`'s transcripts in — the SDK 0.3.265
+ * `cwd` as the CLI names the folder it runs in: links followed, a Windows short name
+ * (`RUNNER~1`) or `subst` drive kept.
+ */
+function cliCwd(cwd: string): string {
+  return resolvedCwd(cwd, realpathSync);
+}
+
+/** `cwd` as the SDK's session functions name it: also the long name and the drive's target. */
+function sdkCwd(cwd: string): string {
+  return resolvedCwd(cwd, realpathSync.native);
+}
+
+/**
+ * The project directory name of a path, spelled as given — the SDK 0.3.265
  * rule (`rm`): every character outside [A-Za-z0-9] becomes '-'
  * (`D:\Kami` -> `D--Kami`), and an encoding past 200 characters keeps its
  * first 200 plus `-<base36 hash of cwd>`.
  */
-export function encodeClaudeProjectDir(folder: string): string {
-  const cwd = realCwd(folder);
+function encodeProjectPath(cwd: string): string {
   const encoded = cwd.replace(/[^A-Za-z0-9]/g, '-');
   if (encoded.length <= MAX_ENCODED_LENGTH) return encoded;
   return `${encoded.slice(0, MAX_ENCODED_LENGTH)}-${Math.abs(hashPath(cwd)).toString(36)}`;
+}
+
+/** The project directory the CLI, run in `cwd`, keeps its transcripts in and resumes from. */
+export function encodeClaudeProjectDir(cwd: string): string {
+  return encodeProjectPath(cliCwd(cwd));
 }
 
 export function claudeConfigDir(): string {
@@ -44,14 +59,18 @@ export function claudeConfigDir(): string {
 }
 
 /**
- * Directories that can hold `cwd`'s transcripts: the SDK's own name, and for a
- * long path every directory sharing its 200-character prefix — the CLI runs
+ * Directories that can hold `cwd`'s transcripts: the CLI's name for it, the
+ * SDK's (a fork it wrote), and the spelling given. For a long path, every directory sharing its 200-character prefix — the CLI runs
  * under Bun and hashes the tail with `Bun.hash`, so the SDK looks them up by
  * prefix too (`sdk.mjs` `ir`). Case-insensitive on Windows, as there.
  */
 function candidateProjectDirs(cwd: string): string[] {
+  const names = new Set([cliCwd(cwd), sdkCwd(cwd), cwd].map(encodeProjectPath));
+  return [...names].flatMap(projectDirsNamed);
+}
+
+function projectDirsNamed(exact: string): string[] {
   const projects = join(claudeConfigDir(), 'projects');
-  const exact = encodeClaudeProjectDir(cwd);
   const dirs = [join(projects, exact)];
   if (exact.length <= MAX_ENCODED_LENGTH || !existsSync(projects)) return dirs;
   const fold = (name: string) => (process.platform === 'win32' ? name.toLowerCase() : name);

@@ -5,7 +5,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 
 // The SDK reads CLAUDE_CONFIG_DIR once, at its first use, so the folder is set
 // before anything imports it.
-const claudeConfigDir = realpathSync(mkdtempSync(join(tmpdir(), 'chord-fork-claude-')));
+const claudeConfigDir = realpathSync.native(mkdtempSync(join(tmpdir(), 'chord-fork-claude-')));
 const previousConfigDir = process.env.CLAUDE_CONFIG_DIR;
 process.env.CLAUDE_CONFIG_DIR = claudeConfigDir;
 
@@ -25,7 +25,7 @@ afterAll(() => {
 
 describe('forkClaudeConversation (real Agent SDK, recorded transcript)', () => {
   it('forks at the turn: the fork keeps turn 1 only, and the original keeps both', async () => {
-    const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'chord-fork-cwd-')));
+    const cwd = realpathSync.native(mkdtempSync(join(tmpdir(), 'chord-fork-cwd-')));
     const source = seedClaudeTranscript(claudeConfigDir, cwd);
 
     const { sessionId: forkId, forkedRefs } = await forkClaudeConversation({
@@ -52,7 +52,7 @@ describe('forkClaudeConversation (real Agent SDK, recorded transcript)', () => {
   });
 
   it('fails when the history ref is not in the conversation', async () => {
-    const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'chord-fork-cwd-')));
+    const cwd = realpathSync.native(mkdtempSync(join(tmpdir(), 'chord-fork-cwd-')));
     seedClaudeTranscript(claudeConfigDir, cwd);
 
     await expect(

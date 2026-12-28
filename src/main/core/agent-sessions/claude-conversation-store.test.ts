@@ -1,7 +1,8 @@
 import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { dirname, join } from 'node:path';
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { shortNameOf } from '@main/core/utils/_testing/short-name-of';
 import { removeDirSync } from '@main/lib/remove-dir-sync';
 import {
   encodeClaudeProjectDir,
@@ -74,21 +75,57 @@ describe('resolveClaudeResumeId', () => {
 });
 
 describe('a lane reached by another spelling of its folder', () => {
-  // The SDK names the project directory after the folder's real path, so a lane under a link or
-  // a Windows short name (`RUNNER~1`) has its transcripts there.
-  it('finds the conversation kept under the real path', () => {
-    const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'claude-lane-')));
-    const lane = join(root, 'lane');
-    const linked = join(root, 'linked');
+  const session = '44444444-4444-4444-8444-444444444444';
+  let root: string;
+  let lane: string;
+  let linked: string;
+
+  beforeEach(() => {
+    root = realpathSync.native(mkdtempSync(join(tmpdir(), 'claude-lane-')));
+    lane = join(root, 'lane');
+    linked = join(root, 'linked');
     mkdirSync(lane);
     symlinkSync(lane, linked, 'junction');
-    const session = '44444444-4444-4444-8444-444444444444';
-    const dir = join(configDir, 'projects', lane.replace(/[^A-Za-z0-9]/g, '-'));
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, `${session}.jsonl`), '{}\n');
+  });
 
-    expect(resolveClaudeResumeId(linked, true, session)).toBe(session);
-    removeDirSync(root);
+  afterEach(() => removeDirSync(root));
+
+  /** Writes a transcript in the project directory named after `spelling`; returns its path. */
+  function keepUnder(spelling: string): string {
+    const dir = join(configDir, 'projects', spelling.replace(/[^A-Za-z0-9]/g, '-'));
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, `${session}.jsonl`);
+    writeFileSync(file, '{}\n');
+    return file;
+  }
+
+  it('finds the conversation kept under the real path, where Claude writes', () => {
+    const file = keepUnder(lane);
+    expect(resolveClaudeTranscriptPath(linked, session)).toBe(file);
+  });
+
+  // Claude Code keeps a Windows short name or a `subst` drive as spelled, and earlier forks were
+  // moved to the spelled path: missing one starts a fresh conversation, or retires the chat.
+  it('finds the conversation kept under the path as spelled', () => {
+    const file = keepUnder(linked);
+    expect(resolveClaudeTranscriptPath(linked, session)).toBe(file);
+  });
+
+  it('names the directory Claude runs from: the link followed', () => {
+    expect(encodeClaudeProjectDir(linked)).toBe(lane.replace(/[^A-Za-z0-9]/g, '-'));
+  });
+
+  it.runIf(process.platform === 'win32')('finds both spellings of a Windows short name', () => {
+    const folder = join(root, 'a lane with a long name');
+    mkdirSync(folder);
+    const short = shortNameOf(folder);
+    expect(short).toContain('~');
+    const spelled = keepUnder(short);
+    expect(resolveClaudeTranscriptPath(short, session)).toBe(spelled);
+    expect(encodeClaudeProjectDir(short)).toBe(short.replace(/[^A-Za-z0-9]/g, '-'));
+    removeDirSync(dirname(spelled));
+    const long = keepUnder(realpathSync.native(short));
+    expect(resolveClaudeTranscriptPath(short, session)).toBe(long);
   });
 });
 

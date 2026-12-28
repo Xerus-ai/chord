@@ -23,16 +23,22 @@ export function isPathInside(root: string, candidate: string): boolean {
 }
 
 /**
- * `root` as the disk names it, for `isPathInside` against real paths. A root that is gone (a
- * repository's folder was moved) holds no file, so it keeps its spelling and matches none.
+ * `roots` as the disk names them, for `isPathInside` against real paths. A root spelled inside
+ * another adds nothing and is dropped: resolved, a folder the repository links elsewhere would
+ * otherwise become a root of its own. One that cannot be resolved (moved, or on a disconnected
+ * drive) contains nothing.
  */
-export function realRoot(root: string): string {
-  try {
-    return realpathSync.native(root);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return root;
-    throw error;
-  }
+export function realRoots(roots: string[]): string[] {
+  const outermost = roots.filter(
+    (root) => !roots.some((other) => isPathInside(other, root) && !isPathInside(root, other))
+  );
+  return outermost.flatMap((root) => {
+    try {
+      return [realpathSync.native(root)];
+    } catch {
+      return [];
+    }
+  });
 }
 
 /**

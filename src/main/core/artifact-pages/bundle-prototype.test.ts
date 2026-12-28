@@ -124,17 +124,58 @@ export default function Old() { return <b>{label(9)}</b>; }`,
   it('bundles a repository registered under another spelling of its folder', async () => {
     const linked = join(root, 'linked');
     symlinkSync(repo, linked, 'junction');
-    for (const source of [undefined, 'export default function Old() { return <b>old</b>; }']) {
-      const { code } = await bundlePrototype({
-        entryPath: join(linked, 'stamped.tsx'),
-        allowedRoots: [linked],
-        source,
-      });
-      expect(code).toMatch(/fileName:\s*"stamped\.tsx"/);
-    }
+    const page = { entryPath: join(linked, 'stamped.tsx'), allowedRoots: [linked] };
+    const onDisk = await bundlePrototype(page);
+    expect(onDisk.code).toMatch(/fileName:\s*"stamped\.tsx"/);
+    // The stored version is what renders, not the file it was made from.
+    const stored = await bundlePrototype({
+      ...page,
+      source: 'export default function Old() { return <b>stored version</b>; }',
+    });
+    expect(stored.code).toMatch(/fileName:\s*"stamped\.tsx"/);
+    expect(stored.code).toContain('stored version');
+    expect(stored.inputs).toEqual([]);
     await expect(
       bundlePrototype({ entryPath: join(linked, 'leaky.tsx'), allowedRoots: [linked] })
     ).rejects.toThrow(/outside the work item repository/);
+  });
+
+  // A page's roots are its repository and its own folder (page-source-registry.ts). A folder the
+  // repository links to somewhere else must not become a root by holding the page.
+  it('refuses a sibling reached through a folder the repository links outside itself', async () => {
+    const home = join(root, 'home');
+    mkdirSync(home);
+    writeFileSync(join(home, 'cred.json'), '{"secret":"do not inline"}');
+    symlinkSync(home, join(repo, 'pages'), 'junction');
+    writeFileSync(
+      join(repo, 'pages', 'page.tsx'),
+      `import cred from './cred.json';\nexport default function P() { return <b>{cred.secret}</b>; }\n`
+    );
+    await expect(
+      bundlePrototype({
+        entryPath: join(repo, 'pages', 'page.tsx'),
+        allowedRoots: [repo, join(repo, 'pages')],
+      })
+    ).rejects.toThrow(/outside the work item repository/);
+  });
+
+  it('bundles a page whose other root cannot be read', async () => {
+    const { code } = await bundlePrototype({
+      entryPath: join(repo, 'stamped.tsx'),
+      allowedRoots: [repo, join(repo, 'counter.tsx', 'not-a-folder')],
+    });
+    expect(code).toMatch(/fileName:\s*"stamped\.tsx"/);
+    const elsewhere = join(root, 'elsewhere');
+    mkdirSync(elsewhere);
+    writeFileSync(
+      join(elsewhere, 'alone.tsx'),
+      'export default function A() { return <b>alone</b>; }'
+    );
+    const alone = await bundlePrototype({
+      entryPath: join(elsewhere, 'alone.tsx'),
+      allowedRoots: [join(root, 'unplugged'), elsewhere],
+    });
+    expect(alone.code).toContain('alone');
   });
 
   it('stamps a stored source with the entry file’s path too', async () => {
