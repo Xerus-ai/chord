@@ -126,6 +126,20 @@ describe('a stop that lands while the agent launches', () => {
     expect(isProcessRunning(restarted)).toBe(false);
   });
 
+  it('runs a start asked for before the launch ended, once the stop is done', async () => {
+    const { agent, start } = await addChat('waits');
+    const launching = start(ACP_TEST_PROMPTS.runUntilCancelled);
+    const stopped = stopSession('waits');
+
+    await start('hello');
+    await Promise.all([launching, stopped]);
+
+    await vi.waitFor(() =>
+      expect(receivedPrompts(agent)).toEqual([ACP_TEST_PROMPTS.runUntilCancelled, 'hello'])
+    );
+    expect(sendInput('waits', 'still there?')).toBe(true);
+  });
+
   it('cancels a start that was waiting for it when the user stops again', async () => {
     const { agent, start } = await addChat('cancels');
     const launching = start(ACP_TEST_PROMPTS.outliveClose);
