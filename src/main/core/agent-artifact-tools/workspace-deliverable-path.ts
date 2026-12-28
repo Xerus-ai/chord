@@ -22,10 +22,12 @@ export function isWorkspaceDeliverablePath(filePath: string, cwd: string): boole
 }
 
 function isDeliverableIn(cwd: string, filePath: string): boolean {
-  return !isAgentMachinery(filePath) && Boolean(relativeInside(cwd, filePath));
+  const relative = relativeInside(cwd, filePath);
+  return relative !== null && relative !== '' && !isAgentMachinery(relative);
 }
 
-function isAgentMachinery(filePath: string): boolean {
-  const normalized = `/${filePath.replace(/\\/g, '/').toLowerCase()}/`;
+/** Judged below the workspace: a Claude worktree itself sits under `.claude/worktrees`. */
+function isAgentMachinery(relativePath: string): boolean {
+  const normalized = `/${relativePath.replace(/\\/g, '/').toLowerCase()}/`;
   return normalized.includes('/.claude/') || normalized.includes('/.chord/plans/');
 }

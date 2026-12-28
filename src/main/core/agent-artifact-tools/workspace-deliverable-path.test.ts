@@ -22,6 +22,13 @@ describe('isWorkspaceDeliverablePath', () => {
     expect(isWorkspaceDeliverablePath(join(cwd, '.Chord', 'Plans', 'plan.md'), cwd)).toBe(false);
   });
 
+  it('takes files of a workspace that itself sits under .claude, as Claude worktrees do', () => {
+    const worktree = join(cwd, '.claude', 'worktrees', 'lane');
+    mkdirSync(worktree, { recursive: true });
+    expect(isWorkspaceDeliverablePath(join(worktree, 'notes.md'), worktree)).toBe(true);
+    expect(isWorkspaceDeliverablePath(join(worktree, '.claude', 'a.md'), worktree)).toBe(false);
+  });
+
   it('judges a linked folder by where it leads', () => {
     mkdirSync(join(root, 'elsewhere'));
     mkdirSync(join(cwd, 'docs'));
