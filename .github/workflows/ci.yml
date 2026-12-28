@@ -156,6 +156,9 @@ jobs:
         run: |
           git config --global user.name "chord-ci"
           git config --global user.email "ci@chord.invalid"
+      # The browser project's suites cover renderer code; without Chromium its mutants read as untested.
+      - name: Chromium for the vitest browser project
+        run: pnpm exec playwright install --with-deps chromium
       - name: Mutants of the changed lines
         env:
           BASE: ${{ github.event.pull_request.base.sha }}

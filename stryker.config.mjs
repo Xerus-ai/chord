@@ -9,7 +9,7 @@
 /** @type {import('@stryker-mutator/api/core').PartialStrykerOptions} */
 export default {
   testRunner: 'vitest',
-  // Only the projects CI's node job runs: node-codex and browser need tools the mutation job lacks.
+  // Without node-codex and deploy-db, which need tools the mutation job lacks (vitest.mutation.config.ts).
   vitest: { configFile: 'vitest.mutation.config.ts', related: true },
   coverageAnalysis: 'perTest',
   // One runner: the app's suites hold fixed ports (the browser stand-in at 63410, the lane-run
