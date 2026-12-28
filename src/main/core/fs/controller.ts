@@ -4,6 +4,7 @@ import { createRPCController } from '@shared/ipc/rpc';
 import { err, ok } from '@shared/result';
 import { events } from '@main/lib/events';
 import { resolveWorkspace } from '../projects/utils';
+import { filesArgSchemas } from './controller-args';
 import {
   FileSystemErrorCodes,
   type FileWatcher,
@@ -19,7 +20,7 @@ const watcherRegistry = new Map<string, FileWatcher>();
 // Paths are forwarded to update() for SSH compatibility; local ignores them.
 const watcherLabeledPaths = new Map<string, Map<string, string[]>>();
 
-export const filesController = createRPCController({
+const handlers = {
   listFiles: async (
     projectId: string,
     workspaceId: string,
@@ -219,4 +220,6 @@ export const filesController = createRPCController({
     }
     return ok({});
   },
-});
+};
+
+export const filesController = createRPCController(handlers, filesArgSchemas);
