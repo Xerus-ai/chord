@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
+import { z } from 'zod';
 import { createRPCController } from '@shared/ipc/rpc';
 import { err, ok } from '@shared/result';
 import { db } from '@main/db/client';
 import { workItemTickets } from '@main/db/schema-work-items';
 
-export const workItemTicketsController = createRPCController({
+const handlers = {
   getTickets: async (workItemId: string) => {
     const rows = await db
       .select()
@@ -49,4 +50,17 @@ export const workItemTicketsController = createRPCController({
     await db.delete(workItemTickets).where(eq(workItemTickets.id, id));
     return ok();
   },
+};
+
+export const workItemTicketsController = createRPCController(handlers, {
+  getTickets: z.tuple([z.string()]),
+  addTicket: z.tuple([
+    z.strictObject({
+      workItemId: z.string(),
+      ticketId: z.string(),
+      ticketUrl: z.string().optional(),
+      ticketProvider: z.string(),
+    }),
+  ]),
+  removeTicket: z.tuple([z.string()]),
 });

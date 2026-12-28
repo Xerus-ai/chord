@@ -43,7 +43,7 @@ function installTestMain(): TestMain {
   const invocations: { channel: string; args: unknown[] }[] = [];
   const ipcMain = {
     handle: (channel: string, handler: Handler) => handlers.set(channel, handler),
-  } as unknown as IpcMain;
+  } as Pick<IpcMain, 'handle'>;
 
   const electronAPI: Window['electronAPI'] = {
     invoke: async (channel, ...args) => {
@@ -73,7 +73,8 @@ function installTestMain(): TestMain {
   return {
     serve: (router) => {
       handlers.clear();
-      registerRPCRouter(router, ipcMain);
+      // The suite's own renderer is the only caller.
+      registerRPCRouter(router, ipcMain, () => {});
     },
     send: (channel, data) => {
       for (const cb of listeners.get(channel) ?? []) cb(structuredClone(data));

@@ -1,4 +1,5 @@
 import { createRPCController } from '@shared/ipc/rpc';
+import { projectArgSchemas } from './controller-args';
 import {
   createLocalProject,
   createSshProject,
@@ -13,7 +14,7 @@ import { openProject } from './operations/openProject';
 import { updateProjectConnection } from './operations/updateProjectConnection';
 import { updateProjectSettings } from './operations/updateProjectSettings';
 
-export const projectController = createRPCController({
+const handlers = {
   createLocalProject,
   createSshProject,
   getLocalProjectPathStatus,
@@ -27,4 +28,6 @@ export const projectController = createRPCController({
   updateProjectConnection,
   getProjectBootstrapStatus,
   openProject,
-});
+};
+
+export const projectController = createRPCController(handlers, projectArgSchemas);

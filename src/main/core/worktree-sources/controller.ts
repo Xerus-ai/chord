@@ -1,3 +1,5 @@
+import { z } from 'zod';
+import { AGENT_PROVIDER_IDS } from '@shared/agent-provider-registry';
 import { createRPCController } from '@shared/ipc/rpc';
 import { ok } from '@shared/result';
 import type { AdoptWorktreeSession } from '@shared/worktree-sources';
@@ -35,7 +37,7 @@ async function acquireLaneWorkspace(laneId: string): Promise<void> {
   }
 }
 
-export const worktreeSourcesController = createRPCController({
+const handlers = {
   /** Every registered repository's checkouts Chord did not make, for the left rail. */
   list: async () => ok(await listAllRepoWorktreeSources()),
 
@@ -68,4 +70,21 @@ export const worktreeSourcesController = createRPCController({
   /** "Hide for this repo": no "Review N worktrees" line for this repository. */
   hideReview: async (repoId: string) =>
     ok(updateJustMeSettings(repoId, { hideWorktreeReview: true })),
+};
+
+export const worktreeSourcesController = createRPCController(handlers, {
+  list: z.tuple([]),
+  listFolderSessions: z.tuple([z.string()]),
+  adopt: z.tuple([
+    z.strictObject({
+      repoId: z.string(),
+      path: z.string(),
+      name: z.string(),
+      sessions: z.array(
+        z.strictObject({ providerId: z.enum(AGENT_PROVIDER_IDS), providerSessionId: z.string() })
+      ),
+    }),
+  ]),
+  pointLaneAtFolder: z.tuple([z.strictObject({ laneId: z.string(), path: z.string() })]),
+  hideReview: z.tuple([z.string()]),
 });
