@@ -284,11 +284,9 @@ export class AcpSDKClient {
    */
   async cancel(): Promise<void> {
     if (!this.agent || !this.sessionId) throw new Error('ACP session not started');
-    try {
-      await this.agent.notify('session/cancel', { sessionId: this.sessionId });
-    } finally {
-      this.permissions.withdrawAll();
-    }
+    const sent = this.agent.notify('session/cancel', { sessionId: this.sessionId });
+    this.permissions.withdrawAll();
+    await sent;
   }
 
   /**

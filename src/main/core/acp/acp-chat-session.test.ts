@@ -10,7 +10,9 @@ import {
   ACP_TEST_AGENT_MODELS,
   ACP_TEST_AGENT_MODES,
   ACP_TEST_PROMPTS,
+  isProcessRunning,
   readAcpTestAgentLog,
+  readAcpTestAgentPids,
   type AcpTestAgent,
 } from './_testing/acp-test-agent';
 
@@ -112,7 +114,7 @@ describe('an ACP chat', () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(receivedPrompts(agent)).toEqual([ACP_TEST_PROMPTS.runUntilCancelled]);
 
-    expect(await acpController.cancelSession(WORK_ITEM_ID)).toMatchObject({ success: true });
+    expect(await acpController.cancelSession('queues')).toMatchObject({ success: true });
     await vi.waitFor(() =>
       expect(finishedTurns('queues')).toEqual([['working'], ['answer to next']])
     );
@@ -128,6 +130,19 @@ describe('an ACP chat', () => {
     await stopSession('stopped');
     expect(sendInput('stopped', 'too late')).toBe(false);
     expect(finishedTurns('stopped')).toEqual([['answer to hello'], []]);
+  });
+
+  it('stops an agent that no longer reads its input', async () => {
+    const agent = await startChat('deaf', ACP_TEST_PROMPTS.stopReading);
+    await vi.waitFor(() => expect(receivedPrompts(agent)).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    // More than the pipe holds, so this write, and every one behind it, never completes.
+    sendInput('deaf', 'x'.repeat(4_000_000));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    await stopSession('deaf');
+
+    expect(isProcessRunning(readAcpTestAgentPids(agent).agent)).toBe(false);
   });
 
   it('ends the turn with an error when the agent dies in it', async () => {

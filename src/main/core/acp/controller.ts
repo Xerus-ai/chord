@@ -1,16 +1,11 @@
 import type { AgentQuestionAnswers } from '@shared/agent-questions';
 import { createRPCController } from '@shared/ipc/rpc';
 import { err, ok } from '@shared/result';
-import type { ChatSessionHandle } from '@main/core/agent-sessions/chat-handle';
 import { respondToWorkItemPermission } from '@main/core/agent-sessions/respond-to-permission';
 import { respondToWorkItemPlan } from '@main/core/agent-sessions/respond-to-plan';
 import { respondToWorkItemQuestion } from '@main/core/agent-sessions/respond-to-question';
 import { updateArtifactStatus } from '@main/core/artifacts/updateArtifactStatus';
-import { getActiveSessions } from '@main/core/work-items/active-sessions';
-
-function findChatHandles(workItemId: string): ChatSessionHandle[] {
-  return getActiveSessions(workItemId).flatMap((session) => session.chatHandle ?? []);
-}
+import { getActiveSession, getActiveSessions } from '@main/core/work-items/active-sessions';
 
 export const acpController = createRPCController({
   // The owner-click half of the shared answer path (respond-to-permission.ts)
@@ -42,13 +37,13 @@ export const acpController = createRPCController({
     return err({ type: 'no_session' as const });
   },
 
-  /** Ends the running turn of every live agent on the work item. */
-  cancelSession: async (workItemId: string) => {
-    const handles = findChatHandles(workItemId);
-    if (handles.length === 0) return err({ type: 'no_session' as const });
+  /** Ends the running turn of one chat session; its siblings keep working. */
+  cancelSession: async (sessionId: string) => {
+    const handle = getActiveSession(sessionId)?.chatHandle;
+    if (!handle) return err({ type: 'no_session' as const });
 
     try {
-      await Promise.all(handles.map((handle) => handle.interrupt()));
+      await handle.interrupt();
       return ok();
     } catch (e) {
       return err({ type: 'failed' as const, message: String((e as Error)?.message || e) });
@@ -82,6 +77,6 @@ export const acpController = createRPCController({
   },
 
   getSessionStatus: (workItemId: string) => {
-    return ok({ active: findChatHandles(workItemId).length > 0 });
+    return ok({ active: getActiveSessions(workItemId).some((session) => session.chatHandle) });
   },
 });

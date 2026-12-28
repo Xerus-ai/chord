@@ -32,6 +32,8 @@ export const ACP_TEST_PROMPTS = {
   runUntilCancelled: 'run until cancelled',
   /** Starts answering, then the turn fails with a JSON-RPC error. */
   fail: 'fail',
+  /** Ends the turn, then never reads its input again. */
+  stopReading: 'stop reading',
   /** Exits with code 1 in the middle of the turn. */
   crash: 'crash',
 } as const;
@@ -160,6 +162,10 @@ export function writeAcpTestAgent(
       '    helper.kill();',
       "    say('about to crash');",
       '    setTimeout(() => process.exit(1), 50);',
+      '  } else if (text === prompts.stopReading) {',
+      '    helper.kill();',
+      "    endTurn(id, 'end_turn');",
+      '    setTimeout(() => { while (true) {} }, 20);',
       '  } else if (text === prompts.runUntilCancelled) {',
       "    say('working');",
       '    runningTurn = id;',
