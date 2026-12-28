@@ -107,6 +107,8 @@ function parsePorcelainStatuses(stdout: string): Map<string, CloudGitFileStatus>
     if (entry.length < 4) continue;
     const xy = entry.slice(0, 2);
     const path = entry.slice(3);
+    // A nested repository, named as its folder: none of its files are this checkout's.
+    if (path.endsWith('/')) continue;
     if (xy === '??' || xy.includes('A')) statuses.set(path, 'added');
     else if (xy.includes('D')) statuses.set(path, 'deleted');
     else statuses.set(path, 'modified');

@@ -82,8 +82,10 @@ export async function countFileAddedLines(absolutePath: string): Promise<number>
  * reports for it once added, binaries as 0. `git diff` never sees untracked
  * files, so without this a new file read as +0 in the Changes tab and an item
  * whose only change was new files showed no +/− in the sidebar
- * (devstation-ui4). A file deleted between the listing and its read is no
- * longer a change and is left out; any other failure throws.
+ * (devstation-ui4). A nested repository has no files of this checkout and is
+ * left out, as `StatusParser` leaves it out. A file deleted between the
+ * listing and its read is no longer a change and is left out; any other
+ * failure throws.
  */
 export async function readUntrackedLineCounts(repoPath: string): Promise<UntrackedLineCount[]> {
   const { stdout } = await execFileAsync(
@@ -91,7 +93,8 @@ export async function readUntrackedLineCounts(repoPath: string): Promise<Untrack
     ['ls-files', '--others', '--exclude-standard', '-z'],
     { cwd: repoPath, timeout: GIT_TIMEOUT_MS, maxBuffer: LIST_MAX_BUFFER }
   );
-  const names = stdout.split('\0').filter(Boolean);
+  // Git lists a nested repository as its folder, `dir/`, and never the files in it.
+  const names = stdout.split('\0').filter((name) => name !== '' && !name.endsWith('/'));
 
   const counts = await Promise.all(
     names.map(async (name): Promise<UntrackedLineCount | null> => {
