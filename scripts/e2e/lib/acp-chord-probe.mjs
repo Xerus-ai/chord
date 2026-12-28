@@ -105,8 +105,11 @@ export async function probeAcpChordTools({ cwd, serverFor, timeoutMs = 240_000 }
       ),
     ]);
   } finally {
-    await client.stop();
-    cleanup();
+    try {
+      await client.stop();
+    } finally {
+      cleanup();
+    }
   }
 
   const calls = [...toolCalls.values()];

@@ -219,8 +219,10 @@ export async function deliverToDefaultSession(
         if (!isSlashCommand) digest.commit();
         return;
       }
-      // Being stopped, as in `deliverToTargetSession`: resumed once it is gone.
-      await sessionService.stopSession(nowActive.sessionId);
+      // Being stopped, as in `deliverToTargetSession`: resumed once it is gone,
+      // and once a Reset that stopped it has put the conversation back.
+      const { sessionId } = nowActive;
+      await runExclusivePerSession(sessionId, () => sessionService.stopSession(sessionId));
     }
 
     const enrichedPrompt = isSlashCommand
