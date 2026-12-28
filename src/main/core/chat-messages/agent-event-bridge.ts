@@ -177,7 +177,7 @@ export class AgentEventBridge {
   }
 
   /**
-   * The answer path's tap (acp/respond-to-permission.ts): flips the pinned
+   * The answer path's tap (agent-sessions/respond-to-permission.ts): flips the pinned
    * permission card to resolved the moment the request is answered — by
    * ANYONE — instead of leaving live buttons until the turn completes.
    */

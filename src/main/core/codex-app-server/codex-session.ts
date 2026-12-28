@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   resolvePermissionMode,
   type AgentControlCatalog,
@@ -160,8 +161,9 @@ class CodexSession implements ChatSessionHandle {
     void this.startTurn(text);
   }
 
-  async applySelection(selection: CatalogSelection): Promise<void> {
-    this.selection = selection;
+  async applySelection(resolve: () => Promise<CatalogSelection>): Promise<CatalogSelection> {
+    this.selection = await resolve();
+    return this.selection;
   }
 
   /** The mode is read from `opts.permissionMode` as each turn starts. */
@@ -269,7 +271,9 @@ class CodexSession implements ChatSessionHandle {
   }
 
   private handleServerRequest(id: number | string, method: string, params: unknown): void {
-    const requestId = String(id);
+    // Chord's own id: Codex counts its requests from 0 in every process, and a
+    // published request is known by this id across all sessions.
+    const requestId = randomUUID();
     if (method === USER_INPUT_METHOD) {
       const questions = toCodexQuestions(params as ToolRequestUserInputParams);
       this.questions.set(requestId, { id, questions });

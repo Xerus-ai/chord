@@ -35,6 +35,18 @@ export class WorktreeArchivedError extends Error {
   }
 }
 
+/**
+ * The chat is registered but takes no input: it is being stopped. The sender is
+ * told rather than the chat restarted, because whoever stops it may be about to
+ * reset its conversation or remove its folder.
+ */
+export class ChatStoppingError extends Error {
+  constructor() {
+    super('This chat is still stopping. Your message was saved — send it again in a moment.');
+    this.name = 'ChatStoppingError';
+  }
+}
+
 /** The session lifecycle, the live-session registry and task env, loaded lazily (import cycle). */
 export type SessionServiceModule = typeof SessionService &
   typeof ActiveSessions &
@@ -133,7 +145,8 @@ export async function deliverToTargetSession(
         targetRow.id,
         isSlashCommand ? content : digest.wrap(content)
       );
-      if (sent && !isSlashCommand) digest.commit();
+      if (!sent) throw new ChatStoppingError();
+      if (!isSlashCommand) digest.commit();
       return;
     }
 
@@ -203,16 +216,15 @@ export async function deliverToDefaultSession(
         nowActive.sessionId,
         isSlashCommand ? content : digest.wrap(content)
       );
-      if (delivered) {
-        await noteMessageDelivered({
-          workItemId,
-          messageId,
-          sessionId: nowActive.sessionId,
-          content,
-          isSlashCommand,
-        });
-      }
-      if (delivered && !isSlashCommand) digest.commit();
+      if (!delivered) throw new ChatStoppingError();
+      await noteMessageDelivered({
+        workItemId,
+        messageId,
+        sessionId: nowActive.sessionId,
+        content,
+        isSlashCommand,
+      });
+      if (!isSlashCommand) digest.commit();
       return;
     }
 
