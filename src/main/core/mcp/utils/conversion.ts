@@ -52,7 +52,8 @@ const MODELLED_FIELDS = new Set(['command', 'args', 'url', 'httpUrl', 'headers',
 /**
  * The agents' own fields that mean the same on either transport, the ones a server keeps when its
  * transport changes. Any other field may belong to the old transport, and Codex refuses its whole
- * config over one HTTP field on a stdio server.
+ * config over one HTTP field on a stdio server. Gemini's `trust` was given to the old server, so it
+ * goes too.
  */
 const SHARED_FIELDS = new Set([
   'enabled',
@@ -62,6 +63,8 @@ const SHARED_FIELDS = new Set([
   'startup_timeout_ms',
   'startup_timeout_sec',
   'tool_timeout_sec',
+  'default_tools_approval_mode',
+  'omit_tools_from',
   'tools',
   'enabled_tools',
   'disabled_tools',
