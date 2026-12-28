@@ -117,12 +117,12 @@ export class McpService {
               `edit ${meta.configPath} yourself`
           );
         }
-        const stored = storedServer(meta, servers, server.name);
-        const entry = stored
+        const storedTransport = storedServer(meta, servers, server.name)?.transport;
+        const entry = storedTransport
           ? keepUnmodelledFields(
               servers[server.name],
               adaptedEntry,
-              stored.transport === server.transport
+              storedTransport === server.transport
             )
           : adaptedEntry;
         return { ...servers, [server.name]: entry };

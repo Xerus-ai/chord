@@ -50,26 +50,24 @@ export function mcpServerToRaw(server: McpServer): RawServerEntry {
 const MODELLED_FIELDS = new Set(['command', 'args', 'url', 'httpUrl', 'headers', 'env']);
 
 /**
- * The agents' own fields that belong to one transport. Codex refuses its whole config when a
- * stdio server has one of its HTTP fields.
+ * The agents' own fields that mean the same on either transport, the ones a server keeps when its
+ * transport changes. Any other field may belong to the old transport, and Codex refuses its whole
+ * config over one HTTP field on a stdio server.
  */
-const TRANSPORT_FIELDS = new Set([
-  'type',
-  // stdio
-  'cwd',
-  'env_vars',
-  'envFile',
-  'environment',
-  // http
-  'auth',
-  'authProviderType',
-  'bearer_token_env_var',
-  'env_http_headers',
-  'headersHelper',
-  'http_headers',
-  'oauth',
-  'oauth_resource',
-  'scopes',
+const SHARED_FIELDS = new Set([
+  'enabled',
+  'disabled',
+  'required',
+  'timeout',
+  'startup_timeout_ms',
+  'startup_timeout_sec',
+  'tool_timeout_sec',
+  'tools',
+  'enabled_tools',
+  'disabled_tools',
+  'disabledTools',
+  'includeTools',
+  'excludeTools',
 ]);
 
 /**
@@ -86,7 +84,7 @@ export function keepUnmodelledFields(
     ([key]) =>
       !MODELLED_FIELDS.has(key) &&
       !(key === 'type' && 'type' in adapted) &&
-      (sameTransport || !TRANSPORT_FIELDS.has(key))
+      (sameTransport || SHARED_FIELDS.has(key))
   );
   return { ...adapted, ...Object.fromEntries(kept) };
 }

@@ -250,6 +250,19 @@ describe('McpService.saveServer on an entry the agent already has', () => {
     });
   });
 
+  it('writes the new URL of a Gemini server beside its own fields', async () => {
+    const gemini = path.join(home, '.gemini', 'settings.json');
+    const docs = { httpUrl: 'https://old.example.com', timeout: 9000, trust: true };
+    await write(gemini, JSON.stringify({ mcpServers: { docs } }));
+
+    await service.saveServer({ ...(await loadOne()), url: 'https://new.example.com' });
+
+    const headers = { Accept: 'application/json, text/event-stream' };
+    expect((await readJson(gemini)).mcpServers).toEqual({
+      docs: { ...docs, httpUrl: 'https://new.example.com', headers },
+    });
+  });
+
   it('removes the arguments, env and headers cleared in the form', async () => {
     const local = { command: 'npx', args: ['a'], env: { KEY: 'k' }, timeout: 5 };
     const hosted = { type: 'http', url: 'https://example.com', headers: { 'X-Key': 'k' } };
@@ -288,6 +301,7 @@ describe('McpService.saveServer on an entry the agent already has', () => {
     await write(
       codexToml(),
       '[mcp_servers.docs]\nurl = "https://example.com"\nbearer_token_env_var = "T"\n' +
+        'http_headers_helper = "/bin/token"\nhttp_headers_helper_env_vars = ["T"]\n' +
         'enabled = false\ntool_timeout_sec = 30\n'
     );
     const docs = { type: 'stdio', command: 'npx', cwd: '/repo', disabled: true };
