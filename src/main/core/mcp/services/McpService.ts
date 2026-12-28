@@ -104,9 +104,9 @@ export class McpService {
         if (!selectedProviders.has(meta.agentId)) return removeEntry(servers, server.name);
         const adaptedEntry = adaptForward(meta.adapter, { [server.name]: raw })[server.name];
         if (!adaptedEntry) {
-          // Chord cannot write this server for the agent. That is fine only when the agent
-          // already holds it as requested; otherwise the save reports the agent.
-          if (isDeepStrictEqual(storedRaw(meta, servers, server.name), raw)) return null;
+          // Chord cannot write this server for the agent. That is fine only when the agent's own
+          // entry already agrees with it; otherwise the save reports the agent.
+          if (storedAgrees(meta, servers, server.name, raw)) return null;
           throw new Error(
             `Chord cannot write "${server.name}" as a ${server.transport} server there; ` +
               `edit ${meta.configPath} yourself`
@@ -151,15 +151,20 @@ export class McpService {
   }
 }
 
-/** The agent's entry of that name in the form a saved server has. */
-function storedRaw(
+/**
+ * Whether everything the agent's entry of that name states matches the wanted server. A field it
+ * does not state is no conflict: Codex keeps an HTTP server's auth in keys of its own.
+ */
+function storedAgrees(
   meta: AgentMcpMeta,
   servers: ServerMap,
-  name: string
-): RawServerEntry | undefined {
-  if (!Object.hasOwn(servers, name)) return undefined;
+  name: string,
+  wanted: RawServerEntry
+): boolean {
+  if (!Object.hasOwn(servers, name)) return false;
   const canonical = adaptReverse(meta.adapter, { [name]: servers[name] })[name];
-  return mcpServerToRaw(rawToMcpServer(name, canonical, new Set()));
+  const stored = mcpServerToRaw(rawToMcpServer(name, canonical, new Set()));
+  return Object.entries(stored).every(([key, value]) => isDeepStrictEqual(value, wanted[key]));
 }
 
 function removeEntry(servers: ServerMap, name: string): ServerMap | null {

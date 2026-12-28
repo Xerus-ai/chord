@@ -144,6 +144,23 @@ describe('McpService.saveServer', () => {
     expect(await fs.readFile(codexToml, 'utf-8')).toBe(original);
   });
 
+  it('shares an HTTP server whose headers only the other agent states', async () => {
+    const codexToml = path.join(home, '.codex', 'config.toml');
+    const url = 'https://example.com/mcp';
+    const original = `[mcp_servers.docs]\nurl = "${url}"\nbearer_token_env_var = "DOCS_TOKEN"\n`;
+    await fs.mkdir(path.dirname(codexToml));
+    await fs.writeFile(codexToml, original);
+    const docs = { type: 'http', url, headers: { Authorization: 'Bearer t' } };
+    await fs.writeFile(claudeJson(), JSON.stringify({ mcpServers: { docs } }));
+    const [loaded] = (await service.loadAll()).installed;
+    expect(loaded.providers.sort()).toEqual(['claude', 'codex']);
+
+    await service.saveServer({ ...loaded, providers: [...loaded.providers, 'cursor'] });
+
+    expect((await readJson(cursorJson())).mcpServers).toHaveProperty('docs');
+    expect(await fs.readFile(codexToml, 'utf-8')).toBe(original);
+  });
+
   it('rejects adding an HTTP server to an agent that cannot hold one', async () => {
     const save = service.saveServer({
       name: 'docs',
