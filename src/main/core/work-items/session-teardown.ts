@@ -16,7 +16,8 @@ export async function teardownSession(
     try {
       await session.chatHandle.interrupt();
     } catch {}
-    session.chatHandle.close();
+    // Awaited: lane Delete removes the checkout once this resolves.
+    await session.chatHandle.close();
     session.abortController?.abort();
   } else if (session.mode === 'acp') {
     const connection = getAcpConnection(session.sessionId);

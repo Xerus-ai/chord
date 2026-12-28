@@ -3,7 +3,6 @@ import { eq, sql } from 'drizzle-orm';
 import type { AgentProviderId } from '@shared/agent-provider-registry';
 import { agentSessionExitedChannel } from '@shared/events/agentEvents';
 import type { TerminalShell } from '@shared/terminal-shells';
-import { getAcpConnection } from '@main/core/acp/acp-session-store';
 import { scheduleSessionCloudSync } from '@main/core/agent-sessions/session-cloud-sync';
 import { SessionSupervisor } from '@main/core/agent-sessions/session-supervisor';
 import { clearSessionEpoch, resetSessionEpoch } from '@main/core/chat-messages/stream-turn-items';
@@ -254,25 +253,12 @@ export function startShellSession(
 
 export function sendInput(sessionId: string, content: string): boolean {
   const session = getActiveSession(sessionId);
-  if (!session) return false;
+  // A session being stopped stays registered until its process is gone, and
+  // takes no more input.
+  if (!session || !supervisor.isDesired(sessionId)) return false;
 
   if (session.chatHandle) {
     session.chatHandle.sendMessage(content);
-    return true;
-  }
-
-  if (session.mode === 'acp') {
-    const connection = getAcpConnection(sessionId);
-    if (!connection || !connection.isAlive()) return false;
-    connection
-      .sendPrompt(content)
-      .then((usage) => {
-        if (usage) session.bridge?.recordUsage(usage);
-        session.bridge?.completeTurn(session.workItemId);
-      })
-      .catch((e) => {
-        log.warn('session-service: failed to send ACP prompt', { sessionId, error: String(e) });
-      });
     return true;
   }
 

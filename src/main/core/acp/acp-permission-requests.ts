@@ -56,6 +56,10 @@ export class AcpPermissionRequests {
     return answer;
   }
 
+  isWaiting(requestId: string): boolean {
+    return this.parked.has(requestId);
+  }
+
   /** Answers a waiting request; throws for one that is not waiting, or an option it did not offer. */
   answer(requestId: string, optionId: string): void {
     const request = this.parked.get(requestId);

@@ -30,7 +30,7 @@ export const ACP_TEST_PROMPTS = {
   withdrawPermission: 'withdraw permission',
   /** Runs until `session/cancel` arrives. */
   runUntilCancelled: 'run until cancelled',
-  /** The turn fails with a JSON-RPC error. */
+  /** Starts answering, then the turn fails with a JSON-RPC error. */
   fail: 'fail',
   /** Exits with code 1 in the middle of the turn. */
   crash: 'crash',
@@ -120,6 +120,7 @@ export function writeAcpTestAgent(
       'let runningTurn = null;',
       'const prompt = (id, text) => {',
       '  if (text === prompts.fail) {',
+      "    say('starting');",
       "    send({ id, error: { code: -32603, message: 'test agent failed the turn' } });",
       '  } else if (text === prompts.crash) {',
       '    helper.kill();',

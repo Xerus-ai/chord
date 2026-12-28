@@ -3,8 +3,8 @@ import type { AgentQuestionAnswers } from '@shared/agent-questions';
 
 /**
  * A live chat session Chord drives in-process over a structured protocol —
- * a Claude Agent SDK query or a Codex app-server thread. Session code talks
- * to this, never to a transport, so every such agent gets live model/mode
+ * a Claude Agent SDK query, a Codex app-server thread or an ACP agent. Session
+ * code talks to this, never to a transport, so every such agent gets live model/mode
  * switches, interrupts and permission answers through one path.
  */
 export interface ChatSessionHandle {
@@ -32,5 +32,6 @@ export interface ChatSessionHandle {
     action: 'approve' | 'reject' | 'adjust',
     feedback?: string
   ) => boolean;
-  close: () => void;
+  /** Ends the agent; a transport whose process outlives the call resolves once it is gone. */
+  close: () => void | Promise<void>;
 }

@@ -5,6 +5,7 @@ import { type AgentProviderId } from '@shared/agent-provider-registry';
 import { getProvider } from '@shared/agent-providers';
 import type { PreferredArtifactFormat } from '@shared/artifact-formats';
 import { mapAcpUsageUpdate } from '@main/core/acp/acp-adapter';
+import { AcpChatSession } from '@main/core/acp/acp-chat-session';
 import { AcpLiveControls } from '@main/core/acp/acp-live-controls';
 import { AcpSDKClient } from '@main/core/acp/acp-sdk-client';
 import { removeAcpConnection, setAcpConnection } from '@main/core/acp/acp-session-store';
@@ -23,7 +24,7 @@ import { log } from '@main/lib/logger';
 
 export interface AcpLaunchResult {
   bridge: AgentEventBridge;
-  connection: AcpSDKClient;
+  handle: AcpChatSession;
   externalSessionId: string;
   /** The selection the session runs, resolved against its own catalog. */
   launch: CatalogSelection;
@@ -152,20 +153,10 @@ export async function launchAcpSession(
 
   // Not awaited: the session must register as live while its first turn runs,
   // or a pick made meanwhile finds no session to apply to.
-  if (opts.initialPrompt) {
-    connection.sendPrompt(opts.initialPrompt).then(
-      (usage) => {
-        if (usage) bridge.recordUsage(usage);
-        bridge.completeTurn(opts.workItemId);
-      },
-      (e: unknown) => {
-        bridge.handleError(opts.workItemId, e instanceof Error ? e : new Error(String(e)));
-        bridge.completeTurn(opts.workItemId);
-      }
-    );
-  }
+  const handle = new AcpChatSession(connection, controls, bridge, opts.workItemId);
+  if (opts.initialPrompt) handle.sendMessage(opts.initialPrompt);
 
   log.info('acp: started session', { sessionId, providerId: opts.providerId });
 
-  return { bridge, connection, externalSessionId: started.sessionId, launch };
+  return { bridge, handle, externalSessionId: started.sessionId, launch };
 }

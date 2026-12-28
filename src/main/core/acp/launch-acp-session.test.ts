@@ -1,14 +1,6 @@
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { removeDirSync } from '@main/lib/remove-dir-sync';
 import {
@@ -17,6 +9,7 @@ import {
   readAcpTestAgentPids,
   writeAcpTestAgent,
 } from './_testing/acp-test-agent';
+import { laneEnvWithPathFirst, writeOpencodeShim } from './_testing/opencode-shim';
 import { getAcpConnection } from './acp-session-store';
 import { launchAcpSession } from './launch-acp-session';
 
@@ -46,33 +39,13 @@ afterAll(() => {
   removeDirSync(root);
 });
 
-/** A directory holding an `opencode` executable that runs `script` with node. */
-function writeOpencodeShim(script: string): string {
-  const bin = join(root, 'bin');
-  mkdirSync(bin);
-  if (process.platform === 'win32') {
-    writeFileSync(join(bin, 'opencode.cmd'), `@"${process.execPath}" "${script}" %*\r\n`);
-  } else {
-    const shim = join(bin, 'opencode');
-    writeFileSync(shim, `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`);
-    chmodSync(shim, 0o755);
-  }
-  return bin;
-}
-
-/** The lane environment: this process's PATH with `bin` first, under the key the OS uses. */
-function laneEnvWithPathFirst(bin: string): Record<string, string> {
-  const key = Object.keys(process.env).find((name) => name.toUpperCase() === 'PATH') ?? 'PATH';
-  return { [key]: `${bin}${delimiter}${process.env[key] ?? ''}` };
-}
-
 describe('launchAcpSession', () => {
   it('stops the agent and forgets the session when applying the stored model fails', async () => {
     const sessionId = 'session-launch-refused';
     const lane = join(root, 'lane');
     mkdirSync(lane);
     const agent = writeAcpTestAgent(root, 'refuses-config', 'session/set_config_option');
-    const bin = writeOpencodeShim(agent.script);
+    const bin = writeOpencodeShim(join(root, 'bin'), agent.script);
 
     await expect(
       launchAcpSession(sessionId, {

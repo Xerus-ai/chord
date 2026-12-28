@@ -22,6 +22,21 @@ import { spawnAcpProcess, stopAcpProcess, type AcpProcess } from './spawn-acp-pr
 const loadAcpSdk = () => import('@agentclientprotocol/sdk');
 type AcpSdk = Awaited<ReturnType<typeof loadAcpSdk>>;
 
+/**
+ * Settles as `reply` does, once every update the agent sent ahead of it has
+ * been handled. The SDK settles a reply as it reads it but hands a
+ * notification through a chain of promises, so a reply read right behind the
+ * turn's last chunk would overtake it. Nothing in that chain waits for more
+ * than promises, so it has run by the next turn of the event loop.
+ */
+async function afterEarlierUpdates<T>(reply: Promise<T>): Promise<T> {
+  try {
+    return await reply;
+  } finally {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
 export interface AcpSDKClientOptions {
   command: string;
   args: string[];
@@ -206,10 +221,12 @@ export class AcpSDKClient {
       }
       this.replaying = method === 'session/load';
       try {
-        reply = await connection.agent.request<AcpControlsReply>(method, {
-          ...request,
-          sessionId: resumeSessionId,
-        });
+        reply = await afterEarlierUpdates(
+          connection.agent.request<AcpControlsReply>(method, {
+            ...request,
+            sessionId: resumeSessionId,
+          })
+        );
       } finally {
         this.replaying = false;
       }
@@ -234,21 +251,31 @@ export class AcpSDKClient {
 
   /**
    * Runs one turn; resolves with the turn's token usage, when the agent reports
-   * it. The turn's updates reach `onSessionUpdate` before its reply: they are
-   * notifications ahead of it on the same stream.
+   * it. The turn's updates reach `onSessionUpdate` before this settles.
    */
   async sendPrompt(text: string): Promise<UsageInfo | null> {
     if (!this.agent || !this.sessionId) throw new Error('ACP session not started');
-    const reply = await this.agent.request<PromptResponse>('session/prompt', {
-      sessionId: this.sessionId,
-      prompt: [{ type: 'text', text }],
-    });
+    const reply = await afterEarlierUpdates(
+      this.agent.request<PromptResponse>('session/prompt', {
+        sessionId: this.sessionId,
+        prompt: [{ type: 'text', text }],
+      })
+    );
     return mapAcpPromptUsage(reply);
+  }
+
+  isPermissionWaiting(requestId: string): boolean {
+    return this.permissions.isWaiting(requestId);
   }
 
   /** Sends the user's pick; throws for a request that is not waiting or an option it lacks. */
   respondToPermission(requestId: string, optionId: string): void {
     this.permissions.answer(requestId, optionId);
+  }
+
+  /** Ends the requests a finished turn left waiting. */
+  withdrawPermissions(): void {
+    this.permissions.withdrawAll();
   }
 
   /**
