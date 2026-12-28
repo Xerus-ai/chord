@@ -1,5 +1,3 @@
-import { stat } from 'node:fs/promises';
-import path from 'node:path';
 import { eq } from 'drizzle-orm';
 import { err, ok, type Result } from '@shared/result';
 import { announceSessionsChanged } from '@main/core/agent-sessions/announce-sessions-changed';
@@ -10,19 +8,18 @@ import {
   releaseLaneSoloForRemoval,
   type SoloRemovalRefusal,
 } from '@main/core/solo/solo-lane-removal';
-import { comparablePath } from '@main/core/utils/comparable-path';
 import { stopWorktreeSessions } from '@main/core/work-items/stop-checkout-sessions';
 import {
   checkLaneRemovable,
-  removeLaneCheckout,
   type LaneRemovalRefusal,
 } from '@main/core/work-items/work-item-worktree-git';
 import { db } from '@main/db/client';
-import { agentSessions, repos, workItemWorktrees } from '@main/db/schema-work-items';
+import { agentSessions, workItemWorktrees } from '@main/db/schema-work-items';
 import { log } from '@main/lib/logger';
 import { planWorktreeDelete, type DeleteWorktreeDecisionError } from './decisions';
 import { releaseArchiveRefs } from './lane-archive-git';
 import { cancelLaneWaiters } from './lane-readiness';
+import { isRepoCheckout, removeLaneCheckout } from './remove-lane-checkout';
 import { releaseWorktreeWorkspace } from './workspace-bridge';
 import { scheduleWorktreeCloudSync } from './worktree-cloud-sync';
 import { findWorktreeRow, getPrimaryWorktreeRow } from './worktree-lookup';
@@ -34,28 +31,6 @@ export type DeleteWorktreeError =
   | LaneRemovalRefusal
   | { type: 'checkpoint_cleanup_failed'; message: string }
   | { type: 'checkout_remove_failed'; message: string };
-
-function isMissingPath(error: unknown): boolean {
-  const code = (error as NodeJS.ErrnoException).code;
-  return code === 'ENOENT' || code === 'ENOTDIR';
-}
-
-/**
- * A folder that belongs to the user, not to a lane: a registered repository
- * (which can itself be a linked worktree, so "is it linked" is no guard), or
- * any main checkout — `.git` is a directory there, a file in a linked one.
- */
-async function isRepoCheckout(folder: string): Promise<boolean> {
-  const target = comparablePath(folder);
-  const registered = db.select({ path: repos.path }).from(repos).all();
-  if (registered.some((repo) => comparablePath(repo.path) === target)) return true;
-  try {
-    return (await stat(path.join(folder, '.git'))).isDirectory();
-  } catch (error) {
-    if (isMissingPath(error)) return false;
-    throw error;
-  }
-}
 
 /**
  * Deletes one secondary lane: its checkout goes, its branch stays — the same

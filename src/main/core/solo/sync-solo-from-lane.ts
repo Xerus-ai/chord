@@ -1,5 +1,5 @@
 import { err, ok, type Result } from '@shared/result';
-import { enqueueRepoIndexOp } from '@main/core/work-items/git-index-queue';
+import { enqueueRepoIndexOp } from '@main/core/git/git-index-queue';
 import { backupRootFiles } from './solo-backup';
 import {
   diffTreePaths,

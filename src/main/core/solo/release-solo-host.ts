@@ -1,7 +1,7 @@
 import { rm } from 'node:fs/promises';
 import { err, ok, type Result } from '@shared/result';
 import type { SoloLeftovers } from '@shared/solo';
-import { enqueueRepoIndexOp } from '@main/core/work-items/git-index-queue';
+import { enqueueRepoIndexOp } from '@main/core/git/git-index-queue';
 import { restoreRootFiles } from './solo-backup';
 import {
   diffTreePaths,

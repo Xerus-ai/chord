@@ -2,18 +2,20 @@ import { describe, expect, it } from 'vitest';
 import { planWorktreeArchive, planWorktreeDelete, planWorktreePromotion } from './decisions';
 
 describe('planWorktreeArchive', () => {
+  const lane = { path: '/pool/fix-login', isRepoCheckout: false };
+
   it('refuses to archive the primary worktree', () => {
-    const result = planWorktreeArchive({ isPrimary: true, archivedAt: null });
+    const result = planWorktreeArchive({ ...lane, isPrimary: true, archivedAt: null });
     expect(result).toEqual({ success: false, error: { type: 'primary_worktree' } });
   });
 
   it('refuses to archive an already-archived worktree', () => {
-    const result = planWorktreeArchive({ isPrimary: false, archivedAt: 1_700_000_000 });
+    const result = planWorktreeArchive({ ...lane, isPrimary: false, archivedAt: 1_700_000_000 });
     expect(result).toEqual({ success: false, error: { type: 'already_archived' } });
   });
 
   it('allows archiving a non-primary, non-archived worktree', () => {
-    const result = planWorktreeArchive({ isPrimary: false, archivedAt: null });
+    const result = planWorktreeArchive({ ...lane, isPrimary: false, archivedAt: null });
     expect(result.success).toBe(true);
   });
 });

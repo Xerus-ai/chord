@@ -26,6 +26,7 @@ const { repos, workItems, workItemWorktrees } = await import('@main/db/schema-wo
 const { captureTurnCheckpoint } = await import('@main/core/checkpoints/checkpoint-service');
 const { addLane, createLaneRepo, git, insertRepoAndItems, readLaneRow, removeLaneRepo } =
   await import('@main/core/lane-runs/_testing/lane-run-fixture');
+const { withWorktreeLock } = await import('@main/core/git/worktree-lock');
 const { archiveWorktree } = await import('./archive-worktree');
 const { restoreWorktree } = await import('./restore-worktree');
 const { listArchivedLanes } = await import('./archived-lanes');
@@ -106,6 +107,22 @@ describe('archiveWorktree', () => {
 });
 
 describe('restoreWorktree', () => {
+  it('waits while another lane of the repository is being placed', async () => {
+    await archiveWorktree('lane-a2');
+    let placing = true;
+    const held = withWorktreeLock({ repoPaths: [repo.repoDir] }, async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(existsSync(lane)).toBe(false);
+      placing = false;
+    });
+
+    expect((await restoreWorktree('lane-a2')).success).toBe(true);
+
+    expect(placing).toBe(false);
+    await held;
+    expect(existsSync(lane)).toBe(true);
+  });
+
   it('recreates the checkout at its path, with the uncommitted work back and the index at HEAD', async () => {
     await archiveWorktree('lane-a2');
 

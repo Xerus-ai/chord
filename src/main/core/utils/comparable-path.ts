@@ -1,3 +1,4 @@
+import { existsSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { foldPathCase } from '@main/utils/path-containment';
 
@@ -13,4 +14,9 @@ export function comparablePath(
 ): string {
   const { resolve } = platform === 'win32' ? path.win32 : path.posix;
   return foldPathCase(resolve(folder), platform);
+}
+
+/** `comparablePath` of the folder itself, whichever link or spelling names it; as given when it is gone. */
+export function comparableRealPath(folder: string): string {
+  return comparablePath(existsSync(folder) ? realpathSync.native(folder) : folder);
 }

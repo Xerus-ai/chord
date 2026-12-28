@@ -2,10 +2,12 @@ import { promises as fsPromises } from 'node:fs';
 import path from 'node:path';
 import { selectPreferredRemote } from '@shared/git-utils';
 import { err, ok, type Result } from '@shared/result';
-import type { IExecutionContext } from '@main/core/execution-context/types';
+import type { ExecOptions, IExecutionContext } from '@main/core/execution-context/types';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
 import { findBranchCheckout } from './find-branch-checkout';
 import type { WorktreeHost } from './hosts/worktree-host';
+
+const FETCH_TIMEOUT_MS = 60_000;
 
 export type WorktreeCheckoutError =
   | { type: 'branch-checked-out'; branch: string; path: string }
@@ -22,11 +24,11 @@ export type WorktreeCheckoutError =
  * how an agent once ended up running in the user's repository root, so every
  * checkout here is new, or the call fails with the path that already holds it.
  *
- * Git operations on one repository are serialized: two concurrent `worktree
- * add` calls race on `.git/worktrees` and the branch refs.
+ * A checkout is several git commands, and its folder was picked as free before
+ * them: the caller holds the repository's worktree lock (`withWorktreeLock`)
+ * over both, so nothing takes the folder or the branch in between.
  */
 export class WorktreeService {
-  private gitOpQueue: Promise<unknown> = Promise.resolve();
   private readonly worktreePoolPath: string;
   private readonly repoPath: string;
   private readonly ctx: IExecutionContext;
@@ -44,14 +46,8 @@ export class WorktreeService {
     this.host = args.host;
   }
 
-  private enqueueGitOp<T>(fn: () => Promise<T>): Promise<T> {
-    const result = this.gitOpQueue.then(fn, fn);
-    this.gitOpQueue = result.catch(() => {});
-    return result as Promise<T>;
-  }
-
-  private git(args: string[]): Promise<string> {
-    return this.ctx.exec(GIT_EXECUTABLE, args).then((r) => r.stdout.trim());
+  private git(args: string[], opts?: ExecOptions): Promise<string> {
+    return this.ctx.exec(GIT_EXECUTABLE, args, opts).then((r) => r.stdout.trim());
   }
 
   private async refExists(ref: string): Promise<boolean> {
@@ -82,15 +78,7 @@ export class WorktreeService {
   }
 
   /** A new branch at `startPoint`, checked out at `<pool>/<slug>`. */
-  checkoutNewBranch(args: {
-    branchName: string;
-    slug: string;
-    startPoint: string;
-  }): Promise<Result<string, WorktreeCheckoutError>> {
-    return this.enqueueGitOp(() => this.doCheckoutNewBranch(args));
-  }
-
-  private async doCheckoutNewBranch(args: {
+  async checkoutNewBranch(args: {
     branchName: string;
     slug: string;
     startPoint: string;
@@ -126,14 +114,7 @@ export class WorktreeService {
    * An existing branch — local, or tracked from the preferred remote — checked
    * out at `<pool>/<slug>`. Refuses a branch that is checked out anywhere.
    */
-  checkoutExistingBranch(args: {
-    branchName: string;
-    slug: string;
-  }): Promise<Result<string, WorktreeCheckoutError>> {
-    return this.enqueueGitOp(() => this.doCheckoutExistingBranch(args));
-  }
-
-  private async doCheckoutExistingBranch(args: {
+  async checkoutExistingBranch(args: {
     branchName: string;
     slug: string;
   }): Promise<Result<string, WorktreeCheckoutError>> {
@@ -149,12 +130,16 @@ export class WorktreeService {
         undefined,
         remotes.map((name) => ({ name, url: '' }))
       ).name;
-      await this.git([
-        'fetch',
-        '--no-tags',
-        remote,
-        `+refs/heads/${args.branchName}:refs/remotes/${remote}/${args.branchName}`,
-      ]).catch(() => undefined);
+      // Bounded: other lanes of the repository wait for this one.
+      await this.git(
+        [
+          'fetch',
+          '--no-tags',
+          remote,
+          `+refs/heads/${args.branchName}:refs/remotes/${remote}/${args.branchName}`,
+        ],
+        { timeout: FETCH_TIMEOUT_MS }
+      ).catch(() => undefined);
       if (!(await this.refExists(`refs/remotes/${remote}/${args.branchName}`))) {
         return err({ type: 'branch-not-found', branch: args.branchName });
       }
@@ -170,14 +155,6 @@ export class WorktreeService {
       return err({ type: 'worktree-setup-failed', cause });
     }
     return ok(target.data);
-  }
-
-  /** Removes a checkout this service created, for rollback. Keeps the branch. */
-  removeCheckout(checkoutPath: string): Promise<void> {
-    return this.enqueueGitOp(async () => {
-      await this.git(['worktree', 'remove', '--force', checkoutPath]);
-      await this.git(['worktree', 'prune']);
-    });
   }
 
   get repositoryPath(): string {
