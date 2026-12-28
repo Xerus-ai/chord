@@ -6,9 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { McpService } from './services/McpService';
 import { getAgentMcpMeta, getAllMcpAgentIds } from './utils/config-paths';
 
-// 2026-11-03 (devstation-tv8n.7): a test that passed a temp home to a McpService whose
-// constructor still defaulted to os.homedir() wrote into the developer's real ~/.claude.json.
-// These guards keep every MCP code path and test on the home it is given.
+// A test that reaches the user's real home would edit their own agent configs. These guards
+// keep every MCP code path and test on the home it is given.
 
 const GUARD_FILE = fileURLToPath(import.meta.url);
 const MCP_DIR = path.dirname(GUARD_FILE);
@@ -49,9 +48,9 @@ describe('MCP home guard (static)', () => {
     expect(service).toMatch(SINGLETON);
   });
 
-  it('keeps every main-process test off the singleton that writes the real home', async () => {
+  it('keeps every main-process test off the singleton, and the controller over it, that write the real home', async () => {
     const tests = (await listTsFiles(SRC_MAIN)).filter((file) => file.endsWith('.test.ts'));
-    expect(await findCodeLines(tests, SRC_MAIN, /\bmcpService\b/)).toEqual([]);
+    expect(await findCodeLines(tests, SRC_MAIN, /\bmcp(Service|Controller)\b/)).toEqual([]);
   });
 });
 
