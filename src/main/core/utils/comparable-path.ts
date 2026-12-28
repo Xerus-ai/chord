@@ -1,3 +1,4 @@
+import { existsSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 
 /**
@@ -11,4 +12,9 @@ export function comparablePath(
 ): string {
   if (platform === 'win32') return path.win32.resolve(folder).toLowerCase();
   return path.posix.resolve(folder);
+}
+
+/** `comparablePath` of the folder itself, whichever link or spelling names it; as given when it is gone. */
+export function comparableRealPath(folder: string): string {
+  return comparablePath(existsSync(folder) ? realpathSync.native(folder) : folder);
 }

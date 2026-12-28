@@ -1,8 +1,7 @@
-import { existsSync, realpathSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { withWorktreeLock } from '@main/core/git/worktree-lock';
-import { comparablePath } from '@main/core/utils/comparable-path';
+import { comparableRealPath } from '@main/core/utils/comparable-path';
 import { removeCompanionCheckout } from '@main/core/work-items/companion-checkout';
 import {
   laneCompanion,
@@ -18,9 +17,11 @@ function isMissingPath(error: unknown): boolean {
   return code === 'ENOENT' || code === 'ENOTDIR';
 }
 
-/** The folder itself, whichever link or spelling names it. */
-function comparableRealPath(folder: string): string {
-  return comparablePath(existsSync(folder) ? realpathSync.native(folder) : folder);
+/** Whether the user registered this folder as a repository. */
+export function isRegisteredRepo(folder: string): boolean {
+  const target = comparableRealPath(folder);
+  const registered = db.select({ path: repos.path }).from(repos).all();
+  return registered.some((repo) => comparableRealPath(repo.path) === target);
 }
 
 /**
@@ -29,9 +30,7 @@ function comparableRealPath(folder: string): string {
  * any main checkout — `.git` is a directory there, a file in a linked one.
  */
 export async function isRepoCheckout(folder: string): Promise<boolean> {
-  const target = comparableRealPath(folder);
-  const registered = db.select({ path: repos.path }).from(repos).all();
-  if (registered.some((repo) => comparableRealPath(repo.path) === target)) return true;
+  if (isRegisteredRepo(folder)) return true;
   try {
     return (await stat(path.join(folder, '.git'))).isDirectory();
   } catch (error) {
