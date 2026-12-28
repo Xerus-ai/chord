@@ -148,6 +148,19 @@ describe('an ACP chat', () => {
     await first;
   });
 
+  it('says so when Stop ends the chat with a message still waiting', async () => {
+    await startChat('drops', ACP_TEST_PROMPTS.runUntilCancelled);
+    await vi.waitFor(() => expect(getActiveSession('drops')?.bridge?.hasTurnInFlight()).toBe(true));
+    sendInput('drops', 'use the other colour');
+
+    await stopSession('drops');
+
+    expect(finishedTurns('drops').flat()).toEqual([
+      'working',
+      'error: Messages sent during this turn that the agent never got: 1. Send them again.',
+    ]);
+  });
+
   it('says so when the agent dies with a message still waiting', async () => {
     await startChat('loses', ACP_TEST_PROMPTS.crash);
     sendInput('loses', 'fix the footer too');

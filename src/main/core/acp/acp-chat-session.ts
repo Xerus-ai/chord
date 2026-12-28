@@ -73,8 +73,9 @@ export class AcpChatSession implements ChatSessionHandle {
   }
 
   /**
-   * The agent is gone: ends the turn it was in. When nobody asked it to stop,
-   * the chat says so, and that waiting messages never reached the agent.
+   * The agent is gone: ends the turn it was in, and the chat says so when
+   * nobody asked it to stop. Messages that never reached the agent are named
+   * as such however it ended, since the chat shows them as sent.
    */
   handleExit(code: number | null): void {
     const died = !this.ended;
@@ -83,7 +84,7 @@ export class AcpChatSession implements ChatSessionHandle {
     if (died && this.turnRunning && (code === 0 || code === null)) {
       this.bridge.handleError(this.workItemId, new Error('The agent stopped during its turn'));
     }
-    if (died && this.waiting.length > 0) {
+    if (this.waiting.length > 0) {
       // A count, not the text: what is queued carries the agent's own context too.
       this.bridge.handleError(
         this.workItemId,
