@@ -79,6 +79,7 @@ export async function launchAcpSession(
     : null;
 
   let controls: AcpLiveControls | null = null;
+  let handle: AcpChatSession | null = null;
   const connection = new AcpSDKClient({
     command,
     args,
@@ -117,7 +118,8 @@ export async function launchAcpSession(
       log.info('acp: session exited', { sessionId, code });
       toolAccess?.dispose();
       bridge.stopWatching();
-      bridge.handleExit(opts.workItemId, code);
+      if (handle) handle.handleExit(code);
+      else bridge.handleExit(opts.workItemId, code);
       opts.onExit(code);
     },
   });
@@ -150,7 +152,7 @@ export async function launchAcpSession(
 
   // Not awaited: the session must register as live while its first turn runs,
   // or a pick made meanwhile finds no session to apply to.
-  const handle = new AcpChatSession(connection, controls, bridge, opts.workItemId);
+  handle = new AcpChatSession(connection, controls, bridge, opts.workItemId);
   if (opts.initialPrompt) handle.sendMessage(opts.initialPrompt);
 
   log.info('acp: started session', { sessionId, providerId: opts.providerId });

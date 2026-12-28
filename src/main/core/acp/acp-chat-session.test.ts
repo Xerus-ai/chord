@@ -136,7 +136,10 @@ describe('an ACP chat', () => {
     const bridge = getActiveSession('crashes')?.bridge;
     sendInput('crashes', ACP_TEST_PROMPTS.crash);
     await vi.waitFor(() =>
-      expect(finishedTurns('crashes').at(-1)).toEqual(['error: ACP connection closed'])
+      expect(finishedTurns('crashes')).toEqual([
+        ['answer to hello'],
+        ['about to crash', 'error: The agent stopped during its turn'],
+      ])
     );
     expect(bridge?.hasTurnInFlight()).toBe(false);
   });

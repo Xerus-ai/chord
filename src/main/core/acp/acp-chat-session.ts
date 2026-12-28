@@ -13,7 +13,9 @@ import type { AcpSDKClient } from './acp-sdk-client';
  */
 export class AcpChatSession implements ChatSessionHandle {
   private lastTurn: Promise<void> = Promise.resolve();
-  private closing = false;
+  /** Set once the agent is gone or being stopped: no prompt can run any more. */
+  private ended = false;
+  private turnRunning = false;
 
   constructor(
     private readonly connection: AcpSDKClient,
@@ -63,22 +65,41 @@ export class AcpChatSession implements ChatSessionHandle {
 
   /** Resolves once the agent and what it started in the lane are gone. */
   close(): Promise<void> {
-    this.closing = true;
+    this.ended = true;
     return this.connection.stop();
   }
 
+  /** The agent is gone: ends the turn it was in, saying so when nobody asked it to stop. */
+  handleExit(code: number | null): void {
+    const diedMidTurn = this.turnRunning && !this.ended;
+    this.ended = true;
+    // The bridge reports any other exit code itself.
+    if (diedMidTurn && (code === 0 || code === null)) {
+      this.bridge.handleError(this.workItemId, new Error('The agent stopped during its turn'));
+    }
+    this.bridge.handleExit(this.workItemId, code);
+  }
+
   private async runTurn(text: string): Promise<void> {
-    if (this.closing) return;
+    if (this.ended) {
+      log.warn('acp: the agent ended before it took a waiting message', {
+        workItemId: this.workItemId,
+      });
+      return;
+    }
+    this.turnRunning = true;
     try {
       const usage = await this.connection.sendPrompt(text);
       if (usage) this.bridge.recordUsage(usage);
     } catch (error) {
-      // Closing the session ends its running prompt; that is not a failure to show.
-      if (this.closing) return;
+      // The end of the agent ends its prompt; `handleExit` completes that turn.
+      if (this.ended) return;
       this.bridge.handleError(
         this.workItemId,
         error instanceof Error ? error : new Error(String(error))
       );
+    } finally {
+      this.turnRunning = false;
     }
     this.connection.withdrawPermissions();
     this.bridge.completeTurn(this.workItemId);
