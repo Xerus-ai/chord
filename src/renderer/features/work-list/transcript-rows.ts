@@ -10,11 +10,11 @@ import type { ChatEntry } from './chat-types';
  * The rows a thread renders: human rows, and system rows that carry a message.
  * Agent-authored rows (legacy replies) and the empty system-event placeholders
  * `dbRowToChatEntry` makes of `agent_turn` rows are rendered as turns instead,
- * so they are dropped here.
+ * so they are dropped here, an agent row that could not be read included.
  */
 export function selectThreadEntries(entries: readonly ChatEntry[]): ChatEntry[] {
-  return entries.filter((entry) =>
-    entry.kind === 'message' ? entry.sender === 'human' : entry.message !== ''
+  return entries.filter(
+    (entry) => entry.sender !== 'agent' && (entry.kind === 'message' || entry.message !== '')
   );
 }
 
