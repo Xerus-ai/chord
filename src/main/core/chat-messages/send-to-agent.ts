@@ -20,6 +20,7 @@ import {
   deliverToDefaultSession,
   deliverToLiveSession,
   deliverToTargetSession,
+  TargetSessionRefusedError,
   WorktreeArchivedError,
   type ActiveSession,
   type SessionServiceModule,
@@ -29,9 +30,10 @@ import { noteMessageDelivered } from './note-message-delivered';
 import { resolveSendProvider } from './resolve-send-provider';
 import { decideSendReadiness } from './send-readiness';
 import { buildThreadDigest } from './thread-digest';
-import { validateTargetSession } from './validate-target-session';
+import { validateTargetSession, type TargetSessionError } from './validate-target-session';
 
 type DeliveryError =
+  | (TargetSessionError & { messageId: string })
   | { type: 'worktree_archived'; message: string; messageId: string }
   | { type: 'chat_stopping'; message: string; messageId: string }
   | { type: 'agent_start_failed'; message: string; messageId: string };
@@ -81,7 +83,7 @@ async function deliverMessage(args: {
     if (targetRow) {
       await deliverToTargetSession(
         sessionService,
-        targetRow,
+        targetRow.id,
         providerId,
         item,
         digest,
@@ -124,6 +126,9 @@ async function deliverMessage(args: {
         message: e.message,
         messageId: args.messageId,
       });
+    }
+    if (e instanceof TargetSessionRefusedError) {
+      return err({ ...e.refusal, messageId: args.messageId });
     }
     if (e instanceof ChatStoppingError) {
       return err({ type: 'chat_stopping' as const, message: e.message, messageId: args.messageId });
