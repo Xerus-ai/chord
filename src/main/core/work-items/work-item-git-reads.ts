@@ -1,8 +1,7 @@
 import { execFile } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { parseNumstat } from '@main/core/git/numstat';
+import { readWorkingTreeFile } from '@main/core/git/read-working-tree-file';
 import { readUntrackedLineCounts } from '@main/core/git/untracked-line-counts';
 import { WORKING_TREE_DIFF } from '@main/core/git/working-tree-diff';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
@@ -111,16 +110,10 @@ export async function readFileDiff(
   repoPath: string,
   filePath: string
 ): Promise<{ original: string; modified: string }> {
+  const modified = await readWorkingTreeFile(repoPath, filePath);
   const original = (await existsInHead(repoPath, filePath))
     ? await runGit(repoPath, ['show', `HEAD:${filePath}`], DIFF_MAX_BUFFER)
     : '';
-
-  let modified = '';
-  try {
-    modified = await readFile(resolve(repoPath, filePath), 'utf-8');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-  }
 
   return { original, modified };
 }
