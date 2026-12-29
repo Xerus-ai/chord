@@ -14,12 +14,15 @@ import { loadCatalog } from '../utils/catalog';
 import { readServers, updateServers } from '../utils/config-io';
 import { getAgentMcpMeta, getAllMcpAgentIds } from '../utils/config-paths';
 import { mcpServerToRaw, rawEntryToMcpFields, rawToMcpServer } from '../utils/conversion';
-import { savedTransport, type AgentServers } from '../utils/saved-transport';
+import { createTransportPicker, type AgentServers } from '../utils/saved-transport';
 
 export class McpService {
   constructor(private readonly homeDir: string) {}
 
   private _writeLock = Promise.resolve();
+
+  /** Per agent, the servers last read for the form; dropped once a change reached every file. */
+  private readonly loaded = new Map<string, ServerMap>();
 
   private async withWriteLock<T>(fn: () => Promise<T>): Promise<T> {
     const prev = this._writeLock;
@@ -42,6 +45,7 @@ export class McpService {
       for (const { meta, servers: rawServers } of await this.readEachAgent()) {
         if (!rawServers) continue;
         const { agentId } = meta;
+        this.loaded.set(agentId, rawServers);
         const canonical = adaptReverse(meta.adapter, rawServers);
 
         for (const [name, raw] of Object.entries(canonical)) {
@@ -92,7 +96,7 @@ export class McpService {
       const selectedProviders = new Set(server.providers);
       const raw = mcpServerToRaw(server);
       const transportFor =
-        server.transport === 'http' ? savedTransport(server, await this.readEachAgent()) : null;
+        server.transport === 'http' ? createTransportPicker(server, await this.formAgents()) : null;
       return this.updateEachAgent((meta, servers) => {
         if (!selectedProviders.has(meta.agentId)) return removeEntry(servers, server.name);
         const wanted = transportFor ? { ...raw, type: transportFor(meta, servers) } : raw;
@@ -117,9 +121,18 @@ export class McpService {
     );
   }
 
+  /** Every agent with the servers the form was filled from. */
+  private async formAgents(): Promise<AgentServers[]> {
+    return (await this.readEachAgent()).map(({ meta, servers }) => ({
+      meta,
+      servers: this.loaded.get(meta.agentId) ?? servers,
+      readable: servers !== null,
+    }));
+  }
+
   /** Every agent's servers; `null`, and a log line, for a config that cannot be read. */
-  private async readEachAgent(): Promise<AgentServers[]> {
-    const agents: AgentServers[] = [];
+  private async readEachAgent(): Promise<{ meta: AgentMcpMeta; servers: ServerMap | null }[]> {
+    const agents: { meta: AgentMcpMeta; servers: ServerMap | null }[] = [];
     for (const agentId of getAllMcpAgentIds()) {
       const meta = getAgentMcpMeta(agentId, this.homeDir);
       if (!meta) continue;
@@ -158,6 +171,7 @@ export class McpService {
     if (errors.length) {
       throw new AggregateError(errors, `Failed to update MCP config for ${failures.join('; ')}`);
     }
+    this.loaded.clear();
   }
 }
 

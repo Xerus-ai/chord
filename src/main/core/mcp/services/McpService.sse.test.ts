@@ -19,6 +19,7 @@ const FILES = {
   gemini: ['.gemini', 'settings.json'],
   qwen: ['.qwen', 'settings.json'],
   copilot: ['.copilot', 'mcp-config.json'],
+  amp: ['.config', 'amp', 'settings.json'],
 };
 type Agent = keyof typeof FILES;
 
@@ -149,6 +150,83 @@ describe('McpService.saveServer with an SSE server', () => {
 
     await expect(save).rejects.toThrow(/gemini: .*claude/);
     await expect(fs.stat(path.join(home, '.gemini'))).rejects.toThrow('ENOENT');
+  });
+
+  it('leaves disagreeing agents their transports when a failed save is tried again', async () => {
+    const claudeJson = path.join(home, '.claude.json');
+    await writeServers('claude', { docs: { type: 'sse', url: SSE_URL } });
+    await writeServers('copilot', { docs: { type: 'http', url: SSE_URL } });
+    const edited = { ...(await loadDocs()), url: 'https://example.org/sse' };
+    const intact = await fs.readFile(claudeJson, 'utf-8');
+    await fs.writeFile(claudeJson, intact.slice(0, -4));
+    await expect(service.saveServer(edited)).rejects.toThrow(/claude/);
+    await fs.writeFile(claudeJson, intact);
+
+    await service.saveServer(edited);
+
+    expect(await readDocs('claude')).toEqual({ type: 'sse', url: edited.url });
+    expect(await readDocs('copilot')).toEqual({ type: 'http', url: edited.url, tools: ['*'] });
+  });
+
+  it('keeps it when it moves off an agent whose config broke since the load', async () => {
+    const claudeJson = path.join(home, '.claude.json');
+    await writeServers('claude', { docs: { type: 'sse', url: SSE_URL } });
+    const moved = { ...(await loadDocs()), providers: ['copilot'] };
+    const intact = await fs.readFile(claudeJson, 'utf-8');
+    await fs.writeFile(claudeJson, intact.slice(0, -4));
+    await expect(service.saveServer(moved)).rejects.toThrow(/claude/);
+    await fs.writeFile(claudeJson, intact);
+
+    await service.saveServer(moved);
+
+    expect(JSON.parse(await fs.readFile(claudeJson, 'utf-8'))).toEqual({ mcpServers: {} });
+    expect(await readDocs('copilot')).toEqual({ type: 'sse', url: SSE_URL, tools: ['*'] });
+  });
+
+  it('still writes a new HTTP server to the other agents beside a broken config', async () => {
+    await fs.writeFile(path.join(home, '.claude.json'), '{"mcpServers": {');
+    await service.loadAll();
+
+    const save = service.saveServer({
+      name: 'docs',
+      transport: 'http',
+      url: HTTP_URL,
+      providers: ['claude', 'copilot'],
+    });
+
+    await expect(save).rejects.toThrow(/claude/);
+    expect(await readDocs('copilot')).toEqual({ type: 'http', url: HTTP_URL, tools: ['*'] });
+  });
+
+  it('goes by the files as they are once a save reached all of them', async () => {
+    await writeServers('claude', { docs: { type: 'sse', url: SSE_URL } });
+    const docs = await loadDocs();
+    await service.saveServer(docs);
+    await writeServers('claude', { docs: { type: 'http', url: SSE_URL } });
+
+    await service.saveServer({ ...docs, providers: ['claude', 'copilot'] });
+
+    expect(await readDocs('copilot')).toEqual({ type: 'http', url: SSE_URL, tools: ['*'] });
+  });
+
+  it('gives an entry without the type its agent expects the one another agent names', async () => {
+    await writeServers('claude', { docs: { type: 'sse', url: SSE_URL } });
+    await writeServers('amp', { docs: { url: SSE_URL } });
+
+    await service.saveServer(await loadDocs());
+
+    expect(await readDocs('amp')).toEqual({ type: 'sse', url: SSE_URL });
+  });
+
+  it('shares a server as HTTP when one agent states SSE and another HTTP for its URL', async () => {
+    await writeServers('claude', { docs: { type: 'http', url: HTTP_URL } });
+    await writeServers('qwen', { docs: { url: HTTP_URL } });
+
+    await service.saveServer({ ...(await loadDocs()), providers: ['claude', 'qwen', 'copilot'] });
+
+    expect(await readDocs('claude')).toEqual({ type: 'http', url: HTTP_URL });
+    expect(await readDocs('qwen')).toEqual({ url: HTTP_URL });
+    expect(await readDocs('copilot')).toEqual({ type: 'http', url: HTTP_URL, tools: ['*'] });
   });
 
   it('writes a server no agent holds yet as HTTP', async () => {
