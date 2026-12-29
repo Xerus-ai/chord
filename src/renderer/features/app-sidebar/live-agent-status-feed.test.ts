@@ -5,9 +5,9 @@ import {
   type AgentEventType,
 } from '@shared/events/agentEvents';
 import { createEventEmitter } from '@shared/ipc/events';
+import type { LiveStatusSnapshot } from '@shared/live-session-status';
 import { turnStreamChannel, type TurnStreamAction } from '@shared/stream-items';
 import { createLiveAgentStatusFeed, type LiveAgentStatusFeed } from './live-agent-status-feed';
-import type { LiveStatusSnapshot } from './live-worktree-status-reducer';
 import { useLiveWorktreeStatusStore } from './live-worktree-status-store';
 
 const S1 = { sessionId: 's1', workItemId: 'wi-a', worktreeId: 'wt-1' };

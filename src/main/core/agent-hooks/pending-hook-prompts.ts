@@ -2,9 +2,8 @@ import type { AgentEvent } from '@shared/events/agentEvents';
 
 /**
  * The latest unanswered hook prompt (PTY permission / elicitation dialog) per
- * agent session, so `agentSessions.listPendingInputSessions` can seed the
- * needs-input dot at mount for sessions whose prompt arrived before the
- * renderer was listening. Same semantics as the renderer's
+ * agent session, so `agentSessions.getLiveStatus` can report the sessions
+ * whose prompt arrived before the renderer was listening. Same semantics as the renderer's
  * `live-worktree-status-reducer.ts`: a pending notification sets it, any later
  * notification means the agent moved past its prompt, and stop/error clears
  * it. In-memory on purpose — a prompt dies with the process that asked it.

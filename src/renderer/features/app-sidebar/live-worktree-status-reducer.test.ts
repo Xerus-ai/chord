@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { NotificationType } from '@shared/events/agentEvents';
+import type { LiveStatusSnapshot } from '@shared/live-session-status';
 import type { StreamItem, TurnStreamAction } from '@shared/stream-items';
 import {
   applyAgentEvent,
   applySnapshot,
   applyTurnStreamEvent,
   createInitialLiveWorktreeStatusState,
-  type LiveStatusSnapshot,
   type LiveWorktreeStatusState,
 } from './live-worktree-status-reducer';
 
