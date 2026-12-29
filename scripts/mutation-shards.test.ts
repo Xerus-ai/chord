@@ -339,3 +339,49 @@ describe('the mutation jobs of ci.yml (zb8y.1)', () => {
     expect(judged).toContain(`--join ${String(down.path)}`);
   });
 });
+
+// devstation-2dgv.180: GitHub checks a pull request out merged into today's main, while the event's
+// base.sha stays main as it was when the pull request was opened. Measured from there, PR 62, one
+// text file, planned 71 shards for what others had merged since.
+describe('the base of the mutation jobs of ci.yml (2dgv.180)', () => {
+  type Job = { steps: { run?: string; env?: Record<string, string> }[] };
+  const { jobs } = parse(readFileSync(join(APP, '.github', 'workflows', 'ci.yml'), 'utf8')) as {
+    jobs: Record<string, Job>;
+  };
+
+  it.each(['mutation-plan', 'mutation-shard', 'mutation'])(
+    '%s measures only the lines of a pull request opened before another merged',
+    (job) => {
+      const dir = repo({ 'src/a.ts': 'export {};\n' });
+      const git = (...args: string[]) => {
+        const id = ['-c', 'user.name=t', '-c', 'user.email=t@t.invalid'];
+        const r = spawnSync('git', [...id, ...args], { cwd: dir, encoding: 'utf8' });
+        if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
+        return r.stdout.trim();
+      };
+      const opened = git('rev-parse', 'HEAD');
+      git('checkout', '-q', '-b', 'mine');
+      put(dir, { 'src/mine.ts': filler(3) });
+      git('add', '.');
+      git('commit', '-q', '-m', 'mine');
+      const head = git('rev-parse', 'HEAD');
+      git('checkout', '-q', 'main');
+      put(dir, { 'src/theirs.ts': filler(1817) });
+      git('add', '.');
+      git('commit', '-q', '-m', 'another pull request merged');
+      git('checkout', '-q', '--detach');
+      git('merge', '-q', '--no-ff', '-m', 'refs/pull/7/merge', 'mine');
+      const event: Record<string, string> = {
+        'github.sha': git('rev-parse', 'HEAD'),
+        'github.event.pull_request.base.sha': opened,
+        'github.event.pull_request.head.sha': head,
+      };
+      const step = jobs[job].steps.find((s) => s.run?.includes('--changed "$BASE"'));
+      const base = String(step?.env?.BASE).replace(/\$\{\{ (\S+) \}\}/g, (_, name) => event[name]);
+
+      const listed = run(dir, '--changed', base, '--list', '--break', '50');
+      expect(listed.stdout.trim(), listed.stderr).toBe('src/mine.ts:1-3');
+      expect(JSON.parse(run(dir, '--changed', base, '--plan').stdout)).toEqual([1]);
+    }
+  );
+});
