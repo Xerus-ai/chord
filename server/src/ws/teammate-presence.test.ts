@@ -215,13 +215,14 @@ describe('teammate presence (real DB)', () => {
     await makeTeam(alice, bob, carol);
     const teammate = connect(bob);
 
-    // The database answers the first membership read last.
+    // The database answers the first read of alice's teammates last.
     const transport = neonConfig.fetchFunction ?? fetch;
     let release = () => {};
     const held = new Promise<void>((resolve) => (release = resolve));
     let reads = 0;
     neonConfig.fetchFunction = async (url: string, init: RequestInit) => {
-      if (String(init.body).includes('org_memberships') && ++reads === 1) await held;
+      const body = String(init.body);
+      if (body.includes('org_memberships') && body.includes(alice) && ++reads === 1) await held;
       return transport(url, init);
     };
     try {
