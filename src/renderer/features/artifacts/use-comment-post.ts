@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 
 /**
  * Posts a composer's comment, one at a time. `post` answers true when the
@@ -6,8 +6,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
  * then may the composer clear or close itself. A comment that failed stays in
  * the composer (its sender has reported why), and one stored after its
  * composer was closed does not touch a composer opened since.
+ *
+ * Posting disables the button it was sent from, which drops the focus to the
+ * page: it goes back to `field` once the post is answered.
  */
-export function useCommentPost() {
+export function useCommentPost(field: RefObject<HTMLTextAreaElement | null>) {
   const [posting, setPosting] = useState(false);
   const inFlight = useRef(false);
   const mounted = useRef(false);
@@ -19,7 +22,7 @@ export function useCommentPost() {
     };
   }, []);
 
-  const post = useCallback(async (send: () => Promise<boolean>): Promise<boolean> => {
+  const post = async (send: () => Promise<boolean>): Promise<boolean> => {
     if (inFlight.current) return false;
     inFlight.current = true;
     setPosting(true);
@@ -29,8 +32,9 @@ export function useCommentPost() {
     } finally {
       inFlight.current = false;
       setPosting(false);
+      if (document.activeElement === document.body) field.current?.focus();
     }
-  }, []);
+  };
 
   return { posting, post };
 }

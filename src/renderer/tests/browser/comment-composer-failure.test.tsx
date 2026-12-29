@@ -238,6 +238,25 @@ describe('a comment on the file', () => {
   });
 });
 
+describe('focus after a refused post sent from its button', () => {
+  it.each([
+    ['card', FILE_COMMENT, 'Post'],
+    ['page', 'Add a comment…', 'Comment'],
+  ] as const)('is back in the %s composer', async (surface, placeholder, send) => {
+    const { view } = render(surface);
+    const answer = holdPost();
+    await type(view, placeholder, 'The total is wrong');
+    // Past the card's own focus on opening, which would hide a lost focus.
+    await settled();
+    button(view, send).focus();
+    await userEvent.keyboard('{Enter}');
+    await vi.waitFor(() => expect(button(view, send).disabled).toBe(true));
+    answer('refuse');
+    await expectFailureShown();
+    await vi.waitFor(() => expect(document.activeElement).toBe(field(view, placeholder)));
+  });
+});
+
 describe('a reply', () => {
   async function openReply(): Promise<ReturnType<typeof render>> {
     answerList = () => ({ success: true, data: { comments: [row('c-1', 'Which currency?')] } });
@@ -332,7 +351,9 @@ describe('a comment on a document selection', () => {
     await userEvent.click(button(view, 'Comment'));
     await vi.waitFor(() => expect(posts).toHaveLength(1));
 
-    await userEvent.click(second, { position: { x: 300, y: 5 } });
+    // Right of the toolbar and the composer, which cover the start of the line.
+    await userEvent.click(second, { position: { x: 760, y: 10 } });
+    await vi.waitFor(() => expect(second.contains(window.getSelection()!.anchorNode)).toBe(true));
     answer('refuse');
     await expectFailureShown();
     expect(field(view, 'Add a comment…')?.value).toBe('Name the provider');
@@ -341,5 +362,32 @@ describe('a comment on a document selection', () => {
     await userEvent.click(button(view, 'Comment'));
     await vi.waitFor(() => expect(field(view, 'Add a comment…')).toBeNull());
     expect(posts.map((p) => p.anchorText)).toEqual(['Payments', 'Payments']);
+  });
+
+  it('moves a refused comment to a new selection when Comment is clicked again', async () => {
+    const { view } = render('document');
+    await vi.waitFor(() => expect(view.querySelectorAll('.ProseMirror p')).toHaveLength(2));
+    const [first, second] = view.querySelectorAll('.ProseMirror p');
+    const toolbarComment = () => document.querySelector('button[title="Comment"]');
+    await userEvent.dblClick(first, { position: { x: 20, y: 10 } });
+    await vi.waitFor(() => expect(toolbarComment()).not.toBeNull());
+    await userEvent.click(toolbarComment()!);
+    answerPost = () => REFUSED;
+    await type(view, 'Add a comment…', 'Name the provider');
+    await userEvent.click(button(view, 'Comment'));
+    await expectFailureShown();
+
+    // The composer covers the second line, so its word is selected without the mouse.
+    view.querySelector<HTMLElement>('.ProseMirror')!.focus();
+    window.getSelection()!.selectAllChildren(second);
+    await vi.waitFor(() => expect(toolbarComment()).not.toBeNull());
+    await userEvent.click(toolbarComment()!);
+    await vi.waitFor(() => expect(document.activeElement).toBe(field(view, 'Add a comment…')));
+    expect(field(view, 'Add a comment…')?.value).toBe('Name the provider');
+
+    answerPost = stored;
+    await userEvent.keyboard('{Enter}');
+    await vi.waitFor(() => expect(field(view, 'Add a comment…')).toBeNull());
+    expect(posts.map((p) => p.anchorText)).toEqual(['Payments', 'Refunds']);
   });
 });

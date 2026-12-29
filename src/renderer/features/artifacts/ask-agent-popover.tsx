@@ -76,7 +76,7 @@ export function AskAgentCard({
 }: AskAgentCardProps) {
   const [text, setText] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const { posting, post } = useCommentPost();
+  const { posting, post } = useCommentPost(textareaRef);
   const canSubmit = text.trim().length > 0 && !posting;
 
   useEffect(() => {

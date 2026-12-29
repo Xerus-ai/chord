@@ -5,6 +5,7 @@ import { useCommentPost } from './use-comment-post';
 
 export interface MentionTextareaHandle {
   submit: () => void;
+  focus: () => void;
 }
 
 interface MentionTextareaProps {
@@ -94,9 +95,9 @@ export const MentionTextarea = forwardRef<MentionTextareaHandle, MentionTextarea
     );
     const [query, setQuery] = useState<string | null>(null);
     const [activeIndex, setActiveIndex] = useState(0);
-    const { posting, post } = useCommentPost();
     const mentionsRef = useRef<Map<string, string>>(new Map());
     const textareaRef = useRef<HTMLTextAreaElement>(null);
+    const { posting, post } = useCommentPost(textareaRef);
 
     useEffect(() => {
       if (!mentionsEnabled) return;
@@ -185,7 +186,10 @@ export const MentionTextarea = forwardRef<MentionTextareaHandle, MentionTextarea
       onPosted?.();
     };
 
-    useImperativeHandle(ref, () => ({ submit: () => void submit() }));
+    useImperativeHandle(ref, () => ({
+      submit: () => void submit(),
+      focus: () => textareaRef.current?.focus(),
+    }));
 
     const canSubmit = value.trim().length > 0 && !posting;
     useEffect(() => {

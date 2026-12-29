@@ -84,66 +84,48 @@ export function CloudPageView({
     void refetch();
   }, [refetch]);
 
-  if (query.error) {
-    return (
-      <div className="flex min-h-0 flex-1 flex-col">
-        <ArtifactLoadError
-          message={`The page could not be loaded: ${query.error.message}`}
-          onRetry={handleReload}
-        />
-      </div>
-    );
-  }
+  const state = query.error ? undefined : query.data;
+  const ready = state?.kind === 'ready' ? state : null;
+  const loadError = query.error
+    ? `The page could not be loaded: ${query.error.message}`
+    : state?.kind === 'error'
+      ? state.message
+      : null;
 
-  const state = query.data;
-  if (!state) {
-    return (
-      <div className="flex min-h-0 flex-1 flex-col">
-        <CenteredNote text="Preparing page…" />
-      </div>
-    );
-  }
-
-  if (state.kind === 'no-view') {
-    return (
-      <div className="flex min-h-0 flex-1 flex-col">
-        <CenteredNote text={state.message} />
-      </div>
-    );
-  }
-
-  if (state.kind === 'error') {
-    return (
-      <div className="flex min-h-0 flex-1 flex-col">
-        <ArtifactLoadError message={state.message} onRetry={handleReload} />
-      </div>
-    );
-  }
-
+  // The card stays in one place in the tree: a page prepared again, or one
+  // that no longer loads, must not take a comment being written with it.
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex-shrink-0 border-b border-border-subtle px-4 py-2 text-tiny tracking-tiny text-text-passive">
-        {state.label}
-      </div>
-      {pageError && (
+      {ready && (
+        <div className="flex-shrink-0 border-b border-border-subtle px-4 py-2 text-tiny tracking-tiny text-text-passive">
+          {ready.label}
+        </div>
+      )}
+      {loadError && <ArtifactLoadError message={loadError} onRetry={handleReload} />}
+      {ready && pageError && (
         <ArtifactLoadError message={`Page error: ${pageError}`} onRetry={handleReload} />
       )}
       <div className="relative flex min-h-0 flex-1 flex-col">
-        <PageFrame
-          key={state.url}
-          url={state.url}
-          theme={effectiveTheme}
-          title={title}
-          sizing="fill"
-          onPageError={setPageError}
-          onNavigationBlocked={handleReload}
-          mode={frameMode}
-          modeEpoch={modeEpoch}
-          onElementPicked={onElementPicked}
-          pins={previewVersion ? NO_PINS : pins}
-          selectedPin={previewVersion ? null : selectedPin}
-          onPinSelected={onPinSelected}
-        />
+        {ready && (
+          <PageFrame
+            key={ready.url}
+            url={ready.url}
+            theme={effectiveTheme}
+            title={title}
+            sizing="fill"
+            onPageError={setPageError}
+            onNavigationBlocked={handleReload}
+            mode={frameMode}
+            modeEpoch={modeEpoch}
+            onElementPicked={onElementPicked}
+            pins={previewVersion ? NO_PINS : pins}
+            selectedPin={previewVersion ? null : selectedPin}
+            onPinSelected={onPinSelected}
+          />
+        )}
+        {!ready && !loadError && (
+          <CenteredNote text={state?.kind === 'no-view' ? state.message : 'Preparing page…'} />
+        )}
         {picked && (
           <PagePickCard
             picked={picked}

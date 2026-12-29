@@ -306,11 +306,14 @@ export function ArtifactEditor({
   }, [editor, content, seedFromFileIfEmpty]);
 
   const [composerOpen, setComposerOpen] = useState(false);
+  // Counts the clicks on Comment: each puts the composer on the selection of that moment.
+  const [commentRequest, setCommentRequest] = useState(0);
   const [askAgentOpen, setAskAgentOpen] = useState(false);
 
   const handleCommentClick = useCallback(() => {
     setAskAgentOpen(false);
     setComposerOpen(true);
+    setCommentRequest((n) => n + 1);
   }, []);
 
   const handleAskAgentClick = useCallback(() => {
@@ -363,6 +366,7 @@ export function ArtifactEditor({
           <FloatingComposer
             editor={editor}
             workItemId={workItemId}
+            request={commentRequest}
             onSubmit={onCommentCreate}
             onClose={handleComposerClose}
           />

@@ -1,11 +1,13 @@
 import type { Editor } from '@tiptap/react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { MentionTextarea, type MentionTextareaHandle } from './mention-textarea';
 import type { AnchoredComment } from './use-workspace-comment-handlers';
 
 interface FloatingComposerProps {
   editor: Editor;
   workItemId: string;
+  /** Changes when the user asks to comment on the current selection, also while this is open. */
+  request: number;
   onSubmit: (comment: AnchoredComment) => Promise<boolean>;
   /** Cancelled, or the comment was stored. */
   onClose: () => void;
@@ -33,18 +35,32 @@ function anchorAtSelection(editor: Editor): ComposerAnchor | null {
   };
 }
 
-export function FloatingComposer({ editor, workItemId, onSubmit, onClose }: FloatingComposerProps) {
+export function FloatingComposer({
+  editor,
+  workItemId,
+  request,
+  onSubmit,
+  onClose,
+}: FloatingComposerProps) {
   const composerRef = useRef<MentionTextareaHandle>(null);
   const [canSubmit, setCanSubmit] = useState(false);
-  // Held from the first post on: a click in the document meanwhile moves the
-  // selection, and the composer must still be there if the post fails.
-  const [submittedAnchor, setSubmittedAnchor] = useState<ComposerAnchor | null>(null);
-  const anchor = submittedAnchor ?? anchorAtSelection(editor);
+  // The anchor is the selection the user asked to comment on. A click in the
+  // document moves the selection but leaves the composer, and its text, there;
+  // only asking again moves it (adjusted while rendering, as page-pick.tsx does).
+  const [held, setHeld] = useState(() => ({ request, anchor: anchorAtSelection(editor) }));
+  if (held.request !== request) {
+    setHeld({ request, anchor: anchorAtSelection(editor) ?? held.anchor });
+  }
+  const { anchor } = held;
+
+  useEffect(() => {
+    composerRef.current?.focus();
+  }, [request]);
+
   if (!anchor) return null;
   const { from, selectedText, top, left } = anchor;
 
   const handleSubmit = (body: string, mentionedUserIds: string[]) => {
-    setSubmittedAnchor(anchor);
     return onSubmit({
       body,
       anchor_key: String(from),
