@@ -123,10 +123,8 @@ function clearPending(pendingInput: PendingInput, sessionId: string): PendingInp
 }
 
 /**
- * Route one live `AgentEvent` into the state. Events with no `workItemId`
- * (the classifier path — see `event-enricher.ts` vs `classifier-wiring.ts`)
- * are skipped, matching the pre-T0.7 behaviour: only hook-sourced events
- * (which always carry `workItemId`) drive running/streaming state.
+ * Route one live `AgentEvent` into the state, from an agent's hooks or read from
+ * its output (`classifier-wiring.ts`). Events with no `workItemId` are skipped.
  */
 export function applyAgentEvent(
   state: LiveWorktreeStatusState,

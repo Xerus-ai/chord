@@ -21,15 +21,20 @@ const PENDING_NOTIFICATION_TYPES: ReadonlySet<string> = new Set([
   'elicitation_dialog',
 ]);
 
+/** Whether an agent event is a prompt that waits on the user. */
+export function isPendingPrompt(
+  type: AgentEvent['type'],
+  notificationType: string | undefined
+): boolean {
+  return type === 'notification' && PENDING_NOTIFICATION_TYPES.has(notificationType ?? '');
+}
+
 const promptBySession = new Map<string, PendingHookPrompt>();
 
 export function recordHookPromptEvent(
   event: Pick<AgentEvent, 'type' | 'workItemId' | 'sessionId' | 'worktreeId' | 'payload'>
 ): void {
-  const pending =
-    event.type === 'notification' &&
-    PENDING_NOTIFICATION_TYPES.has(event.payload.notificationType ?? '');
-  if (!pending) {
+  if (!isPendingPrompt(event.type, event.payload.notificationType)) {
     promptBySession.delete(event.sessionId);
     return;
   }

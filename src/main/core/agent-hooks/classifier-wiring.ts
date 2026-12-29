@@ -9,7 +9,7 @@ import { log } from '@main/lib/logger';
 import { createClassifier } from './classifiers';
 import { stripAnsi, type ClassificationResult } from './classifiers/base';
 import { maybeShowNotification } from './notification';
-import { recordHookPromptEvent } from './pending-hook-prompts';
+import { isPendingPrompt, recordHookPromptEvent } from './pending-hook-prompts';
 
 const IDLE_THRESHOLD_MS = 2500;
 const COOLDOWN_MS = 10_000;
@@ -32,7 +32,13 @@ function isAppFocused(): boolean {
 
 // ── Emission guard ───────────────────────────────────────────────────
 
+/**
+ * Holds back repeats, and changes that follow too soon. Whether the agent waits
+ * on the user is never held back: it prints nothing more while it waits, or
+ * once it is idle again, so nothing later would correct a dropped change.
+ */
 function createEmissionGuard() {
+  let isWaiting = false;
   let lastEmittedKey: string | undefined;
   let lastEmitTime = 0;
   let chunksSinceLastEmit = 0;
@@ -47,17 +53,17 @@ function createEmissionGuard() {
 
     shouldEmit(result: ClassificationResult): boolean {
       const key = classificationKey(result);
+      const waits =
+        result?.type === 'notification' && isPendingPrompt(result.type, result.notificationType);
+      const waitingChanged = waits !== isWaiting;
 
-      if (!key) {
-        lastEmittedKey = undefined;
-        return false;
-      }
-
-      if (key === lastEmittedKey) return false;
+      if (!key) lastEmittedKey = undefined;
+      if (!waitingChanged && (!key || key === lastEmittedKey)) return false;
 
       const now = Date.now();
-      if (now - lastEmitTime < COOLDOWN_MS) return false;
+      if (!waitingChanged && now - lastEmitTime < COOLDOWN_MS) return false;
 
+      isWaiting = waits;
       lastEmittedKey = key;
       lastEmitTime = now;
       chunksSinceLastEmit = 0;
@@ -107,8 +113,10 @@ export function wireAgentClassifier({
         // Fail fast: a classifier still wired to a torn-down session is a bug.
         const worktree = resolveSessionWorktreeRow(conversationId);
 
+        // No result: output pushed the agent's prompt away without saying what
+        // it does now. A notification without a type reports just that.
         const event: AgentEvent = {
-          type: result!.type,
+          type: result?.type ?? 'notification',
           source: 'classifier',
           ptyId,
           providerId,
@@ -120,9 +128,8 @@ export function wireAgentClassifier({
           worktreeId: worktree.id,
           timestamp: Date.now(),
           payload: {
-            message: result!.message,
-            notificationType:
-              result!.type === 'notification' ? result!.notificationType : undefined,
+            message: result?.message,
+            notificationType: result?.type === 'notification' ? result.notificationType : undefined,
           },
         };
         recordHookPromptEvent(event);

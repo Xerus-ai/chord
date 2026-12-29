@@ -150,6 +150,8 @@ export function translateResultMessage(
       type: 'error',
       message: `Session ended: ${detail}`,
     });
+    // One result ends every turn, a failed or interrupted one included.
+    events.push({ type: 'turn_completed', ...(historyRef ? { historyRef } : {}) });
   }
 
   return events;
