@@ -295,15 +295,33 @@ async function removeNewFile(
   else await ctx.exec('rm', ['-f', '--', filePath], within(timeoutMs));
 }
 
+/** Exits 3 when the folder `$1`, links followed, is not the working folder or below it. */
+const FOLDER_IS_INSIDE = `root=$(pwd -P) || exit 1
+[ -d "$1" ] || exit 0
+cd -P -- "$1" || exit 1
+case "$(pwd -P)/" in "$root"/*) ;; *) exit 3 ;; esac`;
+
 /**
  * Git never works beyond a link, but `removeNewFile` would. The parent is what
- * counts: a link that is itself the discarded file is removed as a link.
+ * counts: a link that is itself the discarded file is removed as a link. A
+ * parent that is gone holds nothing to remove.
  */
-function assertParentInsideCheckout(ctx: IExecutionContext, filePath: string): void {
-  if (!ctx.supportsLocalSpawn) return;
-  const root = path.resolve(ctx.root ?? '');
-  if (!resolvesInside(root, path.dirname(path.resolve(root, filePath)))) {
-    throw new Error(`path resolves outside the repo: ${filePath}`);
+async function assertParentInsideCheckout(
+  ctx: IExecutionContext,
+  filePath: string,
+  timeoutMs: number
+): Promise<void> {
+  const refusal = new Error(`path resolves outside the repo: ${filePath}`);
+  if (ctx.supportsLocalSpawn) {
+    const root = path.resolve(ctx.root ?? '');
+    if (!resolvesInside(root, path.dirname(path.resolve(root, filePath)))) throw refusal;
+    return;
+  }
+  const parent = path.posix.dirname(filePath);
+  try {
+    await ctx.exec('sh', ['-c', FOLDER_IS_INSIDE, 'sh', parent], within(timeoutMs));
+  } catch (error) {
+    throw (error as { code?: unknown }).code === 3 ? refusal : error;
   }
 }
 
@@ -319,7 +337,7 @@ export async function revertFilesInTurn(
   const inHead = await filesInHead(ctx, filePaths, timeoutMs);
   const tracked = filePaths.filter((f) => inHead.has(f));
   const untracked = filePaths.filter((f) => !inHead.has(f));
-  for (const filePath of untracked) assertParentInsideCheckout(ctx, filePath);
+  for (const filePath of untracked) await assertParentInsideCheckout(ctx, filePath, timeoutMs);
 
   if (tracked.length > 0) await gitOnFiles(ctx, ['checkout', 'HEAD'], tracked, timeoutMs);
   if (untracked.length === 0) return;
