@@ -1,7 +1,7 @@
 import { realpathSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import type * as esbuild from 'esbuild';
-import { isPathInside } from './path-containment';
+import { isPathInside, realRoots } from './path-containment';
 
 export interface BundleInputsCollector {
   plugin: esbuild.Plugin;
@@ -22,7 +22,8 @@ interface ResolvePassthrough {
  *    happily follow `import c from 'C:/Users/x/.credentials.json'` or a
  *    `../../` chain and inline the bytes into the bundle. Every resolved file
  *    is realpath'd (so a symlink cannot stand in for the target) and must sit
- *    under one of `allowedRoots`, or the build fails with a named error.
+ *    under the real path of one of `allowedRoots`, or the build fails with a
+ *    named error.
  * 2. Input tracking. The set of files actually read is what the prepare cache
  *    keys on, so editing an imported sibling rebuilds the page — not only
  *    edits to the entry file.
@@ -37,6 +38,7 @@ interface ResolvePassthrough {
  */
 export function createBundleInputsPlugin(allowedRoots: string[]): BundleInputsCollector {
   const inputs = new Set<string>();
+  const roots = realRoots(allowedRoots);
   const plugin: esbuild.Plugin = {
     name: 'chord-bundle-inputs',
     setup(build) {
@@ -56,7 +58,7 @@ export function createBundleInputsPlugin(allowedRoots: string[]): BundleInputsCo
         }
         if ((resolved.pluginData as ResolvePassthrough | undefined)?.inMemory) return resolved;
         const realPath = realpathSync.native(resolved.path);
-        if (!allowedRoots.some((root) => isPathInside(root, realPath))) {
+        if (!roots.some((root) => isPathInside(root, realPath))) {
           return {
             errors: [
               {
