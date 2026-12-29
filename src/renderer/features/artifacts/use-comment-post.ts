@@ -8,7 +8,8 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
  * composer was closed does not touch a composer opened since.
  *
  * Posting disables the button it was sent from, which drops the focus to the
- * page: it goes back to `field` once the post is answered.
+ * page: it goes back to `field` once the post is answered, unless the user
+ * has clicked somewhere else since.
  */
 export function useCommentPost(field: RefObject<HTMLTextAreaElement | null>) {
   const [posting, setPosting] = useState(false);
@@ -26,13 +27,21 @@ export function useCommentPost(field: RefObject<HTMLTextAreaElement | null>) {
     if (inFlight.current) return false;
     inFlight.current = true;
     setPosting(true);
+    let clickedElsewhere = false;
+    const noteClick = () => {
+      clickedElsewhere = true;
+    };
+    document.addEventListener('pointerdown', noteClick, true);
     try {
       const stored = await send();
       return stored && mounted.current;
     } finally {
       inFlight.current = false;
       setPosting(false);
-      if (document.activeElement === document.body) field.current?.focus();
+      document.removeEventListener('pointerdown', noteClick, true);
+      if (!clickedElsewhere && document.activeElement === document.body) {
+        field.current?.focus({ preventScroll: true });
+      }
     }
   };
 

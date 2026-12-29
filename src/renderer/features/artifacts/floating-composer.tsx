@@ -46,27 +46,41 @@ export function FloatingComposer({
   const [canSubmit, setCanSubmit] = useState(false);
   // The anchor is the selection the user asked to comment on. A click in the
   // document moves the selection but leaves the composer, and its text, there;
-  // only asking again moves it (adjusted while rendering, as page-pick.tsx does).
+  // only asking again moves it (adjusted while rendering, as page-pick.tsx does),
+  // and not under a comment being posted.
   const [held, setHeld] = useState(() => ({ request, anchor: anchorAtSelection(editor) }));
-  if (held.request !== request) {
+  const [posting, setPosting] = useState(false);
+  if (held.request !== request && !posting) {
     setHeld({ request, anchor: anchorAtSelection(editor) ?? held.anchor });
   }
   const { anchor } = held;
 
+  const latestRequest = useRef(request);
   useEffect(() => {
+    latestRequest.current = request;
     composerRef.current?.focus();
   }, [request]);
 
   if (!anchor) return null;
   const { from, selectedText, top, left } = anchor;
 
-  const handleSubmit = (body: string, mentionedUserIds: string[]) => {
-    return onSubmit({
+  const handleSubmit = async (body: string, mentionedUserIds: string[]) => {
+    setPosting(true);
+    const stored = await onSubmit({
       body,
       anchor_key: String(from),
       anchor_text: selectedText || null,
       mentioned_user_ids: mentionedUserIds,
     });
+    setPosting(false);
+    // A refused comment stays on what it was written about.
+    if (!stored) setHeld({ request: latestRequest.current, anchor });
+    return stored;
+  };
+
+  // Asked for again while the comment was posted: it now opens on that selection.
+  const handlePosted = () => {
+    if (latestRequest.current === held.request) onClose();
   };
 
   return (
@@ -86,7 +100,7 @@ export function FloatingComposer({
         placeholder="Add a comment…"
         autoFocus
         onSubmit={handleSubmit}
-        onPosted={onClose}
+        onPosted={handlePosted}
         onCancel={onClose}
         onCanSubmitChange={setCanSubmit}
         className="w-full resize-none rounded-md border border-border bg-surface-raised px-2.5 py-2 text-body tracking-body text-text outline-none transition-colors placeholder:text-text-passive focus:border-border-strong"
