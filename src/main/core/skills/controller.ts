@@ -1,9 +1,11 @@
 import { createRPCController } from '@/shared/ipc/rpc';
+import { getDetectedAgents, listProviderCommands } from '@main/core/skills/agent-commands';
 import { skillsService } from '@main/core/skills/SkillsService';
 import { findWorktreeRow, getPrimaryWorktreeRow } from '@main/core/worktrees/worktree-lookup';
 import { log } from '@main/lib/logger';
+import { skillsArgSchemas } from './controller-args';
 
-export const skillsController = createRPCController({
+const handlers = {
   getCatalog: async () => {
     try {
       const catalog = await skillsService.getCatalogIndex();
@@ -66,7 +68,7 @@ export const skillsController = createRPCController({
       } else if (args.workItemId) {
         repoPath = getPrimaryWorktreeRow(args.workItemId).path;
       }
-      const commands = await skillsService.listProviderCommands(args.providerId, repoPath);
+      const commands = await listProviderCommands(args.providerId, repoPath);
       return { success: true as const, data: commands };
     } catch (error) {
       log.error('Failed to list provider commands:', error);
@@ -79,7 +81,7 @@ export const skillsController = createRPCController({
 
   getDetectedAgents: async () => {
     try {
-      const agents = await skillsService.getDetectedAgents();
+      const agents = await getDetectedAgents();
       return { success: true, data: agents };
     } catch (error) {
       log.error('Failed to detect agents:', error);
@@ -96,4 +98,6 @@ export const skillsController = createRPCController({
       return { success: false, error: error instanceof Error ? error.message : String(error) };
     }
   },
-});
+};
+
+export const skillsController = createRPCController(handlers, skillsArgSchemas);

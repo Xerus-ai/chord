@@ -1,16 +1,15 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { LocalExecutionContext } from '@main/core/execution-context/local-execution-context';
+import { QUEUED_TIMEOUT_MS, within } from '@main/core/git/bounded-git';
+import { queueIndexOp } from '@main/core/git/git-index-queue';
 import { planPullRequestPush } from '@main/core/git/impl/pull-request-push';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
 import { findWorktreeRowByPath } from '@main/core/worktrees/worktree-lookup';
-import { enqueueRepoIndexOp } from './git-index-queue';
 import { recordGitOperationOutcome } from './git-operation-status';
 
 const execFileAsync = promisify(execFile);
 
-const ADD_TIMEOUT_MS = 10_000;
-const COMMIT_TIMEOUT_MS = 15_000;
 const PUSH_TIMEOUT_MS = 30_000;
 
 /**
@@ -44,15 +43,10 @@ async function withGitOperationStatus<T>(repoPath: string, op: () => Promise<T>)
  */
 export async function commitAndPushWorkItem(repoPath: string, message: string): Promise<void> {
   await withGitOperationStatus(repoPath, async () => {
-    await enqueueRepoIndexOp(repoPath, async () => {
-      await execFileAsync(GIT_EXECUTABLE, ['add', '-A'], {
-        cwd: repoPath,
-        timeout: ADD_TIMEOUT_MS,
-      });
-      await execFileAsync(GIT_EXECUTABLE, ['commit', '-m', message], {
-        cwd: repoPath,
-        timeout: COMMIT_TIMEOUT_MS,
-      });
+    const ctx = new LocalExecutionContext({ root: repoPath });
+    await queueIndexOp(ctx, async () => {
+      await ctx.exec(GIT_EXECUTABLE, ['add', '-A'], within(QUEUED_TIMEOUT_MS));
+      await ctx.exec(GIT_EXECUTABLE, ['commit', '-m', message], within(QUEUED_TIMEOUT_MS));
     });
 
     await pushBranch(repoPath);

@@ -8,7 +8,7 @@ import {
 } from '@main/core/artifacts/artifact-file-path';
 import { getArtifact } from '@main/core/artifacts/getArtifact';
 import { confineToCheckout } from '@main/core/work-items/repo-file-path';
-import { isPathInside } from './path-containment';
+import { isPathInside } from '@main/utils/path-containment';
 
 /** What kind of document a page origin serves at `/`. */
 export type PageSourceKind = 'html' | 'mdx' | 'prototype' | 'snapshot' | 'file';

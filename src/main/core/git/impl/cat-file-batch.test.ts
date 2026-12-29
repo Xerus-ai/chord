@@ -50,6 +50,21 @@ describe('CatFileBatch', () => {
     }
   });
 
+  it.each(['HEAD:evil\nHEAD:a.txt', 'HEAD:a.txt\r'])(
+    'rejects a query the line protocol cannot carry (%j) and keeps answering the next ones',
+    async (query) => {
+      const dir = makeTempRepo();
+      const batch = new CatFileBatch(dir);
+      try {
+        await expect(batch.read(query)).rejects.toThrow(/line break/);
+        expect(await batch.read('HEAD:does-not-exist.txt')).toBeNull();
+        expect(await batch.read('HEAD:a.txt')).toBe('hello\n');
+      } finally {
+        batch.dispose();
+      }
+    }
+  );
+
   it('rejects new reads after dispose', async () => {
     const dir = makeTempRepo();
     const batch = new CatFileBatch(dir);

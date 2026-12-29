@@ -3,6 +3,7 @@ import {
   copyFileSync,
   mkdirSync,
   mkdtempSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   unlinkSync,
@@ -12,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
+import { shortNameOf } from '../src/main/core/utils/_testing/short-name-of';
 import { decide, judge } from './mutation/run.mjs';
 
 /**
@@ -43,7 +45,9 @@ const git = (cwd: string, ...args: string[]) => {
   return r.stdout.trim();
 };
 const repo = (files: Record<string, string>) => {
-  const dir = mkdtempSync(join(tmpdir(), 'mutation-run-'));
+  // Vite resolves imports to real paths: under a Windows short name (`RUNNER~1`) no test would be
+  // related to the mutated file.
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'mutation-run-')));
   dirs.push(dir);
   put(dir, files);
   git(dir, 'init', '-q', '-b', 'main');
@@ -119,6 +123,19 @@ describe('test:mutation ranges (2dgv.115)', () => {
     expect(r.stdout.trim().split(/\r?\n/)).toEqual(['src/a.ts:2-2']);
   });
 
+  // Wrapping a block moves all of it to the right: only what was edited in it needs a test.
+  it('leaves out lines that were only indented, and keeps the one edited among them', () => {
+    const dir = repo({ 'src/a.ts': lines(5) });
+    const moved = lines(5).replace(/^(?=.)/gm, '  ');
+    put(dir, { 'src/a.ts': moved });
+    const none = run(dir, '--changed', 'HEAD', '--break', '50');
+    expect(none.status, none.stdout + none.stderr).toBe(0);
+    expect(none.stdout).toContain('nothing to mutate');
+    put(dir, { 'src/a.ts': moved.replace('v3 = 3', 'v3 = 30') });
+    const r = run(dir, '--changed', 'HEAD', '--break', '50', '--list');
+    expect(r.stdout.trim().split(/\r?\n/)).toEqual(['src/a.ts:3-3']);
+  });
+
   it('exits 0 with nothing to mutate when no source line changed, without running Stryker', () => {
     const dir = repo({ 'src/a.ts': lines(2), 'src/a.test.ts': lines(2) });
     put(dir, { 'src/a.test.ts': lines(3) });
@@ -166,6 +183,21 @@ describe('test:mutation ranges (2dgv.115)', () => {
     expect(out[0]).toBe('error src/a.ts:2 B: x');
     expect(out.at(-1)).toContain('1 mutants on the changed lines ended in a runtime error');
     expect(decide({ ...judged, errors: [] }, 50).code).toBe(0);
+  });
+
+  // The runner breaking down says nothing about the tests: counted as caught, a machine short of
+  // memory would pass any change. Only a test file that could not load is the defect's doing.
+  it.each([
+    ['a dead worker', 'An error occurred outside of a test run: Error: Worker exited unexpectedly'],
+    ['a failed runner', 'Test runner crashed. Tried twice to restart it without any luck.'],
+  ])('does not count %s as caught', (_name, statusReason) => {
+    const mutant = { status: 'RuntimeError', statusReason, mutatorName: 'A', replacement: 'x' };
+    const report = {
+      files: { 'src/a.ts': { mutants: [{ ...mutant, location: { start: { line: 2 } } }] } },
+    };
+    const judged = judge(report, ['src/a.ts:1-3']);
+    expect(judged.killed).toBe(0);
+    expect(decide(judged, 50).code).toBe(2);
   });
 
   // PR #55 review: a mutant outside this run's ranges is not this change's: it takes no part.
@@ -239,6 +271,47 @@ describe('test:mutation break (2dgv.115)', () => {
     expect(r.stdout).not.toMatch(/^survived/m);
   }, 420_000);
 
+  // As zod does with a discriminated union whose option lost its key: the module throws while it
+  // loads, before any test of it can start.
+  const TABLE =
+    "const OPTIONS = [{ kind: 'a' }, { kind: 'b' }];\nfor (const option of OPTIONS) if (!option.kind) throw new Error('an option without a kind');\nexport const kinds = OPTIONS.map((option) => option.kind).join();\n";
+  const TABLE_TEST =
+    "import { expect, it } from 'vitest';\nimport { kinds } from './table';\n\nit('lists the kinds', () => {\n  expect(kinds).toBe('a,b');\n});\n";
+
+  it('counts a mutant that stops its module from loading as killed, and names it', () => {
+    const dir = toy(STRONG);
+    put(dir, { 'src/calc.ts': CLAMP, 'src/table.ts': TABLE, 'src/table.test.ts': TABLE_TEST });
+    const r = run(dir, '--changed', 'HEAD', '--break', '50');
+    expect(r.status, r.stdout + r.stderr).toBe(0);
+    expect(r.stdout).toMatch(/^killed \(a test file could not load\) src\/table\.ts:1 /m);
+  }, 420_000);
+
+  it('exits 2 for a suite that cannot load without any mutant', () => {
+    const dir = toy(STRONG);
+    put(dir, {
+      'src/calc.ts': CLAMP,
+      'src/table.ts': TABLE.replace("'b'", "''"),
+      'src/table.test.ts': TABLE_TEST,
+    });
+    const r = run(dir, '--changed', 'HEAD', '--break', '50');
+    expect(r.status, r.stdout + r.stderr).toBe(2);
+    expect(r.stdout).not.toMatch(/score/);
+  }, 420_000);
+
+  // GitHub's Windows machines keep their temp folder under C:\\Users\\RUNNER~1. Stryker names a file
+  // as its folder is spelled and vitest by its long path: tests that do kill would score 0.
+  it.runIf(process.platform === 'win32')(
+    'finds the tests of a folder opened by its short name',
+    () => {
+      const short = shortNameOf(toy(STRONG));
+      expect(short).toContain('~');
+      const r = run(short, '--changed', 'HEAD', '--break', '50');
+      expect(r.status, r.stdout + r.stderr).toBe(0);
+      expect(r.stdout).toMatch(/^mutation: score 100% /m);
+    },
+    420_000
+  );
+
   // PR #53 review: a second run in one repo must score this run's lines only. isSmall lands, then
   // only clamp changes, which the strong test never calls: its mutants survive and nothing of
   // the first run's kills may count.
@@ -284,6 +357,19 @@ describe('test:mutation break (2dgv.115)', () => {
     expect(r.stdout).toMatch(/^mutation: score 100% \((\d+) of \1 killed\), break 50%$/m);
     expect(r.stdout).not.toMatch(/^error /m);
   }, 840_000);
+
+  // devstation-tv8n: a suite that points HOME at its own folder sees it in os.homedir(), as in the
+  // test run. In a worker thread process.env is a copy, and the suites that guard the user's real
+  // home refuse to run.
+  it('runs suites in a process, so a changed HOME reaches os.homedir()', () => {
+    const dir = toy(STRONG);
+    put(dir, {
+      'src/home.test.ts':
+        "import { homedir } from 'node:os';\nimport { expect, it } from 'vitest';\nimport { isSmall } from './calc';\n\nit('reads the home a suite set', () => {\n  process.env.HOME = process.env.USERPROFILE = import.meta.dirname;\n  expect(homedir()).toBe(import.meta.dirname);\n  expect(isSmall(1)).toBe(true);\n});\n",
+    });
+    const r = run(dir, '--changed', 'HEAD', '--break', '50');
+    expect(r.status, r.stdout + r.stderr).toBe(0);
+  }, 420_000);
 
   // PR #53 review: a change no test reaches is untested code, not a crash: its mutants are listed
   // as not covered and the score is 0.

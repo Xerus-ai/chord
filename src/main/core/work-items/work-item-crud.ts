@@ -9,9 +9,9 @@ import { chordAccountService } from '@main/core/account/services/chord-account-s
 import { deleteWorkItemCheckpoints } from '@main/core/checkpoints/checkpoint-service';
 import { appSettingsService } from '@main/core/settings/settings-service';
 import { releaseWorkItemSoloForRemoval } from '@main/core/solo/solo-lane-removal';
-import { comparablePath } from '@main/core/utils/comparable-path';
 import { releaseArchiveRefs } from '@main/core/worktrees/lane-archive-git';
 import { cancelLaneWaiters } from '@main/core/worktrees/lane-readiness';
+import { isRegisteredRepo, removeLaneCheckout } from '@main/core/worktrees/remove-lane-checkout';
 import { releaseWorktreeWorkspace } from '@main/core/worktrees/workspace-bridge';
 import { db } from '@main/db/client';
 import {
@@ -46,11 +46,7 @@ import type {
 } from './work-item-crud-types';
 import { runWorkItemProvisioning } from './work-item-provisioning';
 import { createWorkItemTrackingBranch, preflightWorkItemLane } from './work-item-worktree';
-import {
-  buildWorkItemBranchName,
-  checkLanesRemovable,
-  removeLaneCheckout,
-} from './work-item-worktree-git';
+import { buildWorkItemBranchName, checkLanesRemovable } from './work-item-worktree-git';
 
 export type CreateWorkItemError =
   | { type: 'no_repo'; message: string }
@@ -318,11 +314,16 @@ export async function deleteWorkItem(id: string): Promise<Result<void, DeleteWor
   const [row] = await db.select().from(workItems).where(eq(workItems.id, id)).limit(1);
 
   if (row) {
-    // No lane's companion half may hold what a removal would lose: checked first.
     const worktreeRows = await db
       .select()
       .from(workItemWorktrees)
       .where(eq(workItemWorktrees.workItemId, id));
+    // A lane never checked out holds the user's repository, itself maybe a linked worktree: never
+    // removed here. Compared before anything goes, because a folder that cannot be read throws.
+    const holdRepository = new Set(
+      worktreeRows.filter((lane) => isRegisteredRepo(lane.path)).map((lane) => lane.id)
+    );
+    // No lane's companion half may hold what a removal would lose.
     const removable = await checkLanesRemovable(worktreeRows);
     if (!removable.success) return removable;
     const solo = await releaseWorkItemSoloForRemoval(id);
@@ -350,8 +351,8 @@ export async function deleteWorkItem(id: string): Promise<Result<void, DeleteWor
     // A failure here must not block the deletion the user asked for: the row is
     // already past the point of no return, and a leftover worktree directory is
     // recoverable with `git worktree prune`. Work items created before
-    // worktrees shipped hold the repo root here and are skipped by
-    // `removeWorkItemWorktree` itself.
+    // worktrees shipped hold the repo root here, which `removeLaneCheckout`
+    // leaves in place.
     //
     // Every worktree row is released, including already-archived ones — their
     // checkout is already gone, so `removeWorkItemWorktree` no-ops for them —
@@ -364,15 +365,8 @@ export async function deleteWorkItem(id: string): Promise<Result<void, DeleteWor
     await stopWorkItemSessions(id);
 
     const nonPrimaryFirst = [...worktreeRows].sort((a, b) => a.isPrimary - b.isPrimary);
-    // A lane whose checkout was never created still holds the repository's
-    // path (see createWorkItem). That folder is the user's, and it can itself
-    // be a linked worktree — so no registered repository is ever removed here.
-    const registeredRepos = new Set(
-      (await db.select({ path: repos.path }).from(repos)).map((repo) => comparablePath(repo.path))
-    );
-
     for (const worktreeRow of nonPrimaryFirst) {
-      if (registeredRepos.has(comparablePath(worktreeRow.path))) continue;
+      if (holdRepository.has(worktreeRow.id)) continue;
       try {
         // Before removing the checkout: on Windows, `git worktree remove`
         // fails while a lifecycle terminal or any other process still has

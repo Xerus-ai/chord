@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { OPEN_IN_APPS, type OpenInAppId } from '@shared/openInApps';
+import { OPEN_IN_APPS, type OpenInAppId } from '@shared/open-in-apps';
 import { useAppSettingsKey } from '@renderer/features/settings/use-app-settings-key';
 import { useOpenInApps } from '@renderer/lib/hooks/useOpenInApps';
 import { Switch } from '@renderer/lib/ui/switch';

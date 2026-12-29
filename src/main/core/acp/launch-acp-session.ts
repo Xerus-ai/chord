@@ -5,9 +5,9 @@ import { type AgentProviderId } from '@shared/agent-provider-registry';
 import { getProvider } from '@shared/agent-providers';
 import type { PreferredArtifactFormat } from '@shared/artifact-formats';
 import { mapAcpUsageUpdate } from '@main/core/acp/acp-adapter';
+import { AcpChatSession } from '@main/core/acp/acp-chat-session';
 import { AcpLiveControls } from '@main/core/acp/acp-live-controls';
 import { AcpSDKClient } from '@main/core/acp/acp-sdk-client';
-import { removeAcpConnection, setAcpConnection } from '@main/core/acp/acp-session-store';
 import { resolveAcpBridge } from '@main/core/acp/resolve-acp-bridge';
 import {
   chordAcpMcpServer,
@@ -18,11 +18,12 @@ import type { ChatPermissionMode } from '@main/core/agent-sessions/permission-mo
 import { reportPermissionMode } from '@main/core/agent-sessions/report-permission-mode';
 import { recordSessionTelemetry } from '@main/core/agent-sessions/session-telemetry';
 import { AgentEventBridge } from '@main/core/chat-messages/agent-event-bridge';
+import { permissionPublicationService } from '@main/core/commands/permission-publication-service';
 import { log } from '@main/lib/logger';
 
 export interface AcpLaunchResult {
   bridge: AgentEventBridge;
-  connection: AcpSDKClient;
+  handle: AcpChatSession;
   externalSessionId: string;
   /** The selection the session runs, resolved against its own catalog. */
   launch: CatalogSelection;
@@ -78,6 +79,7 @@ export async function launchAcpSession(
     : null;
 
   let controls: AcpLiveControls | null = null;
+  let handle: AcpChatSession | null = null;
   const connection = new AcpSDKClient({
     command,
     args,
@@ -106,13 +108,17 @@ export async function launchAcpSession(
       }
     },
     onPermissionRequest: (request) => bridge.handlePermission(opts.workItemId, request),
-    onFileWrite: (filePath) => bridge.handleFileWrite(filePath),
+    onPermissionWithdrawn: (requestId) => {
+      bridge.resolvePermissionItem(opts.workItemId, requestId);
+      permissionPublicationService.expireRequest(requestId, opts.workItemId);
+    },
     onError: (e) => bridge.handleError(opts.workItemId, e),
     onExit: (code) => {
       log.info('acp: session exited', { sessionId, code });
       toolAccess?.dispose();
       bridge.stopWatching();
-      bridge.handleExit(opts.workItemId, code);
+      if (handle) handle.handleExit(code);
+      else bridge.handleExit(opts.workItemId, code);
       opts.onExit(code);
     },
   });
@@ -131,15 +137,13 @@ export async function launchAcpSession(
     (method, params) => connection.requestForSession(method, params),
     (modeId) => reportPermissionMode(opts.workItemId, sessionId, modeId)
   );
-  setAcpConnection(sessionId, connection, controls);
   // A launch that fails from here registers no session, so no teardown would
-  // ever stop the agent: it is forgotten and stopped before the launch rejects.
+  // ever stop the agent: it is stopped before the launch rejects.
   let launch: CatalogSelection;
   try {
     launch = await controls.applySelection(opts.resolveSelection);
     await controls.applyPermissionMode(opts.permissionMode);
   } catch (e) {
-    removeAcpConnection(sessionId);
     toolAccess?.dispose();
     await connection.abandon();
     throw e;
@@ -147,20 +151,10 @@ export async function launchAcpSession(
 
   // Not awaited: the session must register as live while its first turn runs,
   // or a pick made meanwhile finds no session to apply to.
-  if (opts.initialPrompt) {
-    connection.sendPrompt(opts.initialPrompt).then(
-      (usage) => {
-        if (usage) bridge.recordUsage(usage);
-        bridge.completeTurn(opts.workItemId);
-      },
-      (e: unknown) => {
-        bridge.handleError(opts.workItemId, e instanceof Error ? e : new Error(String(e)));
-        bridge.completeTurn(opts.workItemId);
-      }
-    );
-  }
+  handle = new AcpChatSession(connection, controls, bridge, opts.workItemId);
+  if (opts.initialPrompt) handle.sendMessage(opts.initialPrompt);
 
   log.info('acp: started session', { sessionId, providerId: opts.providerId });
 
-  return { bridge, connection, externalSessionId: started.sessionId, launch };
+  return { bridge, handle, externalSessionId: started.sessionId, launch };
 }

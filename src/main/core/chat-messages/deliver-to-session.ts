@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm';
 import type { AgentProviderId } from '@shared/agent-provider-registry';
 import { isPublishToolAvailable } from '@main/core/agent-artifact-tools/artifact-tool-availability';
 import { getAgentControlCatalog } from '@main/core/agent-catalog/catalog-service';
-import { claudeConversationExists } from '@main/core/agent-sessions/claude-conversation-store';
+import { makeClaudeResumable } from '@main/core/agent-sessions/claude-conversation-store';
 import { forgetEndedSession } from '@main/core/agent-sessions/forget-ended-session';
 import {
   launchConfigChanged,
@@ -32,6 +32,18 @@ export class WorktreeArchivedError extends Error {
   constructor(sessionId: string) {
     super(`Worktree for session ${sessionId} is archived`);
     this.name = 'WorktreeArchivedError';
+  }
+}
+
+/**
+ * The chat is registered but takes no input: it is being stopped. The sender is
+ * told rather than the chat restarted, because whoever stops it may be about to
+ * reset its conversation or remove its folder.
+ */
+export class ChatStoppingError extends Error {
+  constructor() {
+    super('This chat is still stopping. Your message was saved — send it again in a moment.');
+    this.name = 'ChatStoppingError';
   }
 }
 
@@ -133,7 +145,8 @@ export async function deliverToTargetSession(
         targetRow.id,
         isSlashCommand ? content : digest.wrap(content)
       );
-      if (sent && !isSlashCommand) digest.commit();
+      if (!sent) throw new ChatStoppingError();
+      if (!isSlashCommand) digest.commit();
       return;
     }
 
@@ -203,16 +216,15 @@ export async function deliverToDefaultSession(
         nowActive.sessionId,
         isSlashCommand ? content : digest.wrap(content)
       );
-      if (delivered) {
-        await noteMessageDelivered({
-          workItemId,
-          messageId,
-          sessionId: nowActive.sessionId,
-          content,
-          isSlashCommand,
-        });
-      }
-      if (delivered && !isSlashCommand) digest.commit();
+      if (!delivered) throw new ChatStoppingError();
+      await noteMessageDelivered({
+        workItemId,
+        messageId,
+        sessionId: nowActive.sessionId,
+        content,
+        isSlashCommand,
+      });
+      if (!isSlashCommand) digest.commit();
       return;
     }
 
@@ -238,7 +250,7 @@ export async function deliverToDefaultSession(
       resumable &&
       cwd &&
       providerId === 'claude' &&
-      !claudeConversationExists(cwd, resumable.externalSessionId as string)
+      !makeClaudeResumable(cwd, resumable.externalSessionId as string)
     ) {
       log.info('sendToAgent: retiring chat row with unresumable external id', {
         workItemId,

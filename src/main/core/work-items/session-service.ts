@@ -3,7 +3,6 @@ import { eq, sql } from 'drizzle-orm';
 import type { AgentProviderId } from '@shared/agent-provider-registry';
 import { agentSessionExitedChannel } from '@shared/events/agentEvents';
 import type { TerminalShell } from '@shared/terminal-shells';
-import { getAcpConnection } from '@main/core/acp/acp-session-store';
 import { scheduleSessionCloudSync } from '@main/core/agent-sessions/session-cloud-sync';
 import { SessionSupervisor } from '@main/core/agent-sessions/session-supervisor';
 import { clearSessionEpoch, resetSessionEpoch } from '@main/core/chat-messages/stream-turn-items';
@@ -254,25 +253,12 @@ export function startShellSession(
 
 export function sendInput(sessionId: string, content: string): boolean {
   const session = getActiveSession(sessionId);
-  if (!session) return false;
+  // A session being stopped stays registered until its process is gone, and
+  // takes no more input.
+  if (!session || !supervisor.isDesired(sessionId)) return false;
 
   if (session.chatHandle) {
     session.chatHandle.sendMessage(content);
-    return true;
-  }
-
-  if (session.mode === 'acp') {
-    const connection = getAcpConnection(sessionId);
-    if (!connection || !connection.isAlive()) return false;
-    connection
-      .sendPrompt(content)
-      .then((usage) => {
-        if (usage) session.bridge?.recordUsage(usage);
-        session.bridge?.completeTurn(session.workItemId);
-      })
-      .catch((e) => {
-        log.warn('session-service: failed to send ACP prompt', { sessionId, error: String(e) });
-      });
     return true;
   }
 
@@ -282,7 +268,19 @@ export function sendInput(sessionId: string, content: string): boolean {
   return true;
 }
 
-export async function stopSession(sessionId: string): Promise<void> {
+/** Stops still running, so everyone who stops a session waits for the same end of it. */
+const stopsInProgress = new Map<string, Promise<void>>();
+
+/** Resolves once the session is gone and can be started again. */
+export function stopSession(sessionId: string): Promise<void> {
+  const running = stopsInProgress.get(sessionId);
+  if (running) return running;
+  const stop = endSession(sessionId).finally(() => stopsInProgress.delete(sessionId));
+  stopsInProgress.set(sessionId, stop);
+  return stop;
+}
+
+async function endSession(sessionId: string): Promise<void> {
   // Run even when the session is already gone from the map: a crashed
   // session sits outside activeSessions during the respawn delay, and an
   // explicit stop in that window must still clear the desired flag and

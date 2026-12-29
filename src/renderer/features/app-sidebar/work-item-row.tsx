@@ -1,8 +1,9 @@
 import { ChevronRight, GitPullRequest } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import type { RepoIcon } from '@shared/repo-icons';
 import { checkoutStateOf, describeCheckoutState } from '@shared/work-item-checkout-state';
 import { DiffText } from '@renderer/lib/components/diff-counts';
+import { HIDDEN_WHILE_REVEALED, REVEAL_ROW, REVEALED_IN_ROW } from '@renderer/lib/ui/row-reveal';
 import { cn } from '@renderer/utils/utils';
 import { needsYouLabel } from './needs-you-label';
 import { RepoIdentityTile } from './repo-identity-tile';
@@ -15,9 +16,9 @@ import {
   ArtifactCount,
   CompareCueText,
   MetaFacts,
-  RowActionsButton,
   RowTime,
   RowTitle,
+  RowTrailing,
   RunningChip,
   StatusWordText,
 } from './work-item-row-parts';
@@ -65,7 +66,7 @@ function TrailingSlotVisual({ item, slot }: { item: SidebarItem; slot: TrailingS
 
 /**
  * Compact — the prototype's `rowC`. One line: leading glyph, title, and a
- * trailing slot that swaps for the row's actions on hover. The active item
+ * trailing slot that swaps for the row's actions on hover or keyboard focus. The active item
  * earns a second line; every other row stays one line tall, which is what
  * keeps the list from reflowing as agents start and stop.
  *
@@ -78,7 +79,6 @@ function WorkItemRowCompact({
   view,
   repoIcon,
   isActive,
-  hovered,
   showDiffStat,
   showPullRequest,
   reason,
@@ -87,7 +87,6 @@ function WorkItemRowCompact({
   view: SidebarView;
   repoIcon: RepoIcon | null;
   isActive: boolean;
-  hovered: boolean;
   showDiffStat: boolean;
   showPullRequest: boolean;
   reason: string | null;
@@ -99,14 +98,14 @@ function WorkItemRowCompact({
   return (
     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
       <span className="flex h-[18px] items-center gap-1.5">
-        <RowTitle item={item} />
-        {hovered ? (
-          <RowActionsButton />
-        ) : item.sharedArtifacts ? (
-          <ArtifactCount count={item.sharedArtifacts.length} />
-        ) : (
-          <TrailingSlotVisual item={item} slot={slot} />
-        )}
+        <RowTitle item={item} isActive={isActive} />
+        <RowTrailing>
+          {item.sharedArtifacts ? (
+            <ArtifactCount count={item.sharedArtifacts.length} />
+          ) : (
+            <TrailingSlotVisual item={item} slot={slot} />
+          )}
+        </RowTrailing>
         {/* Status view groups by band, so the repo is the fact the row is
             missing — a fixed right-hand column, never a word in the title. */}
         {view === 'status' && (
@@ -174,53 +173,63 @@ export function WorkItemRow({
   onToggleExpanded,
   children,
 }: WorkItemRowProps) {
-  const [hovered, setHovered] = useState(false);
   const reason = showNeedsYouReason ? needsYouLabel(item.needsYou) : null;
 
-  // The chevron takes over the leading slot on hover rather than claiming a
-  // column of its own: an always-present chevron on rows that mostly cannot
-  // expand is a column of nothing.
-  const showChevron = !isActive && isExpandable && hovered;
+  // The chevron takes over the leading slot on hover or keyboard focus rather
+  // than claiming a column of its own: an always-present chevron on rows that
+  // mostly cannot expand is a column of nothing.
+  const hasChevron = !isActive && isExpandable;
 
   return (
     <div
       data-sidebar-row
       data-active={isActive}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      className="list-card group mb-0.5 select-none rounded-lg transition-[background-color,border-color,box-shadow] duration-200"
+      className={cn(
+        'list-card mb-0.5 select-none rounded-lg transition-[background-color,border-color,box-shadow] duration-200',
+        REVEAL_ROW
+      )}
     >
+      {/* The pointer's way in is the whole line; the keyboard's is the title
+          button inside it (`RowTitle`), whose press bubbles up to here. */}
       <span
         onClick={() => onOpen(item.id)}
         className={cn(
           'flex cursor-pointer items-start gap-2 rounded-lg py-1.5 pr-2',
+          'has-[[data-row-open]:focus-visible]:ring-1 has-[[data-row-open]:focus-visible]:ring-selected-border',
           indented ? 'pl-4' : 'pl-1.5'
         )}
       >
-        {showChevron ? (
-          <button
-            type="button"
-            aria-label={isExpanded ? 'Collapse' : 'Expand'}
-            onClick={(event) => {
-              event.stopPropagation();
-              onToggleExpanded(item.id);
-            }}
-            className="flex size-[18px] shrink-0 items-center justify-center"
-          >
-            <ChevronRight
-              className={cn(
-                'size-icon-xs text-text-muted transition-transform duration-150',
-                isExpanded && 'rotate-90'
-              )}
-            />
-          </button>
-        ) : (
-          <WorkItemRowLeading item={item} view={view} />
-        )}
+        <span className="flex shrink-0">
+          {hasChevron && (
+            <span className={cn('flex', REVEALED_IN_ROW)}>
+              <button
+                type="button"
+                aria-label={`Details of ${item.name}`}
+                aria-expanded={isExpanded}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onToggleExpanded(item.id);
+                }}
+                className="flex size-[18px] shrink-0 items-center justify-center rounded"
+              >
+                <ChevronRight
+                  className={cn(
+                    'size-icon-xs text-text-muted transition-transform duration-150',
+                    isExpanded && 'rotate-90'
+                  )}
+                />
+              </button>
+            </span>
+          )}
+          <span className={cn('flex', hasChevron && HIDDEN_WHILE_REVEALED)}>
+            <WorkItemRowLeading item={item} view={view} />
+          </span>
+        </span>
 
         {layout === 'detailed' ? (
           <WorkItemRowDetailed
             item={item}
+            isActive={isActive}
             showDiffStat={showDiffStat}
             reason={reason}
             jumpIndex={jumpIndex}
@@ -231,7 +240,6 @@ export function WorkItemRow({
             view={view}
             repoIcon={repoIcon}
             isActive={isActive}
-            hovered={hovered}
             showDiffStat={showDiffStat}
             showPullRequest={showPullRequest}
             reason={reason}

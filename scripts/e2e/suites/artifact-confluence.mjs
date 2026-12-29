@@ -176,9 +176,9 @@ try {
     .filter({ hasText: 'When an artifact changes' })
     .last()
     .innerText();
-  const spaceShown = await page.evaluate(
-    () => document.querySelector('[aria-label="Default Confluence space"]')?.textContent ?? ''
-  );
+  const spaceShown = await page
+    .getByRole('combobox', { name: 'Default space', exact: true })
+    .innerText();
   check(
     'the Publishing card reflects the connection, the default space and the update choice',
     cardReady &&

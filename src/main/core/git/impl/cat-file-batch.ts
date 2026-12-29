@@ -47,8 +47,19 @@ export class CatFileBatch implements IDisposable {
     }
   }
 
+  /**
+   * The blob `query` names, or null when there is none. The protocol is one
+   * query per line, and git drops a CR before the line's end, so a query with
+   * a line break (a git path may hold one) would be read as other queries and
+   * leave every later answer one off: it rejects, and the caller asks git for
+   * that path by itself.
+   */
   read(query: string): Promise<string | null> {
     return new Promise((resolve, reject) => {
+      if (/[\r\n]/.test(query)) {
+        reject(new Error(`cat-file query holds a line break: ${JSON.stringify(query)}`));
+        return;
+      }
       if (this.disposed) {
         reject(new Error('CatFileBatch disposed'));
         return;

@@ -1,10 +1,10 @@
 import { type PageTheme } from '@shared/artifact-frame-constants';
-import { pageTextEditSchema, pageThemeSchema } from '@shared/artifact-frame-messages';
 import { createRPCController } from '@shared/ipc/rpc';
 import { err, ok } from '@shared/result';
 import { resolveWorkItemCheckout } from '@main/core/work-items/work-item-checkout';
 import { ArtifactViewMissingError, fetchCloudArtifactView } from './cloud-page-view';
 import { commitPageTextEdit, type PageTextEdit } from './commit-page-text-edit';
+import { artifactPagesArgSchemas } from './controller-args';
 import { PageTextEditRejectedError } from './page-element-ids';
 import {
   ArtifactPageNotFoundError,
@@ -64,12 +64,9 @@ async function prepareFromRegistration(
  * compile failure is a typed error here — the frame is never mounted, so a
  * broken prototype shows as an error state rather than a blank page.
  */
-export const artifactPagesController = createRPCController({
+const handlers = {
   prepare: async (args: { artifactId: string; theme: PageTheme }) =>
-    prepareFromRegistration(
-      () => registerArtifactPageSource(args.artifactId),
-      pageThemeSchema.parse(args.theme)
-    ),
+    prepareFromRegistration(() => registerArtifactPageSource(args.artifactId), args.theme),
 
   /**
    * A repo file that is no artifact, previewed as the page it is (design
@@ -92,7 +89,7 @@ export const artifactPagesController = createRPCController({
           checkoutPath: checkout.data,
           filePath: args.filePath,
         }),
-      pageThemeSchema.parse(args.theme)
+      args.theme
     );
   },
 
@@ -110,7 +107,7 @@ export const artifactPagesController = createRPCController({
           versionId: args.versionId,
           content: args.content,
         }),
-      pageThemeSchema.parse(args.theme)
+      args.theme
     ),
 
   /**
@@ -125,7 +122,6 @@ export const artifactPagesController = createRPCController({
     versionId?: string;
     theme: PageTheme;
   }) => {
-    const theme = pageThemeSchema.parse(args.theme);
     let view;
     try {
       view = await fetchCloudArtifactView(args);
@@ -137,7 +133,7 @@ export const artifactPagesController = createRPCController({
     }
     const url = await prepareSnapshotPage(
       { artifactId: args.artifactId, versionId: view.versionId, html: view.html },
-      theme
+      args.theme
     );
     return ok({
       url,
@@ -150,7 +146,6 @@ export const artifactPagesController = createRPCController({
   },
 
   prepareEmbeddedMdx: async (args: { filePath: string; workItemId: string; theme: PageTheme }) => {
-    const theme = pageThemeSchema.parse(args.theme);
     let source: PageSource;
     try {
       source = registerEmbeddedMdxSource({ filePath: args.filePath, workItemId: args.workItemId });
@@ -158,7 +153,7 @@ export const artifactPagesController = createRPCController({
       return err({ type: 'rejected' as const, message: describe(error) });
     }
     try {
-      return ok({ url: await preparePage(source, theme), kind: source.kind });
+      return ok({ url: await preparePage(source, args.theme), kind: source.kind });
     } catch (error) {
       return err({ type: 'build_error' as const, message: describe(error) });
     }
@@ -166,13 +161,12 @@ export const artifactPagesController = createRPCController({
 
   /**
    * Edit in place (plan P1b step 2): the frame reported new text for one
-   * stamped element. The arguments come from an untrusted page, so they are
-   * re-validated here against the shared schema's limits and against the
-   * source file itself. A refusal the user can act on is a typed error; a disk
-   * or database failure propagates.
+   * stamped element. The arguments come from an untrusted page: their schema
+   * (`controller-args.ts`) holds the shared limits, and the edit is checked
+   * against the source file itself. A refusal the user can act on is a typed
+   * error; a disk or database failure propagates.
    */
-  commitTextEdit: async (args: PageTextEdit) => {
-    const edit = pageTextEditSchema.parse(args);
+  commitTextEdit: async (edit: PageTextEdit) => {
     try {
       return ok(await commitPageTextEdit(edit));
     } catch (error) {
@@ -182,4 +176,6 @@ export const artifactPagesController = createRPCController({
       throw error;
     }
   },
-});
+};
+
+export const artifactPagesController = createRPCController(handlers, artifactPagesArgSchemas);

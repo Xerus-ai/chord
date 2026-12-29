@@ -6,6 +6,7 @@ import { err, ok } from '@shared/result';
 import { revokeAllApprovals, revokeRepoApproval } from '@main/core/workspaces/script-approval';
 import { db } from '@main/db/client';
 import { repos, workItems, workItemWorktrees } from '@main/db/schema-work-items';
+import { repoSettingsArgSchemas } from './controller-args';
 import { RepoConfigError } from './read-team-config';
 import { readRepoSettingsView, readRepoTrustView } from './repo-settings-view';
 import { updateJustMeSettings, writeTeamConfigFile } from './repo-settings-writes';
@@ -20,7 +21,7 @@ import { TeamFileOffBaseError } from './team-file-lineage';
  * Trust can only be taken away here. Approving scripts happens in main's own
  * window, at the moment they would run — never from the renderer.
  */
-export const repoSettingsController = createRPCController({
+const handlers = {
   get: async (repoId: string) => ok(await readRepoSettingsView(repoId)),
 
   getTrust: async (repoId: string) => ok(await readRepoTrustView(repoId)),
@@ -93,4 +94,6 @@ export const repoSettingsController = createRPCController({
       .all();
     return ok({ lanes });
   },
-});
+};
+
+export const repoSettingsController = createRPCController(handlers, repoSettingsArgSchemas);

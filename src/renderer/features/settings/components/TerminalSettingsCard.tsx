@@ -289,13 +289,14 @@ const TerminalSettingsCard: React.FC = () => {
       <SettingRow
         title="Auto-copy selected text"
         description="Automatically copy text to clipboard when you select it in the terminal."
-        control={
+        control={(labelling) => (
           <Switch
+            {...labelling}
             checked={autoCopyOnSelection}
             disabled={loading || saving}
             onCheckedChange={toggleAutoCopy}
           />
-        }
+        )}
       />
     </div>
   );

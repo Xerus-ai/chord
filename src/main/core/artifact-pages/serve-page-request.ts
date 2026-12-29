@@ -1,12 +1,12 @@
 import { readFile } from 'node:fs/promises';
 import { dirname, join, normalize } from 'node:path';
+import { isPathInside, isRealPathInside } from '@main/utils/path-containment';
 import {
   artifactPageError,
   artifactPageResponse,
   contentTypeForPath,
 } from './page-response-headers';
 import { findPageSource, type FilePageSource, type PageSource } from './page-source-registry';
-import { isPathInside, isRealPathInside } from './path-containment';
 import { findPreparedBundle } from './prepare-page';
 import {
   HOST_ASSET_PREFIX,

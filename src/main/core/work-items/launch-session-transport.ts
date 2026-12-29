@@ -179,6 +179,7 @@ export async function launchSessionTransport(
         mode: 'acp',
         kind: opts.kind,
         bridge: r.bridge,
+        chatHandle: r.handle,
         launch: r.launch,
       };
       if (r.externalSessionId) recordChatExternalId(sessionId, r.externalSessionId);

@@ -1,25 +1,14 @@
 import type { AgentQuestionAnswers } from '@shared/agent-questions';
 import { createRPCController } from '@shared/ipc/rpc';
 import { err, ok } from '@shared/result';
+import { respondToWorkItemPermission } from '@main/core/agent-sessions/respond-to-permission';
+import { respondToWorkItemPlan } from '@main/core/agent-sessions/respond-to-plan';
+import { respondToWorkItemQuestion } from '@main/core/agent-sessions/respond-to-question';
 import { updateArtifactStatus } from '@main/core/artifacts/updateArtifactStatus';
-import { getActiveSessions } from '@main/core/work-items/active-sessions';
-import { getAcpConnection } from './acp-session-store';
-import { respondToWorkItemPermission } from './respond-to-permission';
-import { respondToWorkItemPlan } from './respond-to-plan';
-import { respondToWorkItemQuestion } from './respond-to-question';
+import { getActiveSession, getActiveSessions } from '@main/core/work-items/active-sessions';
+import { acpArgSchemas } from './controller-args';
 
-function findAcpConnectionForWorkItem(workItemId: string) {
-  const sessions = getActiveSessions(workItemId);
-  for (const s of sessions) {
-    if (s.mode === 'acp') {
-      const connection = getAcpConnection(s.sessionId);
-      if (connection) return connection;
-    }
-  }
-  return undefined;
-}
-
-export const acpController = createRPCController({
+const handlers = {
   // The owner-click half of the shared answer path (respond-to-permission.ts)
   // — the same fan a delivered permission_response command uses, so the
   // local-resolution tap (stream item + cloud retraction) fires either way.
@@ -49,12 +38,13 @@ export const acpController = createRPCController({
     return err({ type: 'no_session' as const });
   },
 
-  cancelSession: async (workItemId: string) => {
-    const connection = findAcpConnectionForWorkItem(workItemId);
-    if (!connection) return err({ type: 'no_session' as const });
+  /** Ends the running turn of one chat session; its siblings keep working. */
+  cancelSession: async (sessionId: string) => {
+    const handle = getActiveSession(sessionId)?.chatHandle;
+    if (!handle) return err({ type: 'no_session' as const });
 
     try {
-      await connection.cancel();
+      await handle.interrupt();
       return ok();
     } catch (e) {
       return err({ type: 'failed' as const, message: String((e as Error)?.message || e) });
@@ -88,7 +78,8 @@ export const acpController = createRPCController({
   },
 
   getSessionStatus: (workItemId: string) => {
-    const connection = findAcpConnectionForWorkItem(workItemId);
-    return ok({ active: connection?.isAlive() ?? false });
+    return ok({ active: getActiveSessions(workItemId).some((session) => session.chatHandle) });
   },
-});
+};
+
+export const acpController = createRPCController(handlers, acpArgSchemas);

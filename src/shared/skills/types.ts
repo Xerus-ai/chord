@@ -32,6 +32,11 @@ export interface CatalogSkill {
   installed: boolean;
   /** Filesystem path if installed */
   localPath?: string;
+  /**
+   * What Uninstall deletes: the skill's entry in Chord's own `~/.agentskills`.
+   * Absent for a skill found only in an agent's folder, which Chord leaves alone.
+   */
+  managedPath?: string;
 }
 
 export interface CatalogIndex {

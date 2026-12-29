@@ -4,8 +4,8 @@ import type { GitChange } from '@shared/git';
 import type { CompareBaseMode, LaneCompareBase, LaneCompareRef } from '@shared/git-settings';
 import { LocalExecutionContext } from '@main/core/execution-context/local-execution-context';
 import { readBranchRemoteCopy } from '@main/core/git/impl/git-branch-publication';
-import { parseNumstat } from '@main/core/git/impl/git-status-ops';
 import { mapStatus } from '@main/core/git/impl/git-utils';
+import { parseNumstat } from '@main/core/git/numstat';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
 import type { WorkItemBranchInfo } from './resolve-branch-info';
 

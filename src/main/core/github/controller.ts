@@ -20,8 +20,14 @@ import { repoService } from '@main/core/github/services/repo-service';
 import { sshConnectionManager } from '@main/core/ssh/ssh-connection-manager';
 import { log } from '@main/lib/logger';
 import { capture, identify as telemetryIdentify } from '@main/lib/telemetry';
+import {
+  githubArgSchemas,
+  type CreateNewProjectParams,
+  type CreateRepositoryParams,
+  type InitializeProjectParams,
+} from './controller-args';
 
-export const githubController = createRPCController({
+const handlers = {
   /**
    * Throws when the status cannot be determined. Swallowing the failure into
    * `{ authenticated: false }` made every network blip look like a signed-out
@@ -151,13 +157,7 @@ export const githubController = createRPCController({
     }
   },
 
-  createRepository: async (params: {
-    name: string;
-    owner: string;
-    description?: string;
-    isPrivate?: boolean;
-    visibility?: 'public' | 'private';
-  }) => {
+  createRepository: async (params: CreateRepositoryParams) => {
     try {
       const isPrivate = params.isPrivate ?? params.visibility === 'private';
       const repoInfo = await repoService.createRepository({
@@ -276,12 +276,7 @@ export const githubController = createRPCController({
     }
   },
 
-  initializeProject: async (params: {
-    targetPath: string;
-    name: string;
-    description?: string;
-    connectionId?: string;
-  }) => {
+  initializeProject: async (params: InitializeProjectParams) => {
     try {
       let ctx;
       let projectFs: FileSystemProvider;
@@ -322,12 +317,7 @@ export const githubController = createRPCController({
     }
   },
 
-  createNewProject: async (params: {
-    name: string;
-    owner: string;
-    isPrivate: boolean;
-    description?: string;
-  }) => {
+  createNewProject: async (params: CreateNewProjectParams) => {
     const { name, owner, isPrivate, description } = params;
 
     let repoUrl: string | undefined;
@@ -395,4 +385,6 @@ export const githubController = createRPCController({
       };
     }
   },
-});
+};
+
+export const githubController = createRPCController(handlers, githubArgSchemas);

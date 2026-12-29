@@ -9,6 +9,7 @@ import {
 import type { IExecutionContext } from '@main/core/execution-context/types';
 import type { FileSystemProvider } from '@main/core/fs/types';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
+import { WORKING_TREE_DIFF } from '../working-tree-diff';
 import type { CatFileBatch } from './cat-file-batch';
 import {
   MAX_DIFF_CONTENT_BYTES,
@@ -17,51 +18,45 @@ import {
   stripTrailingNewline,
 } from './git-utils';
 
-export async function getFileAtRef(
+/** The blob `spec` (`<ref>:<path>`) names, byte for byte, or null when git has none. */
+async function readBlob(
   ctx: IExecutionContext,
   getCatFile: () => CatFileBatch | null,
-  filePath: string,
-  ref: string
+  spec: string
 ): Promise<string | null> {
   const cf = getCatFile();
   if (cf) {
     try {
-      return await cf.read(`${ref}:${filePath}`);
+      return await cf.read(spec);
     } catch {
-      // Batch channel failed — fall back to one-shot git show.
+      // The batch channel failed, or cannot carry this path: ask git for it by itself.
     }
   }
   try {
-    const { stdout } = await ctx.exec(GIT_EXECUTABLE, ['show', `${ref}:${filePath}`], {
+    const { stdout } = await ctx.exec(GIT_EXECUTABLE, ['show', spec], {
       maxBuffer: MAX_DIFF_CONTENT_BYTES,
     });
-    return stripTrailingNewline(stdout);
+    return stdout;
   } catch {
     return null;
   }
 }
 
-export async function getFileAtIndex(
+export function getFileAtRef(
+  ctx: IExecutionContext,
+  getCatFile: () => CatFileBatch | null,
+  filePath: string,
+  ref: string
+): Promise<string | null> {
+  return readBlob(ctx, getCatFile, `${ref}:${filePath}`);
+}
+
+export function getFileAtIndex(
   ctx: IExecutionContext,
   getCatFile: () => CatFileBatch | null,
   filePath: string
 ): Promise<string | null> {
-  const cf = getCatFile();
-  if (cf) {
-    try {
-      return await cf.read(`:0:${filePath}`);
-    } catch {
-      // Fall back
-    }
-  }
-  try {
-    const { stdout } = await ctx.exec(GIT_EXECUTABLE, ['show', `:0:${filePath}`], {
-      maxBuffer: MAX_DIFF_CONTENT_BYTES,
-    });
-    return stripTrailingNewline(stdout);
-  } catch {
-    return null;
-  }
+  return readBlob(ctx, getCatFile, `:0:${filePath}`);
 }
 
 export async function getFileDiff(
@@ -73,9 +68,9 @@ export async function getFileDiff(
   const diffArgs = (() => {
     switch (base.kind) {
       case 'staged':
-        return ['diff', '--no-color', '--unified=2000', '--cached', '--', filePath];
+        return [...WORKING_TREE_DIFF, '--no-color', '--unified=2000', '--cached', '--', filePath];
       case 'head':
-        return ['diff', '--no-color', '--unified=2000', 'HEAD', '--', filePath];
+        return [...WORKING_TREE_DIFF, '--no-color', '--unified=2000', 'HEAD', '--', filePath];
       default:
         return [
           'diff',

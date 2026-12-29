@@ -74,7 +74,7 @@ export const pagePinSchema = z.object({ n: pinNumberSchema, chordId: chordIdSche
 export type PagePin = z.infer<typeof pagePinSchema>;
 
 /** An in-place edit as main accepts it: the frame's message plus the artifact it belongs to. */
-export const pageTextEditSchema = z.object({
+export const pageTextEditSchema = z.strictObject({
   artifactId: z.string().min(1),
   chordId: chordIdSchema,
   originalText: editTextSchema,

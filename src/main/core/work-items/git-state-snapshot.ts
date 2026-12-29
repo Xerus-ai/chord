@@ -11,8 +11,10 @@ import {
   type CloudGitFileStatus,
   type CloudGitStatePutBody,
 } from '@chord/protocol';
+import { parseNumstat } from '@main/core/git/numstat';
+import { countAddedLines, isBinaryContent } from '@main/core/git/untracked-line-counts';
+import { WORKING_TREE_DIFF } from '@main/core/git/working-tree-diff';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
-import { countAddedLines, isBinaryContent } from './untracked-line-counts';
 
 /**
  * What one git-state capture reads from a shared work item's repo and sends
@@ -31,14 +33,6 @@ export interface SharedTarget {
   repoPath: string;
 }
 
-interface NumstatEntry {
-  path: string;
-  additions: number;
-  deletions: number;
-  /** Numstat prints "-" for binary files — their contents are never shipped. */
-  binary: boolean;
-}
-
 async function runGit(repoPath: string, args: string[]): Promise<string> {
   // Fail-fast by design: any git failure throws to the caller, which pushes
   // NOTHING for that item. Never mirror workItemsController.getGitStatus's
@@ -50,24 +44,6 @@ async function runGit(repoPath: string, args: string[]): Promise<string> {
     maxBuffer: GIT_MAX_BUFFER,
   });
   return stdout;
-}
-
-function parseNumstat(stdout: string): NumstatEntry[] {
-  return stdout
-    .trim()
-    .split('\n')
-    .filter(Boolean)
-    .map((line) => {
-      const [added, removed, path] = line.split('\t');
-      const binary = added === '-' || removed === '-';
-      return {
-        path: path ?? '',
-        additions: binary ? 0 : parseInt(added ?? '0', 10),
-        deletions: binary ? 0 : parseInt(removed ?? '0', 10),
-        binary,
-      };
-    })
-    .filter((entry) => entry.path.length > 0);
 }
 
 /**
@@ -108,6 +84,7 @@ export interface GitStateInputs {
 export async function readGitStateInputs(repoPath: string): Promise<GitStateInputs> {
   const branch = (await runGit(repoPath, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim();
   const porcelain = await runGit(repoPath, [
+    '--no-optional-locks',
     'status',
     '--porcelain',
     '-z',
@@ -115,9 +92,7 @@ export async function readGitStateInputs(repoPath: string): Promise<GitStateInpu
     '--no-renames',
   ]);
   const numstat = await runGit(repoPath, [
-    '-c',
-    'core.quotepath=false',
-    'diff',
+    ...WORKING_TREE_DIFF,
     '--numstat',
     '--no-renames',
     'HEAD',
@@ -175,7 +150,8 @@ export async function buildGitStateSnapshot(
   numstat: string,
   confirmed: ReadonlyMap<string, string> | undefined
 ): Promise<{ body: CloudGitStatePutBody; contentHashes: Map<string, string> }> {
-  const entries = parseNumstat(numstat);
+  // A binary file's contents are never shipped.
+  const entries = [...parseNumstat(numstat)].map(([path, counts]) => ({ path, ...counts }));
   const statuses = parsePorcelainStatuses(porcelain);
 
   // Untracked files appear in porcelain but NOT in numstat. Add them so the

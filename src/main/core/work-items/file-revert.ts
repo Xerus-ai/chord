@@ -1,9 +1,10 @@
 import { execFile } from 'node:child_process';
-import { rm } from 'node:fs/promises';
-import path from 'node:path';
 import { promisify } from 'node:util';
+import { LocalExecutionContext } from '@main/core/execution-context/local-execution-context';
+import { assertInsideCheckout } from '@main/core/git/checkout-path';
+import { queueIndexOp } from '@main/core/git/git-index-queue';
+import { revertFiles, revertFilesInTurn, stageFiles } from '@main/core/git/impl/git-status-ops';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
-import { enqueueRepoIndexOp } from './git-index-queue';
 
 const execFileAsync = promisify(execFile);
 
@@ -37,14 +38,6 @@ export async function getStagedPaths(repoPath: string): Promise<Set<string>> {
   return new Set(stdout.split('\n').filter(Boolean));
 }
 
-function assertInsideRepo(repoPath: string, filePath: string): void {
-  const resolved = path.resolve(repoPath, filePath);
-  const relative = path.relative(path.resolve(repoPath), resolved);
-  if (relative.startsWith('..') || path.isAbsolute(relative)) {
-    throw new Error(`path resolves outside the repo: ${filePath}`);
-  }
-}
-
 /** True when HEAD holds a blob at this path — the state a discard restores to. */
 export async function existsInHead(repoPath: string, filePath: string): Promise<boolean> {
   const stdout = await runGit(repoPath, [
@@ -72,24 +65,14 @@ export async function discardWorkItemFileChanges(
   repoPath: string,
   filePath: string
 ): Promise<void> {
-  assertInsideRepo(repoPath, filePath);
-  const tracked = await existsInHead(repoPath, filePath);
-
-  await enqueueRepoIndexOp(repoPath, async () => {
-    if (tracked) {
-      await runGit(repoPath, ['checkout', 'HEAD', '--', filePath]);
-      return;
-    }
-
-    await runGit(repoPath, ['rm', '--cached', '--force', '--ignore-unmatch', '--', filePath]);
-    await rm(path.resolve(repoPath, filePath), { force: true });
-  });
+  await revertFiles(new LocalExecutionContext({ root: repoPath }), [filePath]);
 }
 
 /** Stages one file — "Apply All" in the diff viewer. */
 export async function stageWorkItemFile(repoPath: string, filePath: string): Promise<void> {
-  assertInsideRepo(repoPath, filePath);
-  await enqueueRepoIndexOp(repoPath, () => runGit(repoPath, ['add', '--', filePath]));
+  const ctx = new LocalExecutionContext({ root: repoPath });
+  assertInsideCheckout(ctx, filePath);
+  await stageFiles(ctx, [filePath]);
 }
 
 /**
@@ -102,12 +85,17 @@ export async function stageWorkItemFile(repoPath: string, filePath: string): Pro
  * discardWorkItemFileChanges directly.
  */
 export async function revertWorkItemFile(repoPath: string, filePath: string): Promise<void> {
-  assertInsideRepo(repoPath, filePath);
+  const ctx = new LocalExecutionContext({ root: repoPath });
+  assertInsideCheckout(ctx, filePath);
 
-  const staged = await getStagedPaths(repoPath);
-  if (staged.has(filePath)) {
-    throw new Error(`revertWorkItemFile: ${filePath} has staged changes — revert would be partial`);
-  }
-
-  await discardWorkItemFileChanges(repoPath, filePath);
+  // One turn for the check and the discard: a stage of this file under way is seen, not dropped.
+  await queueIndexOp(ctx, async () => {
+    const staged = await getStagedPaths(repoPath);
+    if (staged.has(filePath)) {
+      throw new Error(
+        `revertWorkItemFile: ${filePath} has staged changes — revert would be partial`
+      );
+    }
+    await revertFilesInTurn(ctx, [filePath]);
+  });
 }

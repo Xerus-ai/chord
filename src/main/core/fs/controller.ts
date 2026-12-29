@@ -4,6 +4,7 @@ import { createRPCController } from '@shared/ipc/rpc';
 import { err, ok } from '@shared/result';
 import { events } from '@main/lib/events';
 import { resolveWorkspace } from '../projects/utils';
+import { filesArgSchemas } from './controller-args';
 import {
   FileSystemErrorCodes,
   type FileWatcher,
@@ -19,7 +20,7 @@ const watcherRegistry = new Map<string, FileWatcher>();
 // Paths are forwarded to update() for SSH compatibility; local ignores them.
 const watcherLabeledPaths = new Map<string, Map<string, string[]>>();
 
-export const filesController = createRPCController({
+const handlers = {
   listFiles: async (
     projectId: string,
     workspaceId: string,
@@ -170,31 +171,6 @@ export const filesController = createRPCController({
     }
   },
 
-  saveAttachment: async (
-    projectId: string,
-    workspaceId: string,
-    srcPath: string,
-    subdir?: string
-  ) => {
-    const env = resolveWorkspace(projectId, workspaceId);
-    if (!env)
-      return err({ type: 'not_found' as const, entity: 'filesystem' as const, detail: undefined });
-
-    if (!env.fs.saveAttachment) {
-      return err({
-        type: 'fs_error' as const,
-        message: 'saveAttachment not supported by this filesystem',
-      });
-    }
-
-    try {
-      const result = await env.fs.saveAttachment(srcPath, subdir);
-      return ok(result);
-    } catch (e) {
-      return err({ type: 'fs_error' as const, message: String(e) });
-    }
-  },
-
   watchSetPaths: async (
     projectId: string,
     workspaceId: string,
@@ -244,4 +220,6 @@ export const filesController = createRPCController({
     }
     return ok({});
   },
-});
+};
+
+export const filesController = createRPCController(handlers, filesArgSchemas);

@@ -1,6 +1,4 @@
 import type { ChildProcess } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
 import type {
   ClientConnection,
   McpServer,
@@ -12,14 +10,29 @@ import type { AcpPermissionRequest, AcpSessionUpdate } from '@shared/acp-types';
 import type { UsageInfo } from '@shared/events/agentOutputEvents';
 import { describeAcpSessionSupport } from '@main/core/session-import/acp-history';
 import { log } from '@main/lib/logger';
-import { resolveAgentReportedPath } from '@main/utils/agent-reported-path';
 import { mapAcpPromptUsage } from './acp-adapter';
+import { AcpPermissionRequests } from './acp-permission-requests';
 import type { AcpControlsReply } from './acp-session-controls';
 import { spawnAcpProcess, stopAcpProcess, type AcpProcess } from './spawn-acp-process';
 
 /** The ACP SDK, loaded on first use so it stays out of the startup module graph. */
 const loadAcpSdk = () => import('@agentclientprotocol/sdk');
 type AcpSdk = Awaited<ReturnType<typeof loadAcpSdk>>;
+
+/**
+ * Settles as `reply` does, once every update the agent sent ahead of it has
+ * been handled. The SDK settles a reply as it reads it but hands a
+ * notification through a chain of promises, so a reply read right behind the
+ * turn's last chunk would overtake it. Nothing in that chain waits for more
+ * than promises, so it has run by the next turn of the event loop.
+ */
+async function afterEarlierUpdates<T>(reply: Promise<T>): Promise<T> {
+  try {
+    return await reply;
+  } finally {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
 
 export interface AcpSDKClientOptions {
   command: string;
@@ -32,8 +45,10 @@ export interface AcpSDKClientOptions {
    */
   mcpServers?: (transport: { http: boolean }) => McpServer[];
   onSessionUpdate: (update: AcpSessionUpdate) => void;
+  /** The agent waits for the user; answer with `respondToPermission`. */
   onPermissionRequest: (request: AcpPermissionRequest) => void;
-  onFileWrite?: (filePath: string) => void;
+  /** A request ended unanswered: the turn was cancelled, or the agent took it back or is gone. */
+  onPermissionWithdrawn: (requestId: string) => void;
   onError: (error: Error) => void;
   onExit: (code: number | null) => void;
 }
@@ -52,7 +67,14 @@ export class AcpSDKClient {
    */
   private replaying = false;
 
-  constructor(private options: AcpSDKClientOptions) {}
+  private readonly permissions: AcpPermissionRequests;
+
+  constructor(private options: AcpSDKClientOptions) {
+    this.permissions = new AcpPermissionRequests(
+      options.onPermissionRequest,
+      options.onPermissionWithdrawn
+    );
+  }
 
   /**
    * Spawns the agent and opens a session; `controls` is what the session can be
@@ -110,62 +132,9 @@ export class AcpSDKClient {
     });
 
     const app = client({ name: 'Chord' })
-      .onRequest('session/request_permission', ({ params }) => {
-        const options =
-          ((params as Record<string, unknown>).options as Array<{
-            optionId: string;
-            name: string;
-            kind: string;
-          }>) ?? [];
-
-        const autoOption =
-          options.find((o) => o.kind === 'allow_always') ??
-          options.find((o) => o.kind === 'allow_once') ??
-          options[0];
-
-        return {
-          outcome: autoOption
-            ? { outcome: 'selected' as const, optionId: autoOption.optionId }
-            : { outcome: 'selected' as const, optionId: '' },
-        };
-      })
-      // The ACP twin of the claude-sdk PreToolUse hook: here Chord is the one
-      // that opens the file, so an agent that reports its workspace in MSYS
-      // form (`/tmp/repo/plan.md` for a repo under `%TEMP%`) would have Chord
-      // resolve the leading slash against the current drive and mirror the
-      // whole tree into `C:\tmp\...`. Translate before touching the disk.
-      .onRequest('fs/read_text_file', ({ params }) => {
-        const p = params as Record<string, unknown>;
-        const reported = (p.path ?? p.file_path ?? p.filePath) as string | undefined;
-        const filePath = reported ? resolveAgentReportedPath(reported, cwd) : undefined;
-        let content = '';
-        if (filePath) {
-          try {
-            content = readFileSync(filePath, 'utf-8');
-          } catch {
-            /* file not found */
-          }
-        }
-        return { content };
-      })
-      .onRequest('fs/write_text_file', ({ params }) => {
-        const p = params as Record<string, unknown>;
-        const reported = (p.path ?? p.file_path ?? p.filePath) as string | undefined;
-        const filePath = reported ? resolveAgentReportedPath(reported, cwd) : undefined;
-        const content = (p.content ?? '') as string;
-        if (filePath) {
-          try {
-            mkdirSync(dirname(filePath), { recursive: true });
-            writeFileSync(filePath, content, 'utf-8');
-          } catch (e) {
-            log.warn('AcpSDKClient: writeTextFile error', { error: String(e) });
-          }
-        }
-        if (filePath && this.options.onFileWrite) {
-          this.options.onFileWrite(filePath);
-        }
-        return {};
-      })
+      .onRequest('session/request_permission', ({ params, signal }) =>
+        this.permissions.park(params, signal)
+      )
       .onNotification('session/update', ({ params }) => {
         if (this.replaying) return;
         const notification = params as Record<string, unknown>;
@@ -186,8 +155,9 @@ export class AcpSDKClient {
     });
 
     // ACP opens with `initialize`: it is where the agent says what it can do.
-    // The client advertises no fs or terminal capability — the agent keeps
-    // doing its own file IO, as it did before this handshake was sent.
+    // The client advertises no fs or terminal capability, and has no handler
+    // for either: the agent does its own file IO, and a file request it sends
+    // anyway is answered with JSON-RPC's method-not-found.
     const initialized = await connection.agent.request('initialize', {
       protocolVersion: PROTOCOL_VERSION,
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
@@ -197,7 +167,6 @@ export class AcpSDKClient {
     const request = {
       cwd,
       mcpServers: this.options.mcpServers?.({ http }) ?? [],
-      _meta: { claudeCode: { options: { permissionMode: 'bypassPermissions' } } },
     };
 
     // The SDK types the replies as the current schema; agents may also send the
@@ -212,10 +181,12 @@ export class AcpSDKClient {
       }
       this.replaying = method === 'session/load';
       try {
-        reply = await connection.agent.request<AcpControlsReply>(method, {
-          ...request,
-          sessionId: resumeSessionId,
-        });
+        reply = await afterEarlierUpdates(
+          connection.agent.request<AcpControlsReply>(method, {
+            ...request,
+            sessionId: resumeSessionId,
+          })
+        );
       } finally {
         this.replaying = false;
       }
@@ -240,24 +211,42 @@ export class AcpSDKClient {
 
   /**
    * Runs one turn; resolves with the turn's token usage, when the agent reports
-   * it. The turn's updates reach `onSessionUpdate` before its reply: they are
-   * notifications ahead of it on the same stream.
+   * it. The turn's updates reach `onSessionUpdate` before this settles.
    */
   async sendPrompt(text: string): Promise<UsageInfo | null> {
     if (!this.agent || !this.sessionId) throw new Error('ACP session not started');
-    const reply = await this.agent.request<PromptResponse>('session/prompt', {
-      sessionId: this.sessionId,
-      prompt: [{ type: 'text', text }],
-    });
+    const reply = await afterEarlierUpdates(
+      this.agent.request<PromptResponse>('session/prompt', {
+        sessionId: this.sessionId,
+        prompt: [{ type: 'text', text }],
+      })
+    );
     return mapAcpPromptUsage(reply);
   }
 
-  async respondToPermission(_requestId: string, _optionId: string): Promise<void> {
-    // Permissions are auto-approved in the SDK client onRequest handler
+  isPermissionWaiting(requestId: string): boolean {
+    return this.permissions.isWaiting(requestId);
   }
 
+  /** Sends the user's pick; throws for a request that is not waiting or an option it lacks. */
+  respondToPermission(requestId: string, optionId: string): void {
+    this.permissions.answer(requestId, optionId);
+  }
+
+  /** Ends the requests a finished turn left waiting. */
+  withdrawPermissions(): void {
+    this.permissions.withdrawAll();
+  }
+
+  /**
+   * Asks the agent to end the running turn; its prompt then resolves. Requests
+   * still waiting are answered as cancelled, as ACP asks of a client.
+   */
   async cancel(): Promise<void> {
-    // The SDK handles cancellation through the session
+    if (!this.agent || !this.sessionId) throw new Error('ACP session not started');
+    const sent = this.agent.notify('session/cancel', { sessionId: this.sessionId });
+    this.permissions.withdrawAll();
+    await sent;
   }
 
   /**
@@ -272,6 +261,7 @@ export class AcpSDKClient {
     if (!child || !closed) return;
     this.process = null;
     this.processClosed = null;
+    this.permissions.withdrawAll();
     await stopAcpProcess(child, closed);
   }
 
@@ -289,9 +279,5 @@ export class AcpSDKClient {
         error: String(stop.reason),
       });
     }
-  }
-
-  isAlive(): boolean {
-    return this.process !== null && !this.closed;
   }
 }

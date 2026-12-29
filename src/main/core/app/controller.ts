@@ -1,5 +1,4 @@
 import { createRPCController } from '@shared/ipc/rpc';
-import type { OpenInAppId } from '@shared/openInApps';
 import { CHORD_DOCS_URL, CHORD_ISSUES_URL, CHORD_PRIVACY_URL, CHORD_TERMS_URL } from '@shared/urls';
 import {
   applyWindowChromeTheme,
@@ -7,11 +6,13 @@ import {
   type WindowChromeTheme,
 } from '@main/app/window';
 import { capture } from '@main/lib/telemetry';
+import { appArgSchemas } from './controller-args';
 import { desktopCompatibilityService } from './desktop-compatibility-service';
 import { featureFlagsStore } from './feature-flags';
+import { openInService, type OpenInArgs } from './open-in/open-in-service';
 import { appService } from './service';
 
-export const appController = createRPCController({
+const handlers = {
   openExternal: async (url: string) => {
     try {
       await appService.openExternal(url);
@@ -29,21 +30,16 @@ export const appController = createRPCController({
       return { success: false, error: error instanceof Error ? error.message : String(error) };
     }
   },
-  openIn: async (args: {
-    app: OpenInAppId;
-    path: string;
-    isRemote?: boolean;
-    sshConnectionId?: string | null;
-  }) => {
+  openIn: async (args: OpenInArgs) => {
     try {
-      await appService.openIn(args);
+      await openInService.openIn(args);
       capture('open_in_external', { app: args.app });
       return { success: true };
     } catch (error) {
       return { success: false, error: error instanceof Error ? error.message : String(error) };
     }
   },
-  checkInstalledApps: () => appService.checkInstalledApps(),
+  checkInstalledApps: () => openInService.checkInstalledApps(),
   listInstalledFonts: async (args?: { refresh?: boolean }) => {
     const { fonts, cached, error } = await appService.listInstalledFonts(args?.refresh);
     return { success: !error, fonts, cached, ...(error ? { error } : {}) };
@@ -68,4 +64,6 @@ export const appController = createRPCController({
   getPlatform: () => process.platform,
   isWindowFullScreen: () => isMainWindowFullScreen(),
   setWindowChromeTheme: (theme: WindowChromeTheme) => applyWindowChromeTheme(theme),
-});
+};
+
+export const appController = createRPCController(handlers, appArgSchemas);

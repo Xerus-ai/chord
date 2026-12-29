@@ -8,9 +8,10 @@ import {
   readAcpTestAgentPids,
   writeAcpTestAgent,
 } from '@main/core/acp/_testing/acp-test-agent';
+import { AcpChatSession } from '@main/core/acp/acp-chat-session';
 import { AcpLiveControls } from '@main/core/acp/acp-live-controls';
 import { AcpSDKClient } from '@main/core/acp/acp-sdk-client';
-import { getAcpConnection, setAcpConnection } from '@main/core/acp/acp-session-store';
+import { AgentEventBridge } from '@main/core/chat-messages/agent-event-bridge';
 import { removeDirSync } from '@main/lib/remove-dir-sync';
 import { teardownSession } from './session-teardown';
 
@@ -48,6 +49,7 @@ describe('teardownSession (ACP chat session)', () => {
       cwd: lane,
       onSessionUpdate: () => {},
       onPermissionRequest: () => {},
+      onPermissionWithdrawn: () => {},
       onError: (error) => {
         throw error;
       },
@@ -55,27 +57,31 @@ describe('teardownSession (ACP chat session)', () => {
     });
     const started = await connection.start();
     expect(started.sessionId).toBe(ACP_TEST_AGENT_SESSION_ID);
-    setAcpConnection(
+    const bridge = new AgentEventBridge('OpenCode');
+    const controls = new AcpLiveControls(
       sessionId,
-      connection,
-      new AcpLiveControls(
-        sessionId,
-        'opencode',
-        started.controls,
-        (method, params) => connection.requestForSession(method, params),
-        () => {}
-      )
+      'opencode',
+      started.controls,
+      (method, params) => connection.requestForSession(method, params),
+      () => {}
     );
     const pids = readAcpTestAgentPids(agent);
     expect(isProcessRunning(pids.agent)).toBe(true);
     expect(isProcessRunning(pids.helper)).toBe(true);
 
     await teardownSession(
-      { sessionId, workItemId: 'item-1', providerId: 'opencode', mode: 'acp', kind: 'chat' },
+      {
+        sessionId,
+        workItemId: 'item-1',
+        providerId: 'opencode',
+        mode: 'acp',
+        kind: 'chat',
+        bridge,
+        chatHandle: new AcpChatSession(connection, controls, bridge, 'item-1'),
+      },
       { isOrphaned: false }
     );
 
-    expect(getAcpConnection(sessionId)).toBeUndefined();
     expect({
       agent: isProcessRunning(pids.agent),
       helper: isProcessRunning(pids.helper),

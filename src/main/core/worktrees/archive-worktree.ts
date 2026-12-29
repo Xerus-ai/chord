@@ -9,7 +9,6 @@ import {
 import { stopWorktreeSessions } from '@main/core/work-items/stop-checkout-sessions';
 import {
   checkLaneRemovable,
-  removeLaneCheckout,
   type LaneRemovalRefusal,
 } from '@main/core/work-items/work-item-worktree-git';
 import { db } from '@main/db/client';
@@ -23,6 +22,7 @@ import {
 } from './decisions';
 import { deleteLaneBranch, snapshotLaneForArchive } from './lane-archive-git';
 import { cancelLaneWaiters } from './lane-readiness';
+import { isRepoCheckout, removeLaneCheckout } from './remove-lane-checkout';
 import { toWorktreeDto } from './service';
 import { releaseWorktreeWorkspace } from './workspace-bridge';
 import { scheduleWorktreeCloudSync } from './worktree-cloud-sync';
@@ -46,7 +46,8 @@ export type ArchiveWorktreeError =
  * `deleteBranch` also deletes the branch, which only a lane that loses
  * nothing may do (`decideArchiveBranchDelete`); asked anyway, the archive is
  * refused before anything changes. An adopted checkout is the user's: it is
- * only marked archived, never snapshotted or removed. A companion checkout the
+ * only marked archived, never snapshotted or removed. A lane that holds a
+ * repository's own checkout is refused, as Delete refuses it. A companion checkout the
  * lane is nested in goes with it, and is not snapshotted: one holding anything
  * refuses the archive up front (`checkLaneRemovable`); Restore makes it again
  * from its companion branch.
@@ -58,7 +59,14 @@ export async function archiveWorktree(
   const row = findWorktreeRow(worktreeId);
   if (!row) return err({ type: 'not_found' as const });
 
-  const plan = planWorktreeArchive({ isPrimary: row.isPrimary === 1, archivedAt: row.archivedAt });
+  const adopted = row.checkoutOrigin === 'adopted';
+  const plan = planWorktreeArchive({
+    isPrimary: row.isPrimary === 1,
+    archivedAt: row.archivedAt,
+    path: row.path,
+    // An adopted checkout stays where it is, so archiving one takes nothing.
+    isRepoCheckout: !adopted && (await isRepoCheckout(row.path)),
+  });
   if (!plan.success) return err(plan.error);
   const removable = await checkLaneRemovable(row);
   if (!removable.success) return removable;
@@ -81,7 +89,7 @@ export async function archiveWorktree(
   await releaseWorktreeWorkspace(worktreeId);
 
   // A checkout already gone from disk (deleted by hand) has nothing to keep.
-  if (row.checkoutOrigin !== 'adopted' && existsSync(row.path)) {
+  if (!adopted && existsSync(row.path)) {
     await snapshotLaneForArchive(row.path, row.id);
   }
   await removeLaneCheckout(row);

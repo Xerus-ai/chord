@@ -1,8 +1,15 @@
-import { getAcpConnection, removeAcpConnection } from '@main/core/acp/acp-session-store';
+import { withTimeout } from '@shared/result';
 import { stopBridge } from '@main/core/chat-messages/pty-chat-bridge';
 import { ptySessionRegistry } from '@main/core/pty/pty-session-registry';
+import { log } from '@main/lib/logger';
 import { capture } from '@main/lib/telemetry';
 import type { ActiveSession } from './active-sessions';
+
+/**
+ * How long an agent may take to accept the interrupt before it is closed
+ * anyway: one that stopped reading its input never accepts it.
+ */
+const INTERRUPT_TIMEOUT_MS = 2_000;
 
 function ptyId(sessionId: string): string {
   return `session:${sessionId}`;
@@ -14,26 +21,17 @@ export async function teardownSession(
 ): Promise<void> {
   if (session.chatHandle) {
     try {
-      await session.chatHandle.interrupt();
-    } catch {}
-    session.chatHandle.close();
-    session.abortController?.abort();
-  } else if (session.mode === 'acp') {
-    const connection = getAcpConnection(session.sessionId);
-    if (connection) {
-      if (!opts.isOrphaned) {
-        try {
-          await connection.cancel();
-        } catch {}
-      }
-      // Awaited: lane Delete removes the checkout once this resolves.
-      try {
-        await connection.stop();
-      } finally {
-        removeAcpConnection(session.sessionId);
-      }
+      await withTimeout(session.chatHandle.interrupt(), INTERRUPT_TIMEOUT_MS);
+    } catch (error) {
+      log.warn('session-teardown: closing an agent that did not take the interrupt', {
+        sessionId: session.sessionId,
+        error: String(error),
+      });
     }
-  } else if (session.mode === 'pty' || session.mode === 'shell') {
+    // Awaited: lane Delete removes the checkout once this resolves.
+    await session.chatHandle.close();
+    session.abortController?.abort();
+  } else {
     if (session.kind === 'chat') {
       stopBridge(session.sessionId);
     }

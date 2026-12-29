@@ -30,7 +30,7 @@ export function ArtifactsSettingsCard() {
             artifacts are turned off in Chord sessions.
           </>
         }
-        control={
+        control={(labelling) => (
           <>
             <ResetToDefaultButton
               visible={isFieldOverridden('enabled')}
@@ -39,18 +39,19 @@ export function ArtifactsSettingsCard() {
               disabled={isLoading}
             />
             <Switch
+              {...labelling}
               checked={value?.enabled ?? false}
               disabled={isLoading || !value}
               onCheckedChange={(enabled) => update({ enabled })}
             />
           </>
-        }
+        )}
       />
       <div className="mt-4 border-t border-border-subtle pt-4">
         <SettingRow
           title="Ask before deleting a shared artifact"
           description="Deleting breaks the link for everyone who has it."
-          control={
+          control={(labelling) => (
             <>
               <ResetToDefaultButton
                 visible={isFieldOverridden('confirmDeleteShared')}
@@ -59,12 +60,13 @@ export function ArtifactsSettingsCard() {
                 disabled={isLoading}
               />
               <Switch
+                {...labelling}
                 checked={value?.confirmDeleteShared ?? true}
                 disabled={isLoading || !value}
                 onCheckedChange={(confirmDeleteShared) => update({ confirmDeleteShared })}
               />
             </>
-          }
+          )}
         />
       </div>
     </div>

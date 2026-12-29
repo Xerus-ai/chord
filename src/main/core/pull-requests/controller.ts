@@ -8,6 +8,7 @@ import { likeContains } from '@main/core/utils/sql-like';
 import { db } from '@main/db/client';
 import { pullRequests } from '@main/db/schema';
 import { log } from '@main/lib/logger';
+import { pullRequestArgSchemas } from './controller-args';
 import { readLanePullRequests } from './lane-pull-requests';
 import {
   createPullRequest,
@@ -33,7 +34,7 @@ function checksError(error: unknown, message: string) {
   });
 }
 
-export const pullRequestController = createRPCController({
+const handlers = {
   /** A pasted PR URL in the create dialog: its head, and the branch it checks out into here. */
   getPullRequestCheckout: (args: PullRequestRef & { repoId: string | null }) =>
     resolvePullRequestCheckout(args, readConnectedOctokit),
@@ -236,4 +237,6 @@ export const pullRequestController = createRPCController({
 
   getPullRequestFiles: (repositoryUrl: string, prNumber: number) =>
     readPullRequestFiles(repositoryUrl, prNumber),
-});
+};
+
+export const pullRequestController = createRPCController(handlers, pullRequestArgSchemas);

@@ -1,177 +1,248 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AgentMcpMeta, ServerMap } from '@shared/mcp/types';
-import * as configIO from '../utils/config-io';
-import * as configPaths from '../utils/config-paths';
+import * as fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { McpServer } from '@shared/mcp/types';
+import { McpConfigParseError } from '../utils/config-io';
 import { McpService } from './McpService';
 
-vi.mock('../utils/config-io', () => ({
-  readServers: vi.fn(),
-  writeServers: vi.fn(),
-}));
+// A truncated ~/.claude.json, as left by a CLI caught mid-write: the account, the
+// per-project state and an existing server are all in it.
+const TRUNCATED_CLAUDE_JSON =
+  '{\n  "oauthAccount": {"emailAddress": "dev@example.com"},\n  "projects": {"/repo": ' +
+  '{"allowedTools": ["Bash"]}},\n  "mcpServers": {"github": {"command": "gh-mcp"}';
 
-vi.mock('../utils/config-paths', () => ({
-  getAgentMcpMeta: vi.fn(),
-  getAllMcpAgentIds: vi.fn(() => ['claude', 'cursor']),
-}));
+let home: string;
+let service: McpService;
 
-vi.mock('../utils/catalog', () => ({
-  loadCatalog: vi.fn(() => []),
-  getCatalogServerConfig: vi.fn(),
-}));
+const claudeJson = () => path.join(home, '.claude.json');
+const cursorJson = () => path.join(home, '.cursor', 'mcp.json');
 
-vi.mock('@main/lib/logger', () => ({
-  log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
-}));
+async function readJson(file: string): Promise<Record<string, unknown>> {
+  return JSON.parse(await fs.readFile(file, 'utf-8'));
+}
 
-const mockReadServers = vi.mocked(configIO.readServers);
-const mockWriteServers = vi.mocked(configIO.writeServers);
-const mockGetMeta = vi.mocked(configPaths.getAgentMcpMeta);
+function stdioServer(name: string, providers: string[]): McpServer {
+  return { name, transport: 'stdio', command: 'npx', args: ['-y', name], providers };
+}
 
-const claudeMeta: AgentMcpMeta = {
-  agentId: 'claude',
-  configPath: '/home/test/.claude.json',
-  serversPath: ['mcpServers'],
-  template: { mcpServers: {} },
-  isToml: false,
-  adapter: 'passthrough',
-};
+beforeEach(async () => {
+  home = await fs.mkdtemp(path.join(os.tmpdir(), 'chord-mcp-home-'));
+  service = new McpService(home);
+});
 
-const cursorMeta: AgentMcpMeta = {
-  agentId: 'cursor',
-  configPath: '/home/test/.cursor/mcp.json',
-  serversPath: ['mcpServers'],
-  template: { mcpServers: {} },
-  isToml: false,
-  adapter: 'cursor',
-};
+afterEach(async () => {
+  await fs.rm(home, { recursive: true, force: true });
+});
 
-describe('McpService', () => {
-  let service: McpService;
+describe('McpService.saveServer', () => {
+  it('rejects on a truncated ~/.claude.json and leaves it byte-for-byte unchanged', async () => {
+    await fs.writeFile(claudeJson(), TRUNCATED_CLAUDE_JSON);
 
-  beforeEach(() => {
-    vi.clearAllMocks();
-    service = new McpService();
-    mockGetMeta.mockImplementation((id: string) => {
-      if (id === 'claude') return claudeMeta;
-      if (id === 'cursor') return cursorMeta;
-      return undefined;
-    });
+    const save = service.saveServer(stdioServer('new-server', ['claude']));
+
+    await expect(save).rejects.toThrow(claudeJson());
+    expect(await fs.readFile(claudeJson(), 'utf-8')).toBe(TRUNCATED_CLAUDE_JSON);
   });
 
-  describe('loadAll', () => {
-    it('reads servers from all agents and normalizes to McpServer[]', async () => {
-      mockReadServers
-        .mockResolvedValueOnce({ myServer: { command: 'npx', args: ['-y', 'foo'] } }) // claude
-        .mockResolvedValueOnce({}); // cursor
+  it('rejects on a 0-byte ~/.claude.json (a CLI mid-write) and leaves it at 0 bytes', async () => {
+    await fs.writeFile(claudeJson(), '');
 
-      const result = await service.loadAll();
-      expect(result.installed).toHaveLength(1);
-      expect(result.installed[0].name).toBe('myServer');
-      expect(result.installed[0].transport).toBe('stdio');
-      expect(result.installed[0].providers).toContain('claude');
-    });
-
-    it('deduplicates servers by name, merging providers', async () => {
-      mockReadServers
-        .mockResolvedValueOnce({ shared: { command: 'npx', args: ['foo'] } })
-        .mockResolvedValueOnce({ shared: { command: 'npx', args: ['foo'] } });
-
-      const result = await service.loadAll();
-      expect(result.installed).toHaveLength(1);
-      expect(result.installed[0].providers).toContain('claude');
-      expect(result.installed[0].providers).toContain('cursor');
-    });
-
-    it('skips agents that throw on read', async () => {
-      mockReadServers
-        .mockRejectedValueOnce(new Error('malformed'))
-        .mockResolvedValueOnce({ s1: { command: 'npx' } });
-
-      const result = await service.loadAll();
-      expect(result.installed).toHaveLength(1);
-    });
+    await expect(service.saveServer(stdioServer('new-server', ['claude']))).rejects.toThrow(
+      claudeJson()
+    );
+    expect(await fs.readFile(claudeJson(), 'utf-8')).toBe('');
   });
 
-  describe('saveServer', () => {
-    it('writes to selected providers using forward adapters', async () => {
-      mockReadServers.mockImplementation(() => Promise.resolve({}));
-      mockWriteServers.mockResolvedValue(undefined);
+  it("rejects with each failing agent's own error", async () => {
+    await fs.writeFile(claudeJson(), TRUNCATED_CLAUDE_JSON);
 
-      await service.saveServer({
-        name: 'myServer',
-        transport: 'stdio',
-        command: 'npx',
-        args: ['-y', 'foo'],
+    const error = await service
+      .saveServer(stdioServer('new-server', ['claude']))
+      .catch((err: unknown) => err);
 
-        providers: ['claude'],
-      });
-
-      expect(mockWriteServers).toHaveBeenCalledTimes(1);
-      expect(mockWriteServers.mock.calls[0][0]).toBe(claudeMeta);
-      const written = mockWriteServers.mock.calls[0][1] as ServerMap;
-      expect(written.myServer).toBeDefined();
-    });
-
-    it('removes server from deselected providers', async () => {
-      mockReadServers.mockImplementation(() =>
-        Promise.resolve({ myServer: { command: 'npx' }, other: { command: 'y' } })
-      );
-      mockWriteServers.mockResolvedValue(undefined);
-
-      // Save with only cursor selected — should remove from claude
-      await service.saveServer({
-        name: 'myServer',
-        transport: 'stdio',
-        command: 'npx',
-        args: [],
-
-        providers: ['cursor'],
-      });
-
-      // Claude should have myServer removed
-      const claudeCall = mockWriteServers.mock.calls.find((c) => c[0] === claudeMeta);
-      if (claudeCall) {
-        expect((claudeCall[1] as ServerMap).myServer).toBeUndefined();
-      }
-    });
-
-    it('rejects empty server name', async () => {
-      await expect(
-        service.saveServer({
-          name: '',
-          transport: 'stdio',
-          command: 'npx',
-          providers: ['claude'],
-        })
-      ).rejects.toThrow('Invalid server name');
-    });
-
-    it('rejects server name with invalid characters', async () => {
-      await expect(
-        service.saveServer({
-          name: 'my server/hack',
-          transport: 'stdio',
-          command: 'npx',
-          providers: ['claude'],
-        })
-      ).rejects.toThrow('Invalid server name');
-    });
+    expect(error).toBeInstanceOf(AggregateError);
+    const causes = (error as AggregateError).errors;
+    expect(causes).toHaveLength(1);
+    expect(causes[0]).toBeInstanceOf(McpConfigParseError);
   });
 
-  describe('removeServer', () => {
-    it('removes server from all agent configs', async () => {
-      mockReadServers.mockImplementation(() =>
-        Promise.resolve({ toRemove: { command: 'npx' }, keep: { command: 'y' } })
-      );
-      mockWriteServers.mockResolvedValue(undefined);
+  it('still updates the other agents and names the unreadable one', async () => {
+    await fs.writeFile(claudeJson(), TRUNCATED_CLAUDE_JSON);
 
-      await service.removeServer('toRemove');
+    const save = service.saveServer(stdioServer('new-server', ['cursor']));
 
-      for (const call of mockWriteServers.mock.calls) {
-        const servers = call[1] as ServerMap;
-        expect(servers.toRemove).toBeUndefined();
-        expect(servers.keep).toBeDefined();
-      }
+    await expect(save).rejects.toThrow(/claude/);
+    expect(await fs.readFile(claudeJson(), 'utf-8')).toBe(TRUNCATED_CLAUDE_JSON);
+    const cursor = await readJson(cursorJson());
+    expect(cursor.mcpServers).toHaveProperty('new-server');
+  });
+
+  it('keeps every other key of a valid ~/.claude.json', async () => {
+    const original = {
+      oauthAccount: { emailAddress: 'dev@example.com' },
+      projects: { '/repo': { allowedTools: ['Bash'] } },
+      mcpServers: { github: { command: 'gh-mcp' } },
+    };
+    await fs.writeFile(claudeJson(), JSON.stringify(original));
+
+    await service.saveServer(stdioServer('new-server', ['claude', 'cursor']));
+
+    const claude = await readJson(claudeJson());
+    expect(claude.oauthAccount).toEqual(original.oauthAccount);
+    expect(claude.projects).toEqual(original.projects);
+    expect(claude.mcpServers).toHaveProperty('github');
+    expect(claude.mcpServers).toHaveProperty('new-server');
+    expect((await readJson(cursorJson())).mcpServers).toHaveProperty('new-server');
+  });
+
+  it('removes the server from agents no longer selected and creates no other files', async () => {
+    await fs.writeFile(
+      claudeJson(),
+      JSON.stringify({ mcpServers: { shared: { command: 'npx' }, other: { command: 'y' } } })
+    );
+
+    await service.saveServer(stdioServer('shared', ['cursor']));
+
+    expect((await readJson(claudeJson())).mcpServers).toEqual({ other: { command: 'y' } });
+    expect((await readJson(cursorJson())).mcpServers).toHaveProperty('shared');
+    expect((await fs.readdir(home)).sort()).toEqual(['.claude.json', '.cursor']);
+  });
+
+  it('saves to the selected agent when an agent not selected has a blank config', async () => {
+    await fs.mkdir(path.dirname(cursorJson()));
+    await fs.writeFile(cursorJson(), '');
+
+    await service.saveServer(stdioServer('new-server', ['claude']));
+
+    expect((await readJson(claudeJson())).mcpServers).toHaveProperty('new-server');
+    expect(await fs.readFile(cursorJson(), 'utf-8')).toBe('');
+  });
+
+  it('writes only the selected agent for a name every object inherits', async () => {
+    await service.saveServer(stdioServer('constructor', ['claude']));
+
+    expect(await fs.readdir(home)).toEqual(['.claude.json']);
+  });
+
+  it("keeps Codex's own HTTP entry, which Chord cannot write, when another agent is added", async () => {
+    const codexToml = path.join(home, '.codex', 'config.toml');
+    const original = '[mcp_servers.docs]\nurl = "https://example.com/mcp"\n';
+    await fs.mkdir(path.dirname(codexToml));
+    await fs.writeFile(codexToml, original);
+    const [docs] = (await service.loadAll()).installed;
+
+    await service.saveServer({ ...docs, providers: [...docs.providers, 'claude'] });
+
+    expect((await readJson(claudeJson())).mcpServers).toHaveProperty('docs');
+    expect(await fs.readFile(codexToml, 'utf-8')).toBe(original);
+
+    // A new URL cannot reach Codex, so the save says so.
+    await expect(service.saveServer({ ...docs, url: 'https://example.com/new' })).rejects.toThrow(
+      /codex/
+    );
+    expect(await fs.readFile(codexToml, 'utf-8')).toBe(original);
+  });
+
+  it('shares an HTTP server whose headers only the other agent states', async () => {
+    const codexToml = path.join(home, '.codex', 'config.toml');
+    const url = 'https://example.com/mcp';
+    const original = `[mcp_servers.docs]\nurl = "${url}"\nbearer_token_env_var = "DOCS_TOKEN"\n`;
+    await fs.mkdir(path.dirname(codexToml));
+    await fs.writeFile(codexToml, original);
+    const docs = { type: 'http', url, headers: { Authorization: 'Bearer t' } };
+    await fs.writeFile(claudeJson(), JSON.stringify({ mcpServers: { docs } }));
+    const [loaded] = (await service.loadAll()).installed;
+    expect(loaded.providers.sort()).toEqual(['claude', 'codex']);
+
+    await service.saveServer({ ...loaded, providers: [...loaded.providers, 'cursor'] });
+
+    expect((await readJson(cursorJson())).mcpServers).toHaveProperty('docs');
+    expect(await fs.readFile(codexToml, 'utf-8')).toBe(original);
+  });
+
+  it('rejects adding an HTTP server to an agent that cannot hold one', async () => {
+    const save = service.saveServer({
+      name: 'docs',
+      transport: 'http',
+      url: 'https://example.com/mcp',
+      providers: ['codex'],
     });
+
+    await expect(save).rejects.toThrow(/codex/);
+    expect(await fs.readdir(home)).toEqual([]);
+  });
+
+  it('rejects an empty or unsafe server name', async () => {
+    await expect(service.saveServer(stdioServer('', ['claude']))).rejects.toThrow(
+      'Invalid server name'
+    );
+    await expect(service.saveServer(stdioServer('my server/hack', ['claude']))).rejects.toThrow(
+      'Invalid server name'
+    );
+  });
+});
+
+describe('McpService.removeServer', () => {
+  it('rejects on an invalid config instead of skipping it, leaving it unchanged', async () => {
+    await fs.writeFile(claudeJson(), TRUNCATED_CLAUDE_JSON);
+
+    await expect(service.removeServer('github')).rejects.toThrow(claudeJson());
+    expect(await fs.readFile(claudeJson(), 'utf-8')).toBe(TRUNCATED_CLAUDE_JSON);
+  });
+
+  it('removes the server from every agent config that has it', async () => {
+    await fs.writeFile(
+      claudeJson(),
+      JSON.stringify({
+        theme: 'dark',
+        mcpServers: { gone: { command: 'x' }, keep: { command: 'y' } },
+      })
+    );
+    await fs.mkdir(path.dirname(cursorJson()));
+    await fs.writeFile(cursorJson(), JSON.stringify({ mcpServers: { gone: { command: 'x' } } }));
+
+    await service.removeServer('gone');
+
+    expect(await readJson(claudeJson())).toEqual({
+      theme: 'dark',
+      mcpServers: { keep: { command: 'y' } },
+    });
+    expect((await readJson(cursorJson())).mcpServers).toEqual({});
+  });
+});
+
+describe('McpService.loadAll', () => {
+  it('merges servers across agents by name', async () => {
+    await fs.writeFile(
+      claudeJson(),
+      JSON.stringify({ mcpServers: { shared: { command: 'npx' } } })
+    );
+    await fs.mkdir(path.dirname(cursorJson()));
+    await fs.writeFile(
+      cursorJson(),
+      JSON.stringify({ mcpServers: { shared: { command: 'npx' } } })
+    );
+
+    const { installed } = await service.loadAll();
+
+    expect(installed).toHaveLength(1);
+    expect(installed[0].name).toBe('shared');
+    expect(installed[0].transport).toBe('stdio');
+    expect(installed[0].providers.sort()).toEqual(['claude', 'cursor']);
+  });
+
+  // The form sends env and headers back as loaded, and a save takes text only.
+  it('reads the numbers and booleans of a hand-written config as text', async () => {
+    const local = { command: 'npx', env: { PORT: 3000, DEBUG: false, KEY: 'k' } };
+    const hosted = { type: 'http', url: 'https://example.com', headers: { 'X-Version': 2 } };
+    await fs.writeFile(claudeJson(), JSON.stringify({ mcpServers: { local, hosted } }));
+
+    const { installed } = await service.loadAll();
+
+    expect(installed.map(({ env, headers }) => ({ env, headers }))).toEqual([
+      { env: { PORT: '3000', DEBUG: 'false', KEY: 'k' }, headers: undefined },
+      { env: undefined, headers: { 'X-Version': '2' } },
+    ]);
   });
 });

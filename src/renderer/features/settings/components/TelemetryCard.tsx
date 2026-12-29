@@ -40,8 +40,9 @@ const TelemetryCard: React.FC = () => {
           {!hasKeyAndHost && <p>Inactive in this build (no PostHog keys).</p>}
         </div>
       }
-      control={
+      control={(labelling) => (
         <Switch
+          {...labelling}
           checked={prefEnabled}
           onCheckedChange={async (checked) => {
             void import('../../../utils/telemetryClient').then(({ captureTelemetry }) => {
@@ -50,9 +51,8 @@ const TelemetryCard: React.FC = () => {
             void setTelemetryEnabled(checked);
           }}
           disabled={loading || envDisabled}
-          aria-label="Enable anonymous telemetry"
         />
-      }
+      )}
     />
   );
 };

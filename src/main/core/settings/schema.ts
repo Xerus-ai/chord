@@ -5,7 +5,7 @@ import { PREFERRED_ARTIFACT_FORMATS } from '@shared/artifact-formats';
 import { CONFLUENCE_UPDATE_MODES } from '@shared/confluence';
 import { gitAiSettingsSchema } from '@shared/git-ai';
 import { COMPARE_BASE_MODES, SOURCE_CONTROL_GROUP_ORDERS } from '@shared/git-settings';
-import { openInAppIdSchema } from '@shared/openInApps';
+import { openInAppIdSchema } from '@shared/open-in-apps';
 import { WORKTREE_SOURCE_VISIBILITIES } from '@shared/worktree-sources';
 import { DEFAULT_AGENT_ID, DEFAULT_REVIEW_PROMPT } from './settings-registry';
 

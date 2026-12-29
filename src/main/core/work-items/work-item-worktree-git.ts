@@ -4,6 +4,7 @@ import path from 'node:path';
 import { sanitizeRefSegment, toBranchSlug } from '@shared/git-branch-name';
 import { err, ok, type Result } from '@shared/result';
 import { LocalExecutionContext } from '@main/core/execution-context/local-execution-context';
+import { withWorktreeLock } from '@main/core/git/worktree-lock';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
 import { log } from '@main/lib/logger';
 import {
@@ -89,7 +90,9 @@ export async function removeWorkItemWorktree(worktreePath: string): Promise<void
   if (!(await isLinkedWorktree(worktreePath))) return;
 
   const mainRepoPath = await resolveMainRepoPath(worktreePath);
-  await removeHeldWorktree({ repoPath: mainRepoPath, worktreePath, force: true });
+  await withWorktreeLock({ repoPaths: [mainRepoPath] }, () =>
+    removeHeldWorktree({ repoPath: mainRepoPath, worktreePath, force: true })
+  );
 
   log.info('[work-items] removed worktree', { worktreePath, mainRepoPath });
 }
@@ -123,7 +126,7 @@ function recordedCompanion(
 }
 
 /** The companion half still on disk, which removing the lane takes along. */
-function laneCompanion(lane: LaneCheckoutRow) {
+export function laneCompanion(lane: LaneCheckoutRow) {
   const paired = recordedCompanion(lane);
   return paired && existsSync(paired.companionPath) ? paired : null;
 }
@@ -193,34 +196,4 @@ export async function checkLanesRemovable(
     if (!removable.success) return removable;
   }
   return ok();
-}
-
-/**
- * Removes a lane's checkout, unless the user adopted it (plan §Phase 3 slice
- * 6): an adopted checkout is the user's, and Chord never changes it or git's
- * worktree list. The guard keys on `checkout_origin`, not on the folder — an
- * adopted folder is a linked worktree, which `removeWorkItemWorktree` removes.
- *
- * A lane nested in a companion worktree takes that worktree along, after its
- * own checkout; the companion branch stays, as the lane's does. Throws when
- * the companion refuses (`removeCompanionCheckout`): callers check
- * `checkLaneRemovable` first, so that is something that changed meanwhile.
- */
-export async function removeLaneCheckout(lane: LaneCheckoutRow): Promise<void> {
-  if (lane.checkoutOrigin === 'adopted') {
-    log.info('[work-items] left an adopted checkout in place', {
-      worktreeId: lane.id,
-      path: lane.path,
-    });
-    return;
-  }
-  await removeWorkItemWorktree(lane.path);
-  const paired = laneCompanion(lane);
-  if (!paired) return;
-  const removed = await removeCompanionCheckout(paired);
-  if (!removed.success) throw new Error(removed.error.message);
-  log.info('[work-items] removed companion checkout', {
-    worktreeId: lane.id,
-    companionPath: paired.companionPath,
-  });
 }

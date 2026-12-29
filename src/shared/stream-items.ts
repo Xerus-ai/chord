@@ -66,7 +66,7 @@ export type StreamItem =
       title: string;
       command?: string;
       options: PermissionOption[];
-      // Set by the shared answer path (acp/respond-to-permission.ts) whoever
+      // Set by the shared answer path (agent-sessions/respond-to-permission.ts) whoever
       // answered — owner click or a teammate's permission_response command —
       // so the pinned card clears without waiting for the turn to complete.
       resolved?: boolean;

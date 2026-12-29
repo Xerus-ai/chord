@@ -32,6 +32,9 @@ interface AgentSelectorProps {
   className?: string;
   connectionId?: string;
   installable?: boolean;
+  /** The element that names this field, and the one that explains it. */
+  'aria-labelledby'?: string;
+  'aria-describedby'?: string;
 }
 
 export const AgentSelector: React.FC<AgentSelectorProps> = ({
@@ -41,6 +44,8 @@ export const AgentSelector: React.FC<AgentSelectorProps> = ({
   className = '',
   connectionId,
   installable = true,
+  'aria-labelledby': labelledBy,
+  'aria-describedby': describedBy,
 }) => {
   const [open, setOpen] = useState(false);
   const { groups, installingAgents, installAgent } = useAgentAvailability({
@@ -71,6 +76,8 @@ export const AgentSelector: React.FC<AgentSelectorProps> = ({
     >
       <ComboboxTrigger
         disabled={disabled}
+        aria-labelledby={labelledBy}
+        aria-describedby={describedBy}
         className={cn(
           'flex h-9 w-full min-w-0 items-center gap-2 rounded-md border border-border bg-transparent px-2.5 py-1 text-body tracking-body outline-none',
           disabled && 'cursor-not-allowed opacity-60',

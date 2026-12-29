@@ -6,6 +6,7 @@ import { handlePolarWebhook } from './billing/polar-webhook.js';
 import { requireClientVersion } from './client-version.js';
 import { enabledFeatureFlags } from './feature-flags.js';
 import { DEV_MODE, requireAuth, type AuthenticatedRequest } from './middleware/auth.js';
+import { readTrustedProxyHops } from './middleware/client-ip.js';
 import { mountJsonBodyParsers } from './middleware/json-body-parsers.js';
 import {
   authCallbackRateLimiter,
@@ -13,6 +14,7 @@ import {
   userRateLimiter,
 } from './middleware/rate-limit.js';
 import { startNotificationRetention } from './notifications/delete-expired-notifications.js';
+import { PendingAuthCodes } from './pending-auth-codes.js';
 import { createBillingRouter } from './routes/billing.js';
 import { startCommandExpirySweep } from './routes/commands-device.js';
 import { mountResourceRoutes } from './routes/mount-resource-routes.js';
@@ -48,35 +50,26 @@ const allowedOrigins = new Set([
 const isProduction = process.env.NODE_ENV === 'production';
 const LOOPBACK_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]):\d+$/;
 
-// Off by default (Express's own default — req.ip is the raw socket address,
-// unaffected by any X-Forwarded-* header). A deploy behind a reverse proxy
-// (see DEPLOYMENT.md — the documented topology terminates TLS in front of
-// this process) needs it on, or every caller's req.ip resolves to the
-// proxy's own address: userRateLimiter's IP fallback and the pre-auth
-// authCallbackRateLimiter/authPollRateLimiter (middleware/rate-limit.ts)
-// would then see every distinct caller as ONE shared bucket, so concurrent
-// legitimate sign-ins would starve each other under the same tight budget
-// meant for one caller. TRUST_PROXY is a positive integer hop count (the
-// number of reverse proxies between the client and this process — 1 for the
-// single-proxy topology DEPLOYMENT.md documents) or the literal string
-// 'true' to trust the nearest hop unconditionally. Fails fast on anything
-// else: silently ignoring an unparseable value would leave IP-keying
-// silently broken in exactly the situation this variable exists to fix.
-const trustProxyEnv = process.env.TRUST_PROXY;
-if (trustProxyEnv !== undefined && trustProxyEnv !== 'true' && !/^[1-9]\d*$/.test(trustProxyEnv)) {
-  throw new Error(
-    `TRUST_PROXY must be a positive integer hop count or 'true', got: '${trustProxyEnv}'`
-  );
-}
+// Read at import, so a bad value stops the server at boot. Unset keeps Express's
+// own default: req.ip is the raw socket address, whatever X-Forwarded-For says.
+// Behind the reverse proxy DEPLOYMENT.md documents it must be set, or every
+// caller's req.ip is the proxy's and the IP-keyed limits (middleware/rate-limit.ts)
+// put all concurrent sign-ins in one bucket meant for one caller.
+const trustedProxyHops = readTrustedProxyHops();
 
-export function createApp(connectionManager: ConnectionManager) {
+// Real ones are far shorter: the desktop's state is 32 hex characters.
+const MAX_AUTH_STATE_LENGTH = 256;
+const MAX_AUTH_CODE_LENGTH = 1024;
+
+export function createApp(
+  connectionManager: ConnectionManager,
+  pendingAuthCodes = new PendingAuthCodes()
+) {
   // Read once per app, so an unknown flag name stops the server at boot (devstation-mg6u.90).
   const featureFlags = enabledFeatureFlags(process.env.CHORD_FEATURE_FLAGS);
   const app = express();
 
-  if (trustProxyEnv !== undefined) {
-    app.set('trust proxy', trustProxyEnv === 'true' ? true : Number(trustProxyEnv));
-  }
+  if (trustedProxyHops !== null) app.set('trust proxy', trustedProxyHops);
 
   // Polar webhooks are HMAC-verified over the RAW request body, so this route
   // must register before the JSON parsers (which would consume and
@@ -125,18 +118,25 @@ export function createApp(connectionManager: ConnectionManager) {
     });
   });
 
-  const pendingAuthCodes = new Map<string, string>();
-
   app.get('/auth/callback', authCallbackRateLimiter, (req, res) => {
-    const code = req.query.code as string;
-    const state = req.query.state as string;
+    const { code, state = '' } = req.query;
     if (!code) {
       res.status(400).send('Missing authorization code');
       return;
     }
-    if (state) {
-      pendingAuthCodes.set(state, code);
-      setTimeout(() => pendingAuthCodes.delete(state), 300_000);
+    if (
+      typeof code !== 'string' ||
+      typeof state !== 'string' ||
+      code.length > MAX_AUTH_CODE_LENGTH ||
+      state.length > MAX_AUTH_STATE_LENGTH
+    ) {
+      res.status(400).send('Invalid authorization code or state');
+      return;
+    }
+    if (state && !pendingAuthCodes.add(state, code)) {
+      console.error('[auth] too many sign-ins waiting for their desktop, refusing a new one');
+      res.status(503).send('Too many sign-ins in progress. Try again in a few minutes.');
+      return;
     }
     res.send(`
       <html><body style="font-family:system-ui;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#f9fafb">
@@ -154,13 +154,7 @@ export function createApp(connectionManager: ConnectionManager) {
       res.status(400).json({ error: 'Missing state' });
       return;
     }
-    const code = pendingAuthCodes.get(state);
-    if (code) {
-      pendingAuthCodes.delete(state);
-      res.json({ code });
-    } else {
-      res.json({ code: null });
-    }
+    res.json({ code: pendingAuthCodes.take(state) });
   });
 
   // Signed-out web surface (P6): public artifact links and desktop handoff pages.
