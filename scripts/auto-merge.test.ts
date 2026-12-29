@@ -651,4 +651,25 @@ describe('auto-merge waits for the mutation score (devstation-zb8y.1)', () => {
     const low = [...planned, { ...passed(ci.jobs.mutation.name), conclusion: 'failure' }];
     expect(decide(on, [tierLow, approve], low).action).toBe('disable');
   });
+
+  // Each shard is a check, and the workflow reads one page of 100: one left off may be red, or the
+  // plan the wait above looks for.
+  it('waits on a list of checks shorter than its total', () => {
+    const cut = (p: object, runs: Run[]) => {
+      const file = join(dir, 'checks-cut.json');
+      writeFileSync(file, JSON.stringify({ total_count: runs.length + 1, check_runs: runs }));
+      const statuses = [harnessApprove, tierLow, approve];
+      // The later --checks replaces the one run() gives.
+      const r = run(p, statuses, runs, small, ['--trusted-creator', TRUSTED, '--checks', file]);
+      return JSON.parse(r.stdout);
+    };
+    expect(cut(pr(), green)).toEqual({
+      action: 'none',
+      reason: `${green.length} of ${green.length + 1} checks read`,
+    });
+    // A failed check that was read still turns auto-merge off.
+    const on = pr({ autoMergeRequest: { mergeMethod: 'MERGE' } });
+    const red = [...green, { ...passed('leak scan 2'), conclusion: 'failure' }];
+    expect(cut(on, red).action).toBe('disable');
+  });
 });
