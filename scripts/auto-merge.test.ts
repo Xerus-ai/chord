@@ -622,3 +622,54 @@ describe('both reviewers gate the merge (devstation-2dgv.131)', () => {
     expect(r.stderr).toContain('harness_verdict');
   });
 });
+
+/**
+ * devstation-zb8y.1: the mutation score is judged once every shard ended, and GitHub lists a job
+ * that needs others only once they ended. Between the two, every listed check is green and the score
+ * does not exist yet. The plan job is listed from the start of a pull request's run, so a plan
+ * without a score is a score still to come.
+ */
+describe('auto-merge waits for the mutation score (devstation-zb8y.1)', () => {
+  const ci = parse(readFileSync(join(SCRIPTS, '..', '.github', 'workflows', 'ci.yml'), 'utf8')) as {
+    jobs: Record<string, { name: string }>;
+  };
+  const passed = (name: string): Run => ({ name, status: 'completed', conclusion: 'success' });
+  // The names CI gives its jobs: one renamed there and not in the script would end the wait.
+  const planned = [...green, passed(ci.jobs['mutation-plan'].name), passed('mutation shard 1')];
+
+  it('waits while the shards are green and the score is not listed yet', () => {
+    expect(decide(pr(), [tierLow, approve], planned)).toEqual({
+      action: 'none',
+      reason: `no check ${ci.jobs.mutation.name} on the head yet`,
+    });
+  });
+
+  it('enables once the score passed, and blocks on a score below the break', () => {
+    const scored = [...planned, passed(ci.jobs.mutation.name)];
+    expect(decide(pr(), [tierLow, approve], scored).action).toBe('enable');
+    const on = pr({ autoMergeRequest: { mergeMethod: 'MERGE' } });
+    const low = [...planned, { ...passed(ci.jobs.mutation.name), conclusion: 'failure' }];
+    expect(decide(on, [tierLow, approve], low).action).toBe('disable');
+  });
+
+  // Each shard is a check, and the workflow reads one page of 100: one left off may be red, or the
+  // plan the wait above looks for.
+  it('waits on a list of checks shorter than its total', () => {
+    const cut = (p: object, runs: Run[]) => {
+      const file = join(dir, 'checks-cut.json');
+      writeFileSync(file, JSON.stringify({ total_count: runs.length + 1, check_runs: runs }));
+      const statuses = [harnessApprove, tierLow, approve];
+      // The later --checks replaces the one run() gives.
+      const r = run(p, statuses, runs, small, ['--trusted-creator', TRUSTED, '--checks', file]);
+      return JSON.parse(r.stdout);
+    };
+    expect(cut(pr(), green)).toEqual({
+      action: 'none',
+      reason: `${green.length} of ${green.length + 1} checks read`,
+    });
+    // A failed check that was read still turns auto-merge off.
+    const on = pr({ autoMergeRequest: { mergeMethod: 'MERGE' } });
+    const red = [...green, { ...passed('leak scan 2'), conclusion: 'failure' }];
+    expect(cut(on, red).action).toBe('disable');
+  });
+});
