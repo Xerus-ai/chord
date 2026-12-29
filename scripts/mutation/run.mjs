@@ -18,7 +18,7 @@
 //
 // CI splits a large change over parallel jobs (shards.mjs, devstation-zb8y.1): a job for --plan, one
 // for each --shard, and one that judges with --join, which exits 2 when any shard's report is missing
-// or is not of this change.
+// or is not of this change. A change of no source line passes there without a report being read.
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -215,7 +215,8 @@ async function measure(cwd, ranges, shard) {
   return report;
 }
 
-/** Runs shard k of the change and writes what the join needs, also for a change of no source. */
+/** Runs shard k of the change and writes its report, an empty one for a change of no source line:
+ *  CI uploads the file of every shard. */
 async function runShard(cwd, ranges, k) {
   const of = shardCount(ranges);
   const shard = Number(k);
