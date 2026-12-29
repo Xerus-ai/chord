@@ -1,0 +1,154 @@
+import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { eq } from 'drizzle-orm';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { removeDirSync } from '@main/lib/remove-dir-sync';
+
+/**
+ * The renderer reads session rows only when it is told they changed
+ * (devstation-tv8n.135), so a write nobody announces stays unseen. These are
+ * the writes its 5 s poll used to hide: a turn's outcome, and a row written
+ * for an agent that then fails to start. Each announcement is recorded with
+ * the rows as they read at that moment: one sent before its write would make
+ * the renderer re-read the old rows. Only the window transport is replaced.
+ */
+const announced: { workItemId: string; topic?: string; rows: unknown[] }[] = [];
+
+vi.mock('electron', async () => {
+  const { electronWithTestKeychain } = await import('@main/core/account/_testing/test-keychain');
+  return electronWithTestKeychain();
+});
+vi.mock('@main/db/client', async () => {
+  const { createMigratedTestDb } = await import('@main/db/_testing/migrated-test-db');
+  const db = createMigratedTestDb();
+  // The room digest runs raw SQL on the handle drizzle holds.
+  const { client } = (db as unknown as { session: { client: unknown } }).session;
+  return { db, sqlite: client };
+});
+vi.mock('@main/lib/events', () => ({
+  events: {
+    emit: (channel: { name: string }, data: { workItemId: string }, topic?: string) => {
+      if (channel.name !== 'agent:sessions-changed') return;
+      announced.push({ workItemId: data.workItemId, topic, rows: readRows(data.workItemId) });
+    },
+    on: () => () => {},
+  },
+}));
+
+const { db } = await import('@main/db/client');
+const { agentSessions, repos, workItems, workItemWorktrees } = await import(
+  '@main/db/schema-work-items'
+);
+const { AgentEventBridge } = await import('@main/core/chat-messages/agent-event-bridge');
+const { sendMessageToAgent } = await import('@main/core/chat-messages/send-to-agent');
+const { turnOffArtifactTools } = await import('@main/core/acp/_testing/acp-test-chat');
+
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'chord-announce-writes-')));
+const WORK_ITEM_ID = 'wi-announce';
+
+function readRows(workItemId: string) {
+  return db
+    .select({
+      id: agentSessions.id,
+      status: agentSessions.status,
+      lastTurnStatus: agentSessions.lastTurnStatus,
+    })
+    .from(agentSessions)
+    .where(eq(agentSessions.workItemId, workItemId))
+    .all();
+}
+
+beforeAll(async () => {
+  await turnOffArtifactTools();
+  await db.insert(repos).values({ id: 'r', alias: 'repo', path: root });
+});
+
+beforeEach(async () => {
+  await db.delete(workItems);
+  await db.insert(workItems).values({
+    id: WORK_ITEM_ID,
+    repoId: 'r',
+    repoPath: root,
+    name: 'Announce',
+    agentProvider: 'opencode',
+    provisionStatus: 'ready',
+  });
+  await db
+    .insert(workItemWorktrees)
+    .values({ id: 'lane', workItemId: WORK_ITEM_ID, path: root, isPrimary: 1 });
+  announced.length = 0;
+});
+
+afterEach(() => vi.unstubAllEnvs());
+afterAll(() => removeDirSync(root));
+
+async function insertChat(id: string, status: string): Promise<void> {
+  await db.insert(agentSessions).values({
+    id,
+    workItemId: WORK_ITEM_ID,
+    kind: 'chat',
+    agentProviderId: 'opencode',
+    worktreeId: 'lane',
+    status,
+  });
+}
+
+/** No agent is on the PATH, so its start fails once the row is written. */
+function withoutAgents(): void {
+  const empty = join(root, 'empty-bin');
+  mkdirSync(empty, { recursive: true });
+  for (const name of ['PATH', 'Path']) vi.stubEnv(name, empty);
+}
+
+describe('writes of a session row reach the renderer', () => {
+  it("announces a finished turn's outcome, once it can be read", async () => {
+    await insertChat('chat-turn', 'active');
+    const bridge = new AgentEventBridge('OpenCode');
+    bridge.setSessionId('chat-turn');
+    bridge.handleAcpUpdate(WORK_ITEM_ID, {
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: 'Broke.' },
+    });
+    await db
+      .update(agentSessions)
+      .set({ lastTurnStatus: 'error' })
+      .where(eq(agentSessions.id, 'chat-turn'));
+
+    bridge.completeTurn(WORK_ITEM_ID);
+
+    // The clean turn cleared the last one's error: the rail's "failed" goes with it.
+    expect(announced).toEqual([
+      {
+        workItemId: WORK_ITEM_ID,
+        topic: undefined,
+        rows: [{ id: 'chat-turn', status: 'active', lastTurnStatus: null }],
+      },
+    ]);
+  });
+
+  it('announces the chat a first message opens, though its agent never starts', async () => {
+    withoutAgents();
+
+    const sent = await sendMessageToAgent({ workItemId: WORK_ITEM_ID, content: 'hello' });
+
+    expect(sent.success).toBe(false);
+    const [row] = readRows(WORK_ITEM_ID);
+    expect(row).toBeDefined();
+    expect(announced.at(-1)?.rows).toEqual([row]);
+  });
+
+  it('announces the chat a message resumes, though its agent never starts', async () => {
+    await insertChat('chat-resumed', 'suspended');
+    withoutAgents();
+
+    const sent = await sendMessageToAgent({
+      workItemId: WORK_ITEM_ID,
+      sessionId: 'chat-resumed',
+      content: 'hello again',
+    });
+
+    expect(sent.success).toBe(false);
+    expect(announced.at(-1)?.rows).toEqual(readRows(WORK_ITEM_ID));
+  });
+});
