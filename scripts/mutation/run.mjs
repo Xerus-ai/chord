@@ -11,8 +11,8 @@
 // tree against the fork point of HEAD and <base>, `git merge-base`, so commits the base gained
 // after the branch are never the change; plus untracked files whole) go to Stryker as `--mutate file:a-b`
 // ranges, run through stryker.config.mjs. Every surviving mutant is printed and written to
-// survivors.txt beside the JSON report; the run exits 1 when the score on those lines (killed or
-// timed out, over those plus survived and not covered) is below --break. No changed source line:
+// survivors.txt beside the JSON report; the run exits 1 when the score on those lines (killed, timed
+// out or stopping a test file from loading, over those plus survived and not covered) is below --break. No changed source line:
 // it says so and exits 0 without starting Stryker. --list prints the ranges and exits. Exit 2:
 // it cannot measure (bad arguments, git or Stryker failing, no report).
 //
@@ -37,6 +37,12 @@ const ALIVE = new Set(['Survived', 'NoCoverage']);
 const REPORTS = join('reports', 'mutation');
 // Not a verdict on the tests: the runner failed (RuntimeError) or the mutant was not run.
 const UNMEASURED = new Set(['RuntimeError', 'CompileError', 'Ignored', 'Pending']);
+
+// The vitest runner's words for a test file that failed before any of its tests ran, then the file. A
+// dead worker reads the same without a file, and Stryker's own failures read otherwise. The first run,
+// without a mutant, had to pass, so here the mutant stopped a module from loading (devstation-zb8y.2).
+const COULD_NOT_LOAD =
+  /^An error occurred outside of a test run: [^\n]*?\.(?:test|spec)\.[cm]?[jt]sx?: /;
 
 export function isSource(path) {
   return ROOTS.some((r) => path.startsWith(r)) && CODE.test(path) && !TEST.test(path);
@@ -134,13 +140,17 @@ export function judge(report, ranges) {
   const survivors = [];
   const errors = [];
   const unmeasured = [];
+  const loadCrashes = [];
   for (const [name, { mutants }] of Object.entries(report.files)) {
     const file = name.split('\\').join('/');
     for (const m of mutants) {
       const line = m.location.start.line;
       if (!(within[file] ?? []).some(([a, b]) => line >= a && line <= b)) continue;
       const shown = `${file}:${line} ${m.mutatorName}: ${String(m.replacement).split(/\s+/).join(' ')}`;
-      if (m.status === 'RuntimeError') errors.push(`error ${shown}`);
+      if (m.status === 'RuntimeError' && COULD_NOT_LOAD.test(m.statusReason ?? '')) {
+        killed++;
+        loadCrashes.push(`killed (a test file could not load) ${shown}`);
+      } else if (m.status === 'RuntimeError') errors.push(`error ${shown}`);
       else if (UNMEASURED.has(m.status)) unmeasured.push(`not measured (${m.status}) ${shown}`);
       if (KILLED.has(m.status)) killed++;
       else if (ALIVE.has(m.status)) {
@@ -155,6 +165,7 @@ export function judge(report, ranges) {
     survivors: survivors.sort(),
     errors: errors.sort(),
     unmeasured: unmeasured.sort(),
+    loadCrashes: loadCrashes.sort(),
   };
 }
 
@@ -258,10 +269,13 @@ async function main(argv, cwd) {
 }
 
 /** The exit code and the lines to print for a judged report: 2 when a mutant on the changed
- *  lines ended in a runtime error (the tests could not judge it), 0 with nothing to mutate or at
+ *  lines ended in a runtime error that is not its own doing (the tests could not judge it), 0 with nothing to mutate or at
  *  or above the break, else 1. */
-export function decide({ killed, total, survivors, errors, unmeasured }, breakAt) {
-  const lines = [...errors, ...unmeasured];
+export function decide(
+  { killed, total, survivors, errors, unmeasured, loadCrashes = [] },
+  breakAt
+) {
+  const lines = [...errors, ...unmeasured, ...loadCrashes];
   if (errors.length)
     return {
       code: 2,
