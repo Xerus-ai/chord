@@ -327,7 +327,7 @@ describe('the left rail by keyboard', () => {
       });
 
       it('keeps focus on the session once its item is open, with no preview over it', async () => {
-        const sessions = [makeSession('s-1', 'Write the parser tests')];
+        const sessions = [makeSession('s-0', 'Lint'), makeSession('s-1', 'Write the parser tests')];
         renderRail({ sessions, activeId, opensItem: true });
         await tabToSession('Write the parser tests');
         await userEvent.keyboard('{Enter}');
