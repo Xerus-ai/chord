@@ -45,9 +45,8 @@ function resolveCreateWorktree(
 
 export const agentSessionsController = createRPCController(
   {
-    /** Live agent conversations right now. The sidebar seeds its running state
-      from this at mount — agent events alone only reveal work items that
-      happen to emit while it is listening. */
+    /** Work items with a live chat process, in a turn or idle: what the e2e
+      suites check an agent's stop with. */
     listRunningWorkItemIds: async () => {
       return ok({ workItemIds: selectRunningWorkItemIds(listActiveSessions()) });
     },

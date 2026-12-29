@@ -9,6 +9,7 @@ import { log } from '@main/lib/logger';
 import { createClassifier } from './classifiers';
 import { stripAnsi, type ClassificationResult } from './classifiers/base';
 import { maybeShowNotification } from './notification';
+import { recordHookPromptEvent } from './pending-hook-prompts';
 
 const IDLE_THRESHOLD_MS = 2500;
 const COOLDOWN_MS = 10_000;
@@ -124,6 +125,7 @@ export function wireAgentClassifier({
               result!.type === 'notification' ? result!.notificationType : undefined,
           },
         };
+        recordHookPromptEvent(event);
         const appFocused = isAppFocused();
         void maybeShowNotification(event, appFocused);
         events.emit(agentEventChannel, { event, appFocused }, worktree.workItemId);

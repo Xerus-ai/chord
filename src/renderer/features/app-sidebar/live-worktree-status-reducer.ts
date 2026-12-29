@@ -31,7 +31,8 @@ export interface LiveWorktreeStatusState {
   sessions: Map<string, LiveSessionRef>;
   /**
    * Sessions a hook stopped. A PTY chat's process outlives its turn, and main
-   * lists it as running all the same, so a snapshot must not bring it back.
+   * lists it as running all the same, so a snapshot must not bring it back
+   * until that process is gone.
    */
   stoppedSessionIds: Set<string>;
   /** Derived: `sessions` keys, precomputed so selectors return a stable identity. */
@@ -190,11 +191,17 @@ export function applySnapshot(
   touched: TouchedSessions
 ): LiveWorktreeStatusState {
   const liveTerminalIds = new Set(snapshot.liveTerminalIds);
+  const runningIds = new Set(snapshot.running.map((ref) => ref.sessionId));
+  const stoppedSessionIds = new Set(
+    [...state.stoppedSessionIds].filter(
+      (id) => touched.running.has(id) || runningIds.has(id) || liveTerminalIds.has(id)
+    )
+  );
   const sessions = new Map(
     [...state.sessions].filter(([id]) => touched.running.has(id) || liveTerminalIds.has(id))
   );
   for (const ref of snapshot.running) {
-    if (touched.running.has(ref.sessionId) || state.stoppedSessionIds.has(ref.sessionId)) continue;
+    if (touched.running.has(ref.sessionId) || stoppedSessionIds.has(ref.sessionId)) continue;
     sessions.set(ref.sessionId, ref);
   }
 
@@ -206,10 +213,14 @@ export function applySnapshot(
     pendingInput.set(sessionId, state.pendingInput.get(sessionId) ?? new Set([SEED_KEY]));
   }
 
-  if (haveSameKeys(sessions, state.sessions) && haveSameKeys(pendingInput, state.pendingInput)) {
+  if (
+    haveSameKeys(sessions, state.sessions) &&
+    haveSameKeys(pendingInput, state.pendingInput) &&
+    stoppedSessionIds.size === state.stoppedSessionIds.size
+  ) {
     return state;
   }
-  return deriveFrom(sessions, state.stoppedSessionIds, pendingInput);
+  return deriveFrom(sessions, stoppedSessionIds, pendingInput);
 }
 
 /** Whether a stream item is a request still waiting on the user; null for other kinds. */
