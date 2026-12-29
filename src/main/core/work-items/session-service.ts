@@ -10,6 +10,7 @@ import { clearSessionEpoch, resetSessionEpoch } from '@main/core/chat-messages/s
 import { permissionPublicationService } from '@main/core/commands/permission-publication-service';
 import { planPublicationService } from '@main/core/commands/plan-publication-service';
 import { ptySessionRegistry } from '@main/core/pty/pty-session-registry';
+import { LaneClosedError } from '@main/core/worktrees/lane-removal';
 import { db } from '@main/db/client';
 import { agentSessions, workItems } from '@main/db/schema-work-items';
 import { events } from '@main/lib/events';
@@ -30,16 +31,15 @@ import {
 import { launchShellProcess } from './launch-shell-session';
 import { markSessionLaunched } from './mark-session-launched';
 import { reconcileSessionsOnStartup } from './reconcile-sessions-on-startup';
+import { refuseInClosedLane, suspendRefusedSession } from './refuse-closed-lane';
 import { notifySessionExited } from './session-exit-waiters';
+import { getSessionLaunch, LAUNCH_WAIT_MS, trackSessionLaunch } from './session-launches';
 import { resolveSessionLaneEnv } from './session-task-env';
 import { teardownSession } from './session-teardown';
 
 const supervisor = new SessionSupervisor();
 
 const RESPAWN_DELAY_MS = 500;
-
-/** An agent that never answers, or an approval window left open, must not hold a stop for good. */
-const LAUNCH_WAIT_MS = 10_000;
 
 function suspendDbSession(sessionId: string): void {
   const now = Math.floor(Date.now() / 1000);
@@ -134,23 +134,20 @@ function handleSessionExit(
   }
 }
 
-/** Launches still running: a stop has no session to tear down until its launch ends. */
-const launchesInProgress = new Map<string, Promise<void>>();
-
 export async function startSession(
   sessionId: string,
   workItemId: string,
   opts: StartSessionOptions
 ): Promise<string> {
   const stop = stopsInProgress.get(sessionId);
-  if (stop) {
-    const { requests } = stop;
-    await stop.ended;
-    if (stop.requests > requests) {
-      throw new Error('The agent was stopped again before it could start.');
-    }
+  const stopRequests = stop?.requests;
+  if (stop) await stop.ended; // Not `stop?.ended`: a Stop right after this call must find the launch.
+  // First: a removal during the wait both closes the lane and stops again.
+  refuseInClosedLane(sessionId);
+  if (stop && stop.requests !== stopRequests) {
+    throw new Error('The agent was stopped again before it could start.');
   }
-  if (launchesInProgress.has(sessionId) && !supervisor.isDesired(sessionId)) {
+  if (getSessionLaunch(sessionId) && !supervisor.isDesired(sessionId)) {
     throw new Error(
       'The agent you stopped is still starting. If its approval window is open, answer it; otherwise restart Chord.'
     );
@@ -197,11 +194,9 @@ export async function startSession(
   };
 
   try {
-    const launch = launchSessionTransport(transport, sessionId, workItemId, opts, callbacks)
-      .then(registerActiveSession)
-      .finally(() => launchesInProgress.delete(sessionId));
-    launchesInProgress.set(sessionId, launch);
-    await launch;
+    // Registered within the launch, so a stop that waited for it finds the session.
+    const launch = launchSessionTransport(transport, sessionId, workItemId, opts, callbacks);
+    await trackSessionLaunch(sessionId, launch.then(registerActiveSession));
 
     if (!supervisor.acceptSpawn(sessionId, spawnToken)) {
       log.info('session-service: stop landed during spawn, tearing down', { sessionId });
@@ -226,6 +221,8 @@ export async function startSession(
     }
   } catch (error) {
     supervisor.failSpawn(sessionId, spawnToken);
+    // The lane can also close while the user is asked about its scripts.
+    if (error instanceof LaneClosedError) suspendRefusedSession(sessionId);
     throw error;
   }
 
@@ -242,6 +239,7 @@ export function startShellSession(
   workItemId: string,
   opts: { cwd: string; shell: TerminalShell; taskEnvVars: Record<string, string> }
 ): void {
+  refuseInClosedLane(sessionId);
   const spawnToken = supervisor.beginStart(sessionId, { mode: 'fresh', transport: 'shell' });
   if (!spawnToken) {
     log.info('session-service: concurrent start blocked', { sessionId });
@@ -315,7 +313,7 @@ async function endSession(sessionId: string): Promise<void> {
   const wasRunning = supervisor.stop(sessionId);
   cancelPendingRespawn(sessionId);
 
-  const launch = launchesInProgress.get(sessionId);
+  const launch = getSessionLaunch(sessionId);
   if (launch) {
     // A failed launch is its starter's to report; one that outlasts the wait
     // is stopped by its starter when it comes up.
