@@ -1,16 +1,8 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, dirname, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
@@ -110,23 +102,20 @@ describe('release-prereqs.yml deploy-sh', () => {
   const READ = "Read the box's deploy.sh hash";
   const COMPARE = "The box runs main's deploy.sh";
 
-  /** Runs the read step with a program named ssh that prints `answer` and exits `code`. */
+  /**
+   * Runs the read step with an ssh that prints `answer` and exits `code`. It is a function, not a
+   * program on PATH: Git Bash puts its own bin dirs ahead of any PATH, so the real ssh would run.
+   */
   function readFrom(answer: string, code: number) {
     const dir = temp();
-    const ssh = join(dir, 'ssh');
-    writeFileSync(
-      ssh,
-      `#!/bin/sh\necho "$@" >"$RUNNER_TEMP/request"\necho '${answer}'\nexit ${code}\n`
-    );
-    chmodSync(ssh, 0o755);
+    const ssh = `ssh() { echo "$@" >"$RUNNER_TEMP/request"; echo '${answer}'; return ${code}; }\n`;
     const env = {
-      PATH: `${dir}${delimiter}${process.env.PATH ?? ''}`,
       RUNNER_TEMP: dir.replace(/\\/g, '/'),
       SSH_KEY: 'key',
       KNOWN_HOSTS: 'pinned',
       DEPLOY_HOST: 'box.invalid',
     };
-    return { dir, env, ...runScript(step('deploy-sh', READ).run, env) };
+    return { dir, env, ...runScript(ssh + step('deploy-sh', READ).run, env) };
   }
 
   it('asks the box only for its version, against the pinned host key', () => {
@@ -140,8 +129,12 @@ describe('release-prereqs.yml deploy-sh', () => {
   });
 
   it('fails the read step, not the compare step, when the box gives no hash', () => {
-    expect(readFrom('a'.repeat(64), 255).code).not.toBe(0);
-    expect(readFrom('request refused', 0).code).not.toBe(0);
+    const unreachable = readFrom('a'.repeat(64), 255);
+    expect(unreachable.code).not.toBe(0);
+    expect(existsSync(join(unreachable.dir, 'request'))).toBe(true);
+    const refused = readFrom('request refused', 0);
+    expect(refused.code).toBe(1);
+    expect(refused.out).toContain('did not answer version with a sha256');
   });
 
   it('fails when the box runs another deploy.sh', () => {
