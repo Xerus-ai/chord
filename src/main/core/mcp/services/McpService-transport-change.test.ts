@@ -50,6 +50,28 @@ describe('McpService.saveServer when the transport changes', () => {
     });
   });
 
+  // "approve" runs a tool without asking. It was given to the old server, as Gemini's trust is.
+  it('does not hand the approvals given to a Codex server to the new one', async () => {
+    const file = path.join(home, '.codex', 'config.toml');
+    const docs = {
+      url: 'https://example.com',
+      default_tools_approval_mode: 'approve',
+      tools: { remove: { approval_mode: 'approve' }, read: { approval_mode: 'prompt' } },
+    };
+    await write(file, toml.stringify({ mcp_servers: { docs } }));
+
+    await service.saveServer({
+      name: 'docs',
+      transport: 'stdio',
+      command: 'npx',
+      providers: ['codex'],
+    });
+
+    expect(toml.parse(await fs.readFile(file, 'utf-8'))).toEqual({
+      mcp_servers: { docs: { command: 'npx', tools: { read: { approval_mode: 'prompt' } } } },
+    });
+  });
+
   it.each([
     ['copilot', '.copilot/mcp-config.json', { tools: ['read'], timeout: 9000 }],
     ['gemini', '.gemini/settings.json', { includeTools: ['read'], excludeTools: ['write'] }],
