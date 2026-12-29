@@ -156,6 +156,17 @@ describe('buildGitStateSnapshot over readGitStateInputs', () => {
       expect(body.contents).toEqual([{ path: 'notes.txt', original: '', modified: secretFile }]);
     });
 
+    it('counts an untracked link as its one line, not as the lines of its target', async () => {
+      fs.writeFileSync(secretFile, 'one\ntwo\nthree\n');
+      link(secretFile, 'notes.txt');
+
+      const { body } = await capture();
+
+      expect(body.files).toEqual([
+        expect.objectContaining({ path: 'notes.txt', additions: 1, content_omitted: false }),
+      ]);
+    });
+
     it('uploads where a tracked file or link now points', async () => {
       link('gone.txt', 'pointer');
       git(repo, 'add', 'pointer');

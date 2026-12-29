@@ -54,6 +54,14 @@ describe('readWorkingTreeFile', () => {
     expect(await readWorkingTreeFile(repo, 'docs/gone/notes.txt')).toBeNull();
   });
 
+  it('reads the files of a checkout that is itself opened through a link', async () => {
+    fs.writeFileSync(path.join(repo, 'a', 'notes.txt'), 'hello');
+    const linkedRepo = path.join(root, 'linked-repo');
+    fs.symlinkSync(repo, linkedRepo, 'junction');
+
+    expect((await readWorkingTreeFile(linkedRepo, 'a/notes.txt'))?.toString()).toBe('hello');
+  });
+
   it('still reports a missing file of the checkout itself', async () => {
     await expect(readWorkingTreeFile(repo, 'a/missing.txt')).rejects.toThrow('ENOENT');
   });
