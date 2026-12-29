@@ -86,12 +86,12 @@ function Reader({ workItemId, name }: { workItemId: string; name: string }) {
 
 /** The centre strip: its rows, its open tabs, and Close on each. */
 function Strip({ workItemId }: { workItemId: string }) {
-  const { sessions, unreadLabel, closeSession } = useWorkItemSessions(workItemId);
+  const { sessions, unread, closeSession } = useWorkItemSessions(workItemId);
   const tabs = useCenterTabsStore((store) => selectOpenCenterTabs(store, workItemId));
   return (
     <>
       <p data-testid="strip">
-        {unreadLabel ?? sessions.map((s) => `${s.id}:${s.status}`).join(' ')}
+        {unread?.label ?? sessions.map((s) => `${s.id}:${s.status}`).join(' ')}
       </p>
       <p data-testid="tabs">
         {tabs?.map((tab) => (tab.kind === 'session' ? tab.sessionId : tab.kind)).join(' ')}
@@ -249,6 +249,22 @@ describe('closing a session', () => {
     expect(rows.get('wi-1')?.[0].status).toBe('done');
     expect(text(view, 'rail')).toBe('s-1:done s-2:active');
     expect(text(view, 'tabs')).toBe('s-2');
+  });
+
+  it('keeps it ended until the rows are read again', async () => {
+    const view = mount(both, queryClient);
+    await vi.waitFor(() => expect(text(view, 'rail')).toBe('s-1:active s-2:active'));
+    // Main ended it; the read that would show so has not answered yet.
+    readAnswer = () => new Promise(() => {});
+    markDone = async () => ({
+      success: true,
+      data: { session: row('s-1', 'wi-1', 'done') },
+    });
+
+    close(view, 's-1');
+    await settle();
+
+    expect(text(view, 'rail')).toBe('s-1:done s-2:active');
   });
 
   it('brings the session and its tab back when it could not be ended, and says so', async () => {

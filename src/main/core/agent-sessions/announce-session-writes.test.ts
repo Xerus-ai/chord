@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
@@ -187,6 +187,29 @@ describe('writes of a session row reach the renderer', () => {
     expect(announced.at(-1)?.rows).toEqual(readRows(WORK_ITEM_ID));
     expect(agentWhenAnnounced).toEqual(['opencode']);
   });
+  // Its agent can take seconds to start, and its exit announces the row anyway:
+  // only an agent still starting shows that the row was announced by itself.
+  it.skipIf(process.platform === 'win32').each([
+    ['opens', undefined],
+    ['resumes', 'chat-slow'],
+  ])('announces the chat a message %s while its agent is still starting', async (_, sessionId) => {
+    if (sessionId) await insertChat(sessionId, 'suspended');
+    const bin = join(root, 'slow-bin');
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, 'opencode'), '#!/bin/sh\nexec /bin/sleep 3\n', { mode: 0o755 });
+    vi.stubEnv('PATH', bin);
+
+    const sent = sendMessageToAgent({ workItemId: WORK_ITEM_ID, sessionId, content: 'hi' });
+    try {
+      await vi.waitFor(
+        () => expect(announced[0]?.rows).toEqual([expect.objectContaining({ status: 'active' })]),
+        1500
+      );
+    } finally {
+      await sent;
+    }
+  });
+
   // Announced before it runs, a terminal's tab would mount and resume it: a second start.
   it('announces a shell terminal once, when it is running', async () => {
     const [shell] = detectTerminalShells({ platform: process.platform, env: process.env });
