@@ -25,6 +25,7 @@ const PATIENT = { timeout: 10_000 };
 interface Client {
   userId: string;
   ws: AuthenticatedWebSocket;
+  frames: ServerEvent[];
   /** `online` / `offline` heard about `userId`, in order. */
   heard(userId: string): string[];
 }
@@ -105,6 +106,7 @@ describe('teammate presence (real DB)', () => {
     return {
       userId,
       ws,
+      frames,
       heard: (about) =>
         frames.flatMap((frame) =>
           frame.type === 'presence_changed' && frame.payload.user_id === about
@@ -144,6 +146,11 @@ describe('teammate presence (real DB)', () => {
     await hears(teammate, alice, ['online']);
     manager.handleDisconnect(window.ws);
     await hears(teammate, alice, ['online', 'offline']);
+    // The app clears a viewer only on an offline that names no work item.
+    expect(teammate.frames.at(-1)).toMatchObject({
+      type: 'presence_changed',
+      payload: { user_id: alice, status: 'offline', work_item_id: null },
+    });
   });
 
   it('gives no presence to or from a user whose token names a team they are not in', async () => {
@@ -229,7 +236,11 @@ describe('teammate presence (real DB)', () => {
       const window = connect(alice);
       manager.handleDisconnect(window.ws);
       await vi.waitFor(() => expect(teammate.heard(alice).at(-1)).toBe('offline'), PATIENT);
+      // Alice's connect and disconnect both read, and the first is still held.
+      expect(reads).toBe(2);
+      expect(teammate.heard(alice)).toEqual(['offline']);
       release();
+      await hears(teammate, alice, ['offline', 'offline']);
       // Read after the held one, so what that one sends is in by then.
       connect(carol);
       await hears(teammate, carol, ['online']);
