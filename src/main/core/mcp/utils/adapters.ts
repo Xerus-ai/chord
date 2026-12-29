@@ -1,4 +1,4 @@
-import type { AdapterType, RawServerEntry, ServerMap } from '@shared/mcp/types';
+import type { AdapterType, AgentMcpMeta, RawServerEntry, ServerMap } from '@shared/mcp/types';
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -152,7 +152,13 @@ function revGemini(servers: ServerMap): ServerMap {
       const entry = { ...rest, type: 'http', url: httpUrl } as RawServerEntry;
       stripInjectedHeaders(entry);
       result[k] = entry;
-    } else if ('url' in v && !('command' in v) && v.type === undefined) {
+    } else if (
+      typeof v === 'object' &&
+      v !== null &&
+      'url' in v &&
+      !('command' in v) &&
+      v.type === undefined
+    ) {
       result[k] = { ...deepClone(v), type: 'sse' };
     } else {
       result[k] = deepClone(v);
@@ -247,14 +253,26 @@ export function adaptReverse(adapter: AdapterType, servers: ServerMap): ServerMa
   return REVERSE[adapter](servers);
 }
 
-/**
- * The transport an agent's own entry names for its URL. `undefined` when it names none (a bare
- * url in Cursor, a remote server in OpenCode): the agent then finds out by itself.
- */
-export function statedTransport(
-  adapter: AdapterType,
+/** How an agent reaches the server of one of its entries. */
+export interface EntryTransport {
+  transport: 'http' | 'sse';
+  /**
+   * Whether the entry settles it. Not so for a bare url in Cursor or a remote server in OpenCode,
+   * where the agent finds out by itself, nor in Gemini CLI, which tries HTTP before SSE. Qwen Code
+   * shares Gemini's format, but there a bare url is SSE and nothing else.
+   */
+  stated: boolean;
+}
+
+export function entryTransport(
+  { agentId, adapter }: Pick<AgentMcpMeta, 'agentId' | 'adapter'>,
   entry: RawServerEntry
-): 'http' | 'sse' | undefined {
-  if (isSseServer(adaptReverse(adapter, { entry }).entry)) return 'sse';
-  return isHttpServer(entry) || 'httpUrl' in entry ? 'http' : undefined;
+): EntryTransport {
+  const transport = isSseServer(adaptReverse(adapter, { entry }).entry) ? 'sse' : 'http';
+  const named =
+    isSseServer(entry) ||
+    isHttpServer(entry) ||
+    entry.type === 'streamable-http' ||
+    'httpUrl' in entry;
+  return { transport, stated: named || (agentId === 'qwen' && transport === 'sse') };
 }

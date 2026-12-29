@@ -9,11 +9,12 @@ import type {
 } from '@shared/mcp/types';
 import { isReservedMcpServerName } from '@main/core/agent-artifact-tools/chord-server-name';
 import { log } from '@main/lib/logger';
-import { adaptForward, adaptReverse, statedTransport } from '../utils/adapters';
+import { adaptForward, adaptReverse } from '../utils/adapters';
 import { loadCatalog } from '../utils/catalog';
 import { readServers, updateServers } from '../utils/config-io';
 import { getAgentMcpMeta, getAllMcpAgentIds } from '../utils/config-paths';
 import { mcpServerToRaw, rawEntryToMcpFields, rawToMcpServer } from '../utils/conversion';
+import { savedTransport, type AgentServers } from '../utils/saved-transport';
 
 export class McpService {
   constructor(private readonly homeDir: string) {}
@@ -36,21 +37,11 @@ export class McpService {
 
   async loadAll(): Promise<McpLoadAllResponse> {
     return this.withWriteLock(async () => {
-      const agentIds = getAllMcpAgentIds();
       const serversByName = new Map<string, { server: McpServer; providers: Set<string> }>();
 
-      for (const agentId of agentIds) {
-        const meta = getAgentMcpMeta(agentId, this.homeDir);
-        if (!meta) continue;
-
-        let rawServers: ServerMap;
-        try {
-          rawServers = await readServers(meta);
-        } catch (err) {
-          log.warn(`Failed to read MCP config for ${agentId}:`, err);
-          continue;
-        }
-
+      for (const { meta, servers: rawServers } of await this.readEachAgent()) {
+        if (!rawServers) continue;
+        const { agentId } = meta;
         const canonical = adaptReverse(meta.adapter, rawServers);
 
         for (const [name, raw] of Object.entries(canonical)) {
@@ -100,10 +91,11 @@ export class McpService {
     return this.withWriteLock(async () => {
       const selectedProviders = new Set(server.providers);
       const raw = mcpServerToRaw(server);
-      const sseAgents = server.transport === 'http' ? await this.agentsUsingSse(server) : null;
+      const transportFor =
+        server.transport === 'http' ? savedTransport(server, await this.readEachAgent()) : null;
       return this.updateEachAgent((meta, servers) => {
         if (!selectedProviders.has(meta.agentId)) return removeEntry(servers, server.name);
-        const wanted = sseAgents?.has(meta.agentId) ? { ...raw, type: 'sse' } : raw;
+        const wanted = transportFor ? { ...raw, type: transportFor(meta, servers) } : raw;
         const adaptedEntry = adaptForward(meta.adapter, { [server.name]: wanted })[server.name];
         if (!adaptedEntry) {
           // Chord cannot write this server for the agent. That is fine only when the agent's own
@@ -125,40 +117,20 @@ export class McpService {
     );
   }
 
-  /**
-   * The agents a server with a URL is written to as SSE. The form does not tell SSE from HTTP, so
-   * the agents' files decide: an agent keeps the transport it states for this URL, and one that
-   * states none gets SSE when all that do state SSE. After an edit of the URL no file holds it,
-   * and what they state for the old one counts.
-   */
-  private async agentsUsingSse(server: McpServer): Promise<Set<string>> {
-    const held: { agentId: string; url: unknown; transport: 'http' | 'sse' | undefined }[] = [];
+  /** Every agent's servers; `null`, and a log line, for a config that cannot be read. */
+  private async readEachAgent(): Promise<AgentServers[]> {
+    const agents: AgentServers[] = [];
     for (const agentId of getAllMcpAgentIds()) {
       const meta = getAgentMcpMeta(agentId, this.homeDir);
       if (!meta) continue;
-      let servers: ServerMap;
       try {
-        servers = await readServers(meta);
+        agents.push({ meta, servers: await readServers(meta) });
       } catch (err) {
-        // The save reads this file again and reports the agent.
         log.warn(`Failed to read MCP config for ${agentId}:`, err);
-        continue;
+        agents.push({ meta, servers: null });
       }
-      if (!Object.hasOwn(servers, server.name)) continue;
-      const entry = servers[server.name];
-      const transport = statedTransport(meta.adapter, entry);
-      held.push({ agentId, url: entry.httpUrl ?? entry.url, transport });
     }
-
-    const sameUrl = held.filter(({ url }) => url === server.url);
-    const known = (sameUrl.length ? sameUrl : held).filter(({ transport }) => transport);
-    const others = known.length > 0 && known.every(({ transport }) => transport === 'sse');
-    return new Set(
-      getAllMcpAgentIds().filter((agentId) => {
-        const own = known.find((entry) => entry.agentId === agentId);
-        return own ? own.transport === 'sse' : others;
-      })
-    );
+    return agents;
   }
 
   /**

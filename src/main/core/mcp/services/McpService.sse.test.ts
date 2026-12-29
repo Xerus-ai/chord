@@ -82,15 +82,84 @@ describe('McpService.saveServer with an SSE server', () => {
   });
 
   it('writes it as SSE for every agent it is shared with', async () => {
-    await writeServers('gemini', { docs: { url: SSE_URL } });
+    await writeServers('qwen', { docs: { url: SSE_URL } });
     const docs = await loadDocs();
 
-    await service.saveServer({ ...docs, providers: ['gemini', 'claude', 'cursor', 'copilot'] });
+    await service.saveServer({
+      ...docs,
+      providers: ['qwen', 'gemini', 'claude', 'cursor', 'copilot'],
+    });
 
+    expect(await readDocs('qwen')).toEqual({ url: SSE_URL });
     expect(await readDocs('gemini')).toEqual({ url: SSE_URL });
     expect(await readDocs('claude')).toEqual({ type: 'sse', url: SSE_URL });
     expect(await readDocs('cursor')).toEqual({ type: 'sse', url: SSE_URL });
     expect(await readDocs('copilot')).toEqual({ type: 'sse', url: SSE_URL, tools: ['*'] });
+  });
+
+  // Gemini CLI tries HTTP first for a url without a type, so its entry proves neither.
+  it("keeps Gemini's bare url but shares the server as HTTP, as the form shows it", async () => {
+    await writeServers('gemini', { docs: { url: HTTP_URL } });
+
+    await service.saveServer({ ...(await loadDocs()), providers: ['gemini', 'claude'] });
+
+    expect(await readDocs('gemini')).toEqual({ url: HTTP_URL });
+    expect(await readDocs('claude')).toEqual({ type: 'http', url: HTTP_URL });
+  });
+
+  it("keeps Cursor's bare url beside an SSE entry: Cursor finds the transport itself", async () => {
+    await writeServers('claude', { docs: { type: 'sse', url: SSE_URL } });
+    await writeServers('cursor', { docs: { url: SSE_URL } });
+
+    await service.saveServer({
+      ...(await loadDocs()),
+      providers: ['claude', 'cursor', 'copilot'],
+    });
+
+    expect(await readDocs('claude')).toEqual({ type: 'sse', url: SSE_URL });
+    expect(await readDocs('cursor')).toEqual({ url: SSE_URL, headers: {} });
+    expect(await readDocs('copilot')).toEqual({ type: 'sse', url: SSE_URL, tools: ['*'] });
+  });
+
+  it('keeps it when a save that failed for its agent is tried again', async () => {
+    const claudeJson = path.join(home, '.claude.json');
+    await writeServers('claude', { docs: { type: 'sse', url: SSE_URL } });
+    await writeServers('cursor', { docs: { url: SSE_URL } });
+    const edited = { ...(await loadDocs()), url: 'https://example.org/sse' };
+    const intact = await fs.readFile(claudeJson, 'utf-8');
+    await fs.writeFile(claudeJson, intact.slice(0, -4));
+    await expect(service.saveServer(edited)).rejects.toThrow(/claude/);
+    expect(await readDocs('cursor')).toMatchObject({ url: edited.url });
+    await fs.writeFile(claudeJson, intact);
+
+    await service.saveServer(edited);
+
+    expect(await readDocs('claude')).toEqual({ type: 'sse', url: edited.url });
+  });
+
+  it('does not guess for a new agent while the config that would tell is unreadable', async () => {
+    const claudeJson = path.join(home, '.claude.json');
+    await writeServers('claude', { docs: { type: 'sse', url: SSE_URL } });
+    await writeServers('cursor', { docs: { url: SSE_URL } });
+    const docs = await loadDocs();
+    const intact = await fs.readFile(claudeJson, 'utf-8');
+    await fs.writeFile(claudeJson, intact.slice(0, -4));
+
+    const save = service.saveServer({ ...docs, providers: ['claude', 'cursor', 'gemini'] });
+
+    await expect(save).rejects.toThrow(/gemini: .*claude/);
+    await expect(fs.stat(path.join(home, '.gemini'))).rejects.toThrow('ENOENT');
+  });
+
+  it('writes a server no agent holds yet as HTTP', async () => {
+    await service.saveServer({
+      name: 'docs',
+      transport: 'http',
+      url: HTTP_URL,
+      providers: ['claude'],
+    });
+
+    expect(await readDocs('claude')).toEqual({ type: 'http', url: HTTP_URL });
   });
 
   it('keeps it when it moves to another agent', async () => {
@@ -148,7 +217,7 @@ describe('McpService.saveServer with an SSE server', () => {
     await fs.writeFile(codexToml, original);
     await writeServers('claude', { docs: { type: 'sse', url: SSE_URL } });
     const docs = await loadDocs();
-    expect(docs.providers.sort()).toEqual(['claude', 'codex']);
+    expect([...docs.providers].sort()).toEqual(['claude', 'codex']);
 
     await service.saveServer(docs);
 
