@@ -19,9 +19,8 @@ you did not check is not a finding. The project's standards are in
 A finding is about this diff and this bead. Work the bead leaves to another bead, or code the diff
 does not touch, is not a finding unless the diff breaks it.
 
-From round 2: first check each finding of the previous verdict and say whether it is fixed; list one that is
-not again. Raise
-a new finding only on code changed since that round, or for a P1.
+From round 2: first check each finding of the previous verdict and say whether it is fixed; list
+again each one that is not. Raise a new finding only on code changed since that round, or for a P1.
 
 Decide whether this change should merge.
 
@@ -39,8 +38,11 @@ Check that all of these hold, and raise one finding for each that does not:
 
 Rate each finding:
 - P1: the change does not do what the bead asked, breaks something, risks data or security, or is a
-  bug fix with no test that fails without it.
-- P2: should be fixed, but none of the above. It is filed to the epic's cleanup batch.
+  bug fix with no test that fails without it. A verify step that fails on this head, or a test
+  skipped or weakened, counts as breaking something.
+- P2: should be fixed, but none of the above: also behaviour the bead did not ask for that breaks
+  nothing, and a behaviour change other than a bug fix with no test. It is filed to the epic's
+  cleanup batch.
 - P3: minor. It is dropped.
 
 REQUEST_CHANGES when there is a P1, in any round. Otherwise APPROVE, and still list the P2 and P3
