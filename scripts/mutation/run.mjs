@@ -13,7 +13,7 @@
 // untracked files whole) go to Stryker as `--mutate file:a-b`
 // ranges, run through stryker.config.mjs. Every surviving mutant is printed and written to
 // survivors.txt beside the JSON report; the run exits 1 when the score on those lines (killed, timed
-// out or stopping a test file from loading, over those plus survived and not covered) is below --break. No changed source line:
+// out, stopping a test file from loading or throwing past its tests, over those plus survived and not covered) is below --break. No changed source line:
 // it says so and exits 0 without starting Stryker. --list prints the ranges and exits. Exit 2:
 // it cannot measure (bad arguments, git or Stryker failing, no report).
 //
@@ -33,7 +33,14 @@ import {
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { joinShards, Refusal, shardCount, shardFile, shardRecord } from './shards.mjs';
+import {
+  ESCAPED_FROM,
+  joinShards,
+  Refusal,
+  shardCount,
+  shardFile,
+  shardRecord,
+} from './shards.mjs';
 
 const ROOTS = ['src/', 'server/src/'];
 const CODE = /\.[cm]?[jt]sx?$/;
@@ -51,7 +58,10 @@ const UNMEASURED = new Set(['RuntimeError', 'CompileError', 'Ignored', 'Pending'
 // dead worker reads the same without a file, and Stryker's own failures read otherwise. The first run,
 // without a mutant, had to pass, so here the mutant stopped a module from loading (devstation-zb8y.2).
 const COULD_NOT_LOAD =
-  /^An error occurred outside of a test run: [^\n]*?\.(?:test|spec)\.[cm]?[jt]sx?: /;
+  /^An error occurred outside of a test run: (?!\w*Error: )[^\n]*?\.(?:test|spec)\.[cm]?[jt]sx?: /;
+
+// An error the mutant threw where no test could catch it, as shard-runner.mjs names it.
+const ESCAPED = new RegExp(`^An error occurred outside of a test run: Error: ${ESCAPED_FROM}`);
 
 export function isSource(path) {
   return ROOTS.some((r) => path.startsWith(r)) && CODE.test(path) && !TEST.test(path);
@@ -151,16 +161,20 @@ export function judge(report, ranges) {
   const survivors = [];
   const errors = [];
   const unmeasured = [];
-  const loadCrashes = [];
+  const caughtOutside = [];
   for (const [name, { mutants }] of Object.entries(report.files)) {
     const file = name.split('\\').join('/');
     for (const m of mutants) {
       const line = m.location.start.line;
       if (!(within[file] ?? []).some(([a, b]) => line >= a && line <= b)) continue;
       const shown = `${file}:${line} ${m.mutatorName}: ${String(m.replacement).split(/\s+/).join(' ')}`;
-      if (m.status === 'RuntimeError' && COULD_NOT_LOAD.test(m.statusReason ?? '')) {
+      const reason = m.statusReason ?? '';
+      const caught = COULD_NOT_LOAD.test(reason)
+        ? 'a test file could not load'
+        : ESCAPED.test(reason) && 'its error escaped a test';
+      if (m.status === 'RuntimeError' && caught) {
         killed++;
-        loadCrashes.push(`killed (a test file could not load) ${shown}`);
+        caughtOutside.push(`killed (${caught}) ${shown}`);
       } else if (m.status === 'RuntimeError') errors.push(`error ${shown}`);
       else if (UNMEASURED.has(m.status)) unmeasured.push(`not measured (${m.status}) ${shown}`);
       if (KILLED.has(m.status)) killed++;
@@ -176,7 +190,7 @@ export function judge(report, ranges) {
     survivors: survivors.sort(),
     errors: errors.sort(),
     unmeasured: unmeasured.sort(),
-    loadCrashes: loadCrashes.sort(),
+    caughtOutside: caughtOutside.sort(),
   };
 }
 
@@ -203,9 +217,8 @@ async function measure(cwd, ranges, shard) {
       env: { ...process.env, ...(shard && { MUTATION_SHARD: shard }) },
     });
   const plugin = fileURLToPath(new URL('./shard-runner.mjs', import.meta.url));
-  const r = shard
-    ? stryker('--appendPlugins', plugin, '--testRunner', 'vitest-shard', '--reporters', 'json')
-    : stryker();
+  const runner = ['--appendPlugins', plugin, '--testRunner', 'vitest-shard'];
+  const r = shard ? stryker(...runner, '--reporters', 'json') : stryker(...runner);
   if (r.status !== 0) throw new Refusal(`Stryker exited ${r.status ?? r.signal}`);
   // No test reaches the changed files (allowEmpty): Stryker ends without a report. That is
   // untested code, so its mutants are listed through the command runner, which runs no test, and
@@ -283,10 +296,10 @@ async function main(argv, cwd) {
  *  lines ended in a runtime error that is not its own doing (the tests could not judge it), 0 with nothing to mutate or at
  *  or above the break, else 1. */
 export function decide(
-  { killed, total, survivors, errors, unmeasured, loadCrashes = [] },
+  { killed, total, survivors, errors, unmeasured, caughtOutside = [] },
   breakAt
 ) {
-  const lines = [...errors, ...unmeasured, ...loadCrashes];
+  const lines = [...errors, ...unmeasured, ...caughtOutside];
   if (errors.length)
     return {
       code: 2,
