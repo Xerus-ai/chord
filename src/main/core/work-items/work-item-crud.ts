@@ -340,13 +340,15 @@ export async function deleteWorkItem(id: string): Promise<Result<void, DeleteWor
     }
   }
 
-  await whileRemovingLanes(
+  // The row as it goes: a create can be answered while the checkouts are removed.
+  // An overlapping delete leaves none, and the first read stands in.
+  const [deleted] = await whileRemovingLanes(
     lanes.map((lane) => lane.id),
     async () => {
       if (row) await removeWorkItemCheckouts(id, lanes);
-      await db.delete(workItems).where(eq(workItems.id, id));
+      return db.delete(workItems).where(eq(workItems.id, id)).returning();
     }
   );
-  syncQueueService.enqueueDelete(id, row?.ownerAccountId ?? null);
+  syncQueueService.enqueueDelete(id, deleted ?? row);
   return ok();
 }

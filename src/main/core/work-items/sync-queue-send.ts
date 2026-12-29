@@ -54,8 +54,8 @@ type SyncOperation = 'create' | 'update' | 'delete';
 // operation/entity combination, or a payload the client itself produced wrong.
 // The drain loop marks these 'failed' immediately instead of reverting them to
 // 'pending', which is what a genuine (transient) network throw does. Without
-// this split a single poison row — always eligible because a bare revert never
-// stamps lastAttemptedAt, and always first because it sorts by ascending id —
+// this split a single poison row — always eligible because a bare revert adds
+// no backoff, and always first because it sorts by ascending id —
 // re-throws every cycle and blocks every later op behind it forever.
 export class NonRetryableSyncError extends Error {}
 

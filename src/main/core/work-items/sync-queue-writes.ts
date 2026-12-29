@@ -1,15 +1,20 @@
 import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import { chordAccountService } from '@main/core/account/services/chord-account-service';
 import { db } from '@main/db/client';
-import { syncQueue } from '@main/db/schema-sync';
+import { syncQueue, type SyncQueueRow } from '@main/db/schema-sync';
 import { log } from '@main/lib/logger';
 import {
   mergeQueuePayloads,
+  REVIVED,
   WORK_ITEM_CHILD_ENTITIES,
   type SyncEntityType,
   type SyncPayloadByEntity,
 } from './sync-queue-entities';
-import { queueRowWorkItemId, workItemBelongsToAnotherAccount } from './work-item-account-ownership';
+import {
+  queueRowWorkItemId,
+  readWorkItemCloudIdentity,
+  workItemBelongsToAnotherAccount,
+} from './work-item-account-ownership';
 
 /**
  * Writes to the sync queue table (split from sync-queue-service.ts,
@@ -42,6 +47,14 @@ export function mergeOrInsertQueueRow<E extends SyncEntityType>(
       entityId,
       workItemId,
     });
+    return;
+  }
+
+  // A caller that read the item, awaited and only then enqueued (the startup
+  // reconcile, provisioning) can find it deleted meanwhile: a create queued
+  // now would drain after the delete and bring the item back in the cloud.
+  if (entityType === 'work_item' && !readWorkItemCloudIdentity(entityId)) {
+    log.info('[sync-queue] not queued: work item was deleted', { entityId, operation });
     return;
   }
 
@@ -115,14 +128,7 @@ export function mergeOrInsertQueueRow<E extends SyncEntityType>(
           payload
         );
         tx.update(syncQueue)
-          .set({
-            payload: JSON.stringify(merged),
-            status: 'pending',
-            retryCount: 0,
-            errorMessage: null,
-            lastAttemptedAt: null,
-            firstOrphanedAt: null,
-          })
+          .set({ ...REVIVED, payload: JSON.stringify(merged) })
           .where(eq(syncQueue.id, failedRow.id))
           .run();
         return;
@@ -135,40 +141,39 @@ export function mergeOrInsertQueueRow<E extends SyncEntityType>(
   });
 }
 
-/**
- * Queues a work item's cloud delete: drops what is still queued for it, and
- * queues nothing when its create never reached the cloud.
- */
-export function insertWorkItemDeleteRow(entityId: string): void {
-  db.transaction((tx) => {
-    const pending = tx
-      .select()
-      .from(syncQueue)
-      .where(
-        and(
-          eq(syncQueue.entityType, 'work_item'),
-          eq(syncQueue.entityId, entityId),
-          eq(syncQueue.status, 'pending')
-        )
-      )
-      .all();
+/** A create no drain has claimed: the cloud cannot have the item from it. */
+function isUntriedCreate(row: SyncQueueRow): boolean {
+  return row.operation === 'create' && row.lastAttemptedAt === null;
+}
 
-    const supersededIds = pending
-      .filter((row) => row.operation === 'create' || row.operation === 'update')
-      .map((row) => row.id);
-    if (supersededIds.length > 0) {
-      tx.delete(syncQueue).where(inArray(syncQueue.id, supersededIds)).run();
-    }
+/**
+ * Queues a work item's cloud delete in place of everything still queued for
+ * it. Rows of every status go: a failed create left behind is revived by
+ * "Retry all" and re-creates the item (devstation-tv8n.28), and one in flight
+ * records its outcome by row id, which does nothing once the row is gone.
+ *
+ * `cloudId` is the deleted row's cloud_id. Nothing is queued when the item
+ * never left this machine: no cloud_id, and only an untried create to drop. A
+ * create the server answered with an error does not prove that (a gateway's 504
+ * can hide a stored item), and deleting an item the cloud lacks counts as
+ * delivered, so after any attempt the delete is sent.
+ */
+export function insertWorkItemDeleteRow(entityId: string, cloudId: string | null = null): void {
+  db.transaction((tx) => {
+    const superseded = tx
+      .delete(syncQueue)
+      .where(and(eq(syncQueue.entityType, 'work_item'), eq(syncQueue.entityId, entityId)))
+      .returning()
+      .all();
 
     // Child ops (chat bulk, git state) of a deleted item would 404 forever
     // as noise in the failed-ops list — the parent is gone, not "not yet
     // there", so the child-entity requeue policy must never see them.
     purgeChildOperations(tx, entityId);
 
-    // A pending create means the item never reached the cloud, so there is
-    // nothing to delete there — dropping the superseded rows is sufficient.
-    if (pending.some((row) => row.operation === 'create')) return;
-    if (pending.some((row) => row.operation === 'delete')) return;
+    const neverSent =
+      cloudId === null && superseded.length > 0 && superseded.every(isUntriedCreate);
+    if (neverSent) return;
 
     tx.insert(syncQueue)
       .values({ entityType: 'work_item', operation: 'delete', entityId, payload: '{}' })
