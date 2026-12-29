@@ -1,11 +1,21 @@
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
+import { shortNameOf } from '@main/core/utils/_testing/short-name-of';
 
 // The SDK reads CLAUDE_CONFIG_DIR once, at its first use, so the folder is set
 // before anything imports it.
-const claudeConfigDir = realpathSync(mkdtempSync(join(tmpdir(), 'chord-fork-claude-')));
+const claudeConfigDir = realpathSync.native(mkdtempSync(join(tmpdir(), 'chord-fork-claude-')));
 const previousConfigDir = process.env.CLAUDE_CONFIG_DIR;
 process.env.CLAUDE_CONFIG_DIR = claudeConfigDir;
 
@@ -25,7 +35,7 @@ afterAll(() => {
 
 describe('forkClaudeConversation (real Agent SDK, recorded transcript)', () => {
   it('forks at the turn: the fork keeps turn 1 only, and the original keeps both', async () => {
-    const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'chord-fork-cwd-')));
+    const cwd = realpathSync.native(mkdtempSync(join(tmpdir(), 'chord-fork-cwd-')));
     const source = seedClaudeTranscript(claudeConfigDir, cwd);
 
     const { sessionId: forkId, forkedRefs } = await forkClaudeConversation({
@@ -51,8 +61,56 @@ describe('forkClaudeConversation (real Agent SDK, recorded transcript)', () => {
     rmSync(cwd, { recursive: true, force: true });
   });
 
+  /** Seeds the conversation under `kept`'s name, forks it in `lane`, and expects the fork under `cli`'s. */
+  async function expectForkUnder(cli: string, lane: string, kept: string): Promise<void> {
+    const named = (folder: string) =>
+      join(claudeConfigDir, 'projects', folder.replace(/[^A-Za-z0-9]/g, '-'));
+    const seeded = seedClaudeTranscript(claudeConfigDir, lane);
+    const source = join(named(kept), `${CLAUDE_SESSION_ID}.jsonl`);
+    mkdirSync(dirname(source), { recursive: true });
+    renameSync(seeded, source);
+
+    const { sessionId, forkedRefs } = await forkClaudeConversation({
+      externalSessionId: CLAUDE_SESSION_ID,
+      cwd: lane,
+      historyRef: CLAUDE_TURN_1_REF,
+    });
+
+    expect(forkedRefs.has(CLAUDE_TURN_1_REF)).toBe(true);
+    expect(existsSync(join(named(cli), `${sessionId}.jsonl`))).toBe(true);
+    expect(existsSync(source)).toBe(true);
+    rmSync(source);
+  }
+
+  // `claude --resume` looks under the CLI's name for the folder alone, so a fork left beside a
+  // source kept under another name is a chat that cannot go on.
+  it('leaves the fork where the CLI resumes it, whatever name the source was kept under', async () => {
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'chord-fork-cwd-')));
+    const folder = join(root, 'lane');
+    const linked = join(root, 'linked');
+    mkdirSync(folder);
+    symlinkSync(folder, linked, 'junction');
+    await expectForkUnder(folder, linked, linked);
+    await expectForkUnder(folder, linked, folder);
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it.runIf(process.platform === 'win32')(
+    'leaves the fork under the short name of a lane spelled with one',
+    async () => {
+      const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'chord-fork-cwd-')));
+      const folder = join(root, 'a lane with a long name');
+      mkdirSync(folder);
+      const short = shortNameOf(folder);
+      expect(short).toContain('~');
+      await expectForkUnder(short, short, folder);
+      await expectForkUnder(short, short, short);
+      rmSync(root, { recursive: true, force: true });
+    }
+  );
+
   it('fails when the history ref is not in the conversation', async () => {
-    const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'chord-fork-cwd-')));
+    const cwd = realpathSync.native(mkdtempSync(join(tmpdir(), 'chord-fork-cwd-')));
     seedClaudeTranscript(claudeConfigDir, cwd);
 
     await expect(

@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
-import { dirname, relative } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { createBundleInputsPlugin } from '@main/core/artifact-pages/bundle-inputs-plugin';
+import { realPathOrNull } from '@main/core/utils/real-path';
+import { isPathInside } from '@main/utils/path-containment';
 
 const RECHARTS_EXPORTS = [
   'LineChart',
@@ -83,13 +85,20 @@ export async function bundleMdx(args: BundleMdxArgs): Promise<MdxBundle> {
   if (!source.trim()) {
     throw new Error('MDX file is empty');
   }
-  const [sourceRoot] = args.allowedRoots;
-  if (!sourceRoot) throw new Error('An MDX page needs at least one allowed root');
+  const [firstRoot] = args.allowedRoots;
+  if (!firstRoot) throw new Error('An MDX page needs at least one allowed root');
+  // By real path, as in bundlePrototype. Below the repository the page's folder stays as spelled,
+  // so a folder linked there resolves its imports, and is named, from where it is linked.
+  const sourceRoot = realPathOrNull(firstRoot) ?? firstRoot;
+  const folder = dirname(args.filePath);
+  const pageDir = isPathInside(firstRoot, folder)
+    ? join(sourceRoot, relative(firstRoot, folder))
+    : (realPathOrNull(folder) ?? folder);
 
   const collector = createBundleInputsPlugin(args.allowedRoots);
   const result = await bundleMDX({
     source,
-    cwd: dirname(args.filePath),
+    cwd: pageDir,
     globals: {
       recharts: { varName: 'Recharts', namedExports: RECHARTS_EXPORTS },
       'chord-components': {
@@ -113,7 +122,9 @@ export async function bundleMdx(args: BundleMdxArgs): Promise<MdxBundle> {
     throw new Error(`MDX bundling errors:\n${result.errors.map((e) => e.text).join('\n')}`);
   }
 
-  const relativePath = relative(sourceRoot, args.filePath).split('\\').join('/');
+  const relativePath = relative(sourceRoot, join(pageDir, basename(args.filePath)))
+    .split('\\')
+    .join('/');
   const inputs =
     args.source === undefined ? [args.filePath, ...collector.inputs] : [...collector.inputs];
   return { code: nameMdxEntryInStamps(result.code, relativePath), inputs };

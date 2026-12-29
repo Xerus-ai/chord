@@ -2,6 +2,7 @@ import type { AgentOutputEvent } from '@shared/events/agentOutputEvents';
 import type { ToolFileLocation } from '@shared/stream-items';
 import { isWorkspaceDeliverablePath } from '@main/core/agent-artifact-tools/workspace-deliverable-path';
 import { isDocumentFile } from '@main/core/artifacts/artifact-utils';
+import { log } from '@main/lib/logger';
 import { resolveAgentReportedPath } from '@main/utils/agent-reported-path';
 
 const WRITE_TOOL_PATTERN = /write|edit|create|save/i;
@@ -56,9 +57,22 @@ export class DocumentWriteRecorder {
     if (!reportedPath) return;
     const filePath = this.resolveReportedPath(reportedPath);
     if (!this.cwd || this.suppressed.has(filePath)) return;
-    if (!isWorkspaceDeliverablePath(filePath, this.cwd) || !isDocumentFile(filePath)) return;
+    if (!isDocumentFile(filePath) || !this.isDeliverable(filePath, this.cwd)) return;
     this.written.add(filePath);
     this.onDocumentWrite(filePath);
+  }
+
+  /** This runs inside a live turn: a path the disk will not read costs its chip, not the turn. */
+  private isDeliverable(filePath: string, cwd: string): boolean {
+    try {
+      return isWorkspaceDeliverablePath(filePath, cwd);
+    } catch (error) {
+      log.warn('[chat-messages] skipping a written document that cannot be read', {
+        filePath,
+        error: String(error),
+      });
+      return false;
+    }
   }
 
   /** The written paths a completed write tool reports, from locations, title or output. */
