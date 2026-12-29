@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { removeDirSync } from '@main/lib/remove-dir-sync';
 import { simulatePlatform, type SimulatedPlatform } from '../_testing/simulated-platform';
 
 /**
@@ -148,7 +149,8 @@ describe.runIf(isWindows)('openIn on Windows', () => {
   });
   afterEach(() => {
     process.env.PATH = savedPath;
-    rmSync(base, { recursive: true, force: true });
+    // The launched cmd.exe has written its answer, and may sit in the folder a moment longer.
+    removeDirSync(base);
   });
 
   it.each(['a b', 'a&md pwned&rem', "it's", '100%'])(
