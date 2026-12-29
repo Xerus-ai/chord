@@ -146,8 +146,8 @@ export const McpModal: React.FC<McpModalProps> = ({
                 <Input
                   value={field.state.value}
                   onChange={(e) => field.handleChange(e.target.value)}
-                  // An agent already has the server under this name.
-                  disabled={isCatalog || isEdit || agentsWithServer.length > 0}
+                  // An agent has the server under this name, or is being given it.
+                  disabled={isCatalog || isEdit || saving || agentsWithServer.length > 0}
                   placeholder="my-server"
                 />
               </Field>
