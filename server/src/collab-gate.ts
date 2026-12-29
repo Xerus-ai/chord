@@ -35,6 +35,8 @@ export function createCollabGate<Context>(
     noServer: true,
     maxPayload: MAX_FRAME_BYTES,
     handleProtocols: () => false,
+    // The budget answers pings: `ws` would do it without looking at what is still unread.
+    autoPong: false,
   });
   // By the Request each socket is handed to Hocuspocus with, which every hook gets back.
   const budgets = new WeakMap<Request, CollabSocketBudget>();
@@ -74,8 +76,7 @@ export function createCollabGate<Context>(
         const frame = data as Buffer;
         if (budget.admits(frame)) connection.handleMessage(frame);
       });
-      // `ws` answers each ping itself, past Hocuspocus and the message rate limit.
-      ws.on('ping', () => budget.mayQueueMore());
+      ws.on('ping', (payload) => budget.pong(payload));
       ws.on('error', (err) => console.error('[hocuspocus] socket error:', err.message));
       ws.on('close', (code, reason) => {
         budget.release();
@@ -115,9 +116,7 @@ function limitUnread(ws: WebSocket, budget: CollabSocketBudget): WebSocketLike {
     get readyState() {
       return ws.readyState;
     },
-    send(data: Uint8Array) {
-      if (budget.mayQueueMore()) ws.send(data);
-    },
+    send: (message: Uint8Array) => budget.send(message),
     close: (code, reason) => ws.close(code, reason),
   };
 }

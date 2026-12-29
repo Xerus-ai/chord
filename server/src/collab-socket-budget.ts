@@ -8,9 +8,11 @@ import { createWsRateLimiter } from './middleware/rate-limit.js';
 // A client with more unsynced content than this cannot sync it.
 export const MAX_FRAME_BYTES = 20 * 1024 * 1024;
 
-// What may wait for a client to read it: a whole document on a first sync, and
-// as much again of what others do meanwhile, so a slow connection is not cut off.
+// What may wait for a client to read it, besides the largest message: that one
+// is a whole document, of any size, which a slow connection takes a while to read.
 const MAX_UNREAD_BYTES = 2 * MAX_FRAME_BYTES;
+// What a waiting message costs on top of its bytes, about: an empty one is not free.
+const WAITING_MESSAGE_BYTES = 512;
 
 interface Allowance {
   bytes: number;
@@ -68,6 +70,8 @@ export class CollabSocketBudget {
   private readonly joinTimer: NodeJS.Timeout;
   private rawBytes = 0;
   private rawBytesLimit = BEFORE_SIGN_IN.bytes;
+  private waitingMessages = 0;
+  private largestMessage = 0;
   private closing = false;
 
   constructor(
@@ -101,16 +105,14 @@ export class CollabSocketBudget {
     return false;
   }
 
-  /**
-   * Whether another message may be queued for the client; the socket is dropped
-   * when it may not. The client reconnects and syncs what it missed.
-   */
-  mayQueueMore(): boolean {
-    if (this.ws.bufferedAmount <= MAX_UNREAD_BYTES) return true;
-    // A closing handshake would wait behind everything the client is not reading.
-    this.refuse('too much left unread');
-    this.ws.terminate();
-    return false;
+  /** Sends to the client, or drops it when too much is waiting for it already. */
+  send(message: Uint8Array): void {
+    if (this.queues(message)) this.ws.send(message, this.messageTaken);
+  }
+
+  /** Answers a ping, which no rate limit counts, under the same limit. */
+  pong(payload: Uint8Array): void {
+    if (this.queues(payload)) this.ws.pong(payload, false, this.messageTaken);
   }
 
   signedIn(documentName: string): void {
@@ -149,6 +151,24 @@ export class CollabSocketBudget {
     this.uncount.notWaiting();
     this.uncount.joinedOrClosed();
   }
+
+  /** Counts one more message for the client; a dropped client reconnects and syncs what it missed. */
+  private queues(message: Uint8Array): boolean {
+    const waiting = this.ws.bufferedAmount + this.waitingMessages * WAITING_MESSAGE_BYTES;
+    if (waiting > MAX_UNREAD_BYTES + this.largestMessage) {
+      // A closing handshake would wait behind everything the client is not reading.
+      this.refuse('too much left unread');
+      this.ws.terminate();
+      return false;
+    }
+    this.waitingMessages += 1;
+    this.largestMessage = Math.max(this.largestMessage, message.byteLength);
+    return true;
+  }
+
+  private readonly messageTaken = (): void => {
+    this.waitingMessages -= 1;
+  };
 
   private readonly countRawBytes = (chunk: Buffer): void => {
     this.rawBytes += chunk.byteLength;

@@ -1,0 +1,99 @@
+import { randomUUID } from 'node:crypto';
+import { CHORD_VERSION_PARAM, MIN_DESKTOP_VERSION } from '@chord/protocol';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { syncRequestFrame, upgradeOutcome } from './test-collab-client.js';
+import {
+  connect,
+  heldMemory,
+  joinDocument,
+  joinedConnections,
+  openDocument,
+  startCollab,
+  stopCollab,
+} from './test-collab-server.js';
+
+/**
+ * What waits for a collab client to read it (devstation-tv8n.267), against the
+ * real server. The bugs these catch: a limit that counts bytes alone, so that
+ * empty answers cost gigabytes before it is reached, and one that counts the
+ * document itself, so that a large document never finishes loading.
+ */
+const MIB = 1024 * 1024;
+vi.setConfig({ testTimeout: 30_000 });
+const PATIENT = { timeout: 20_000 };
+
+beforeEach(() => startCollab({ DEV_MODE: 'true' }));
+afterEach(stopCollab);
+
+async function joinedSocket(documentName: string) {
+  const socket = connect({}, `?${CHORD_VERSION_PARAM}=${MIN_DESKTOP_VERSION}`);
+  expect(await upgradeOutcome(socket)).toBe('open');
+  await joinDocument(socket, documentName);
+  return socket;
+}
+
+/** An author whose document is 48 MiB, more than the server lets pile up for a client. */
+async function openLargeDocument(name: string) {
+  const author = openDocument(name);
+  await vi.waitFor(() => expect(author.provider.isSynced).toBe(true), PATIENT);
+  for (let i = 0; i < 6; i++) {
+    author.document.getMap('images').set(`picture-${i}`, 'x'.repeat(8 * MIB));
+    await vi.waitFor(() => expect(author.provider.unsyncedChanges).toBe(0), PATIENT);
+  }
+  return author;
+}
+
+describe('a collab client that is behind on reading', () => {
+  it('is dropped for empty pings before their answers take much memory', async () => {
+    const socket = await joinedSocket('artifact-a');
+    const before = heldMemory().heapUsed;
+    let most = 0;
+    socket.pause();
+    // The kernel's socket buffers take the first few million two-byte answers.
+    for (let batch = 0; batch < 200 && joinedConnections() > 0 && most < 80 * MIB; batch++) {
+      for (let i = 1; i < 50_000; i++) socket.ping();
+      await new Promise<void>((resolve) => socket.ping('', true, () => resolve()));
+      if (batch % 10 === 9) most = Math.max(most, heldMemory().heapUsed - before);
+    }
+    await vi.waitFor(() => expect(joinedConnections()).toBe(0), PATIENT);
+    expect(most).toBeLessThan(80 * MIB);
+  });
+
+  it('gets its pings answered while it reads, however many it sends', async () => {
+    const socket = await joinedSocket('artifact-a');
+    let pongs = 0;
+    socket.on('pong', () => (pongs += 1));
+    for (let sent = 10_000; sent <= 200_000; sent += 10_000) {
+      for (let i = 0; i < 10_000; i++) socket.ping();
+      await vi.waitFor(() => expect(pongs).toBe(sent), PATIENT);
+    }
+    expect(joinedConnections()).toBe(1);
+  });
+
+  it('loads a document larger than the limit on one connection', async () => {
+    const name = `artifact-${randomUUID()}`;
+    const author = await openLargeDocument(name);
+    const reader = openDocument(name);
+    try {
+      await vi.waitFor(() => expect(reader.document.getMap('images').size).toBe(6), PATIENT);
+      expect(reader.closes()).toBe(0);
+    } finally {
+      author.destroy();
+      reader.destroy();
+    }
+  });
+
+  it('is dropped when it keeps asking for a document larger than the limit', async () => {
+    const name = `artifact-${randomUUID()}`;
+    const author = await openLargeDocument(name);
+    try {
+      const socket = await joinedSocket(name);
+      expect(joinedConnections()).toBe(2);
+      socket.pause();
+      for (let i = 0; i < 5; i++) socket.send(syncRequestFrame(name));
+      await vi.waitFor(() => expect(joinedConnections()).toBe(1), PATIENT);
+    } finally {
+      author.destroy();
+    }
+  });
+});
