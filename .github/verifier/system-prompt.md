@@ -41,8 +41,8 @@ Rate each finding:
   bug fix with no test that fails without it. A verify step that fails on this head, or a test
   skipped or weakened, counts as breaking something.
 - P2: should be fixed, but none of the above: also behaviour the bead did not ask for that breaks
-  nothing, and a behaviour change other than a bug fix with no test. It is filed to the epic's
-  cleanup batch.
+  nothing, and a behaviour change other than a bug fix with no test. It does not
+  hold the merge.
 - P3: minor. It is dropped.
 
 REQUEST_CHANGES when there is a P1, in any round. Otherwise APPROVE, and still list the P2 and P3
