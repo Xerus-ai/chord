@@ -1,8 +1,10 @@
 import { existsSync } from 'node:fs';
+import path from 'node:path';
 import { eq } from 'drizzle-orm';
 import { err, ok, type Result } from '@shared/result';
 import type { Worktree } from '@shared/worktrees';
 import { restoreCheckpointCommit } from '@main/core/checkpoints/checkpoint-git';
+import { withWorktreeLock } from '@main/core/git/worktree-lock';
 import { rethrowAfterRollback } from '@main/core/work-items/rethrow-after-rollback';
 import {
   restoreLaneCompanion,
@@ -17,6 +19,7 @@ import {
   readArchiveSnapshot,
   releaseArchiveRefs,
   restoreLaneCheckout,
+  type RestoreCheckoutError,
 } from './lane-archive-git';
 import { runLaneSetup } from './lane-setup';
 import { toWorktreeDto } from './service';
@@ -56,6 +59,22 @@ async function reopenLane(row: WorkItemWorktreeRow, runSetup: boolean): Promise<
   return toWorktreeDto(updated);
 }
 
+/** The lane's companion half, then its own checkout, back at their paths; or neither. */
+async function checkOutAgain(
+  row: WorkItemWorktreeRow,
+  repoPath: string,
+  branchName: string
+): Promise<Result<void, RestoreCheckoutError | LaneCompanionRestoreError>> {
+  const companion = await restoreLaneCompanion(row, branchName);
+  if (!companion.success) return companion;
+  const refused = await restoreLaneCheckout(repoPath, row.path, branchName).catch(
+    (error: unknown) => rethrowAfterRollback(error, companion.data)
+  );
+  if (!refused) return ok();
+  await companion.data();
+  return err(refused);
+}
+
 /**
  * Restore (plan §"Decisions for Phase 5"): the archived lane's checkout comes
  * back at its own path from its branch, with the archive snapshot written over
@@ -78,18 +97,18 @@ export async function restoreWorktree(
   }
 
   const repoPath = getPrimaryWorktreeRow(row.workItemId).path;
-  if (row.branchName === null || !(await branchExists(repoPath, row.branchName))) {
+  const { branchName } = row;
+  if (branchName === null || !(await branchExists(repoPath, branchName))) {
     return err({ type: 'branch_missing' as const });
   }
-  const companion = await restoreLaneCompanion(row, row.branchName);
-  if (!companion.success) return err(companion.error);
-  const refused = await restoreLaneCheckout(repoPath, row.path, row.branchName).catch(
-    (error: unknown) => rethrowAfterRollback(error, companion.data)
+  const checkedOut = await withWorktreeLock(
+    {
+      repoPaths: [repoPath, ...(row.companionRepoPath === null ? [] : [row.companionRepoPath])],
+      poolPath: path.dirname(row.companionPath ?? row.path),
+    },
+    () => checkOutAgain(row, repoPath, branchName)
   );
-  if (refused) {
-    await companion.data();
-    return err(refused);
-  }
+  if (!checkedOut.success) return checkedOut;
 
   const snapshot = await readArchiveSnapshot(repoPath, row.id);
   if (snapshot !== null) {

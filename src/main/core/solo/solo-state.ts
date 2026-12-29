@@ -1,4 +1,4 @@
-import { enqueueRepoIndexOp } from '@main/core/work-items/git-index-queue';
+import { enqueueRepoIndexOp } from '@main/core/git/git-index-queue';
 import { log } from '@main/lib/logger';
 import { restoreRecordedRoot } from './release-solo-host';
 import { listRootChanges, resolveGitDir } from './solo-git';

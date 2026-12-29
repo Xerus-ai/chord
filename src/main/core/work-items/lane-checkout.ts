@@ -5,6 +5,7 @@ import type { LaneProvisionError } from '@shared/work-item-provision-error';
 import type { ForkSource } from '@shared/worktrees';
 import { LocalExecutionContext } from '@main/core/execution-context/local-execution-context';
 import type { IExecutionContext } from '@main/core/execution-context/types';
+import { withWorktreeLock } from '@main/core/git/worktree-lock';
 import { LocalWorktreeHost } from '@main/core/projects/worktrees/hosts/local-worktree-host';
 import {
   WorktreeService,
@@ -188,6 +189,16 @@ export async function provisionLaneCheckout(args: {
       branchName: request.branchName,
       companion: args.companion,
     });
+  // Held from picking a free folder until git has made the checkout there;
+  // not while the base is fetched. A branch only the remote has is fetched in it, for a bounded time.
+  const whilePlacing = <T>(run: () => Promise<T>) =>
+    withWorktreeLock(
+      {
+        repoPaths: [args.repoPath, ...(args.companion ? [args.companion.path] : [])],
+        poolPath: args.poolPath,
+      },
+      run
+    );
 
   if (request.kind === 'existing') {
     // Where its PR would merge: the repository's default base, as this clone
@@ -195,26 +206,27 @@ export async function provisionLaneCheckout(args: {
     // the clone already has checks out offline.
     const targetRef = await resolveDefaultBaseRef(args.repoPath, args.networkContext);
     if (!targetRef.success) return err(targetRef.error);
-    const placement = await place();
-    if (!placement.success) return placement;
-    const checkout = await checkoutAt(args, placement.data, request);
-    if (!checkout.success) return checkout;
-    return ok({
-      worktreePath: checkout.data,
-      branchName: request.branchName,
-      slug: placement.data.slug,
-      targetRef: targetRef.data,
-      forkSha: await revParse(args.repoPath, request.branchName),
-      branchOrigin: 'user',
-      forkSource: null,
-      ...companionFields(placement.data),
+    return whilePlacing(async () => {
+      const placement = await place();
+      if (!placement.success) return placement;
+      const checkout = await checkoutAt(args, placement.data, request);
+      if (!checkout.success) return checkout;
+      return ok({
+        worktreePath: checkout.data,
+        branchName: request.branchName,
+        slug: placement.data.slug,
+        targetRef: targetRef.data,
+        forkSha: await revParse(args.repoPath, request.branchName),
+        branchOrigin: 'user',
+        forkSource: null,
+        ...companionFields(placement.data),
+      });
     });
   }
 
   let targetRef: string;
   let forkSha: string;
   let forkSource: ForkSource;
-  let placement: LanePlacement | undefined;
   if (request.kind === 'new') {
     const base = await resolveLaneBase({
       repoPath: args.repoPath,
@@ -225,8 +237,22 @@ export async function provisionLaneCheckout(args: {
     });
     if (!base.success) return err(base.error);
     ({ targetRef, forkSha, forkSource } = base.data);
+  } else {
+    // A secondary lane forks from the work item's own branch, in this clone.
+    forkSha = await revParse(args.repoPath, request.startRef);
+    forkSource = 'local';
+    if (request.targetRef) {
+      targetRef = request.targetRef;
+    } else {
+      const base = await resolveDefaultBaseRef(args.repoPath, args.networkContext);
+      if (!base.success) return err(base.error);
+      targetRef = base.data;
+    }
+  }
 
-    if (args.resumeInterrupted) {
+  return whilePlacing(async () => {
+    let placement: LanePlacement | undefined;
+    if (request.kind === 'new' && args.resumeInterrupted) {
       const interrupted = await findInterruptedPlacement({
         repoPath: args.repoPath,
         poolPath: args.poolPath,
@@ -252,38 +278,26 @@ export async function provisionLaneCheckout(args: {
       // Only its companion half was made: the checkout goes there.
       placement = interrupted.data;
     }
-  } else {
-    // A secondary lane forks from the work item's own branch, in this clone.
-    forkSha = await revParse(args.repoPath, request.startRef);
-    forkSource = 'local';
-    if (request.targetRef) {
-      targetRef = request.targetRef;
-    } else {
-      const base = await resolveDefaultBaseRef(args.repoPath, args.networkContext);
-      if (!base.success) return err(base.error);
-      targetRef = base.data;
+    if (!placement) {
+      const placed = await place();
+      if (!placed.success) return placed;
+      placement = placed.data;
     }
-  }
-
-  if (!placement) {
-    const placed = await place();
-    if (!placed.success) return placed;
-    placement = placed.data;
-  }
-  const checkout = await checkoutAt(args, placement, {
-    kind: 'new',
-    branchName: request.branchName,
-    startPoint: forkSha,
-  });
-  if (!checkout.success) return checkout;
-  return ok({
-    worktreePath: checkout.data,
-    branchName: request.branchName,
-    slug: placement.slug,
-    targetRef,
-    forkSha,
-    branchOrigin: 'chord',
-    forkSource,
-    ...companionFields(placement),
+    const checkout = await checkoutAt(args, placement, {
+      kind: 'new',
+      branchName: request.branchName,
+      startPoint: forkSha,
+    });
+    if (!checkout.success) return checkout;
+    return ok({
+      worktreePath: checkout.data,
+      branchName: request.branchName,
+      slug: placement.slug,
+      targetRef,
+      forkSha,
+      branchOrigin: 'chord',
+      forkSource,
+      ...companionFields(placement),
+    });
   });
 }

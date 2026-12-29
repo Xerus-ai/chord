@@ -6,12 +6,13 @@ import {
   type WindowChromeTheme,
 } from '@main/app/window';
 import { capture } from '@main/lib/telemetry';
+import { appArgSchemas } from './controller-args';
 import { desktopCompatibilityService } from './desktop-compatibility-service';
 import { featureFlagsStore } from './feature-flags';
 import { openInService, type OpenInArgs } from './open-in/open-in-service';
 import { appService } from './service';
 
-export const appController = createRPCController({
+const handlers = {
   openExternal: async (url: string) => {
     try {
       await appService.openExternal(url);
@@ -63,4 +64,6 @@ export const appController = createRPCController({
   getPlatform: () => process.platform,
   isWindowFullScreen: () => isMainWindowFullScreen(),
   setWindowChromeTheme: (theme: WindowChromeTheme) => applyWindowChromeTheme(theme),
-});
+};
+
+export const appController = createRPCController(handlers, appArgSchemas);

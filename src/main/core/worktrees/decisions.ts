@@ -9,7 +9,10 @@ import { err, ok, type Result } from '@shared/result';
  * or the database itself.
  */
 
-export type ArchiveWorktreeError = { type: 'primary_worktree' } | { type: 'already_archived' };
+export type ArchiveWorktreeError =
+  | { type: 'primary_worktree' }
+  | { type: 'already_archived' }
+  | { type: 'repo_checkout'; path: string };
 
 export type PromoteWorktreeError = { type: 'archived' };
 
@@ -24,10 +27,17 @@ interface WorktreeRowShape {
   archivedAt: number | null;
 }
 
-/** The primary worktree can never be archived, and archiving twice is a no-op error, not a re-archive. */
-export function planWorktreeArchive(row: WorktreeRowShape): Result<void, ArchiveWorktreeError> {
+/**
+ * The primary worktree can never be archived, and archiving twice is a no-op
+ * error, not a re-archive. A lane that holds a repository's own checkout is
+ * refused for the reason `planWorktreeDelete` gives: archiving removes the folder.
+ */
+export function planWorktreeArchive(
+  row: WorktreeRowShape & { path: string; isRepoCheckout: boolean }
+): Result<void, ArchiveWorktreeError> {
   if (row.isPrimary) return err({ type: 'primary_worktree' as const });
   if (row.archivedAt !== null) return err({ type: 'already_archived' as const });
+  if (row.isRepoCheckout) return err({ type: 'repo_checkout' as const, path: row.path });
   return ok();
 }
 

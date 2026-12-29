@@ -1,7 +1,17 @@
+import { rm } from 'node:fs/promises';
+import path from 'node:path';
 import type { FullGitStatus, GitChange } from '@shared/git';
-import type { IExecutionContext } from '@main/core/execution-context/types';
+import type { ExecResult, IExecutionContext } from '@main/core/execution-context/types';
 import type { FileSystemProvider } from '@main/core/fs/types';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
+import { log } from '@main/lib/logger';
+import { resolvesInside } from '@main/utils/path-containment';
+import { QUEUED_TIMEOUT_MS, ranOutOfTime, within } from '../bounded-git';
+import { assertInsideCheckout } from '../checkout-path';
+import { queueIndexOp } from '../git-index-queue';
+import { parseNumstat, type NumstatCounts } from '../numstat';
+import { countAddedLines, countFileAddedLines } from '../untracked-line-counts';
+import { WORKING_TREE_DIFF } from '../working-tree-diff';
 import { mapStatus, MAX_DIFF_CONTENT_BYTES } from './git-utils';
 import {
   MAX_STATUS_FILES,
@@ -10,29 +20,11 @@ import {
   type IFileStatus,
 } from './status-parser';
 
-export function parseNumstat(
-  stdout: string
-): Map<string, { additions: number; deletions: number }> {
-  const map = new Map<string, { additions: number; deletions: number }>();
-  for (const l of stdout
-    .trim()
-    .split('\n')
-    .filter((s) => s.trim())) {
-    const [addStr, delStr, ...pathParts] = l.split('\t');
-    const filePath = pathParts.join('\t');
-    if (!filePath) continue;
-    const existing = map.get(filePath) ?? { additions: 0, deletions: 0 };
-    existing.additions += addStr === '-' ? 0 : Number.parseInt(addStr ?? '0', 10) || 0;
-    existing.deletions += delStr === '-' ? 0 : Number.parseInt(delStr ?? '0', 10) || 0;
-    map.set(filePath, existing);
-  }
-  return map;
-}
-
+/** A rename is two rows, as in the Changes tab: a row can then be staged or discarded by its own path. */
 async function runStatusZ(ctx: IExecutionContext, parser: StatusParser): Promise<void> {
   await ctx.execStreaming(
     GIT_EXECUTABLE,
-    ['--no-optional-locks', 'status', '-z', '-uall'],
+    ['--no-optional-locks', 'status', '-z', '-uall', '--no-renames'],
     (chunk) => {
       parser.update(chunk);
       return !parser.tooManyFiles;
@@ -41,10 +33,22 @@ async function runStatusZ(ctx: IExecutionContext, parser: StatusParser): Promise
   if (parser.tooManyFiles) throw new TooManyFilesChangedError();
 }
 
+/** The lines a new file adds, counted by the rule the Changes tab and the sidebar use. */
+async function readUntrackedAdditions(
+  ctx: IExecutionContext,
+  fs: FileSystemProvider,
+  filePath: string
+): Promise<number> {
+  if (ctx.supportsLocalSpawn) return countFileAddedLines(path.resolve(ctx.root ?? '', filePath));
+  const result = await fs.read(filePath, MAX_DIFF_CONTENT_BYTES);
+  return result.truncated ? 0 : countAddedLines(Buffer.from(result.content));
+}
+
 async function buildFullGitStatus(
+  ctx: IExecutionContext,
   entries: IFileStatus[],
-  stagedNumstat: Map<string, { additions: number; deletions: number }>,
-  unstagedNumstat: Map<string, { additions: number; deletions: number }>,
+  stagedNumstat: Map<string, NumstatCounts>,
+  unstagedNumstat: Map<string, NumstatCounts>,
   currentBranch: string | null,
   fs: FileSystemProvider
 ): Promise<FullGitStatus> {
@@ -78,11 +82,13 @@ async function buildFullGitStatus(
 
     if (additions === 0 && deletions === 0 && code.includes('?')) {
       try {
-        const result = await fs.read(filePath, MAX_DIFF_CONTENT_BYTES);
-        if (!result.truncated) {
-          additions = (result.content.match(/\n/g) ?? []).length;
-        }
-      } catch {}
+        additions = await readUntrackedAdditions(ctx, fs, filePath);
+      } catch (error) {
+        log.warn('[git] could not count the lines of a new file', {
+          filePath,
+          error: String(error),
+        });
+      }
     }
 
     // A new file is neither a change to a tracked file nor staged: its own
@@ -110,10 +116,14 @@ export async function loadFullStatus(
     const parser = new StatusParser();
     const [, stagedRes, unstagedRes, currentBranch] = await Promise.all([
       runStatusZ(ctx, parser),
-      ctx.exec(GIT_EXECUTABLE, ['diff', '--numstat', '--cached']).catch(() => ({
-        stdout: '',
-      })),
-      ctx.exec(GIT_EXECUTABLE, ['diff', '--numstat']).catch(() => ({ stdout: '' })),
+      ctx
+        .exec(GIT_EXECUTABLE, [...WORKING_TREE_DIFF, '--numstat', '--no-renames', '--cached'])
+        .catch(() => ({
+          stdout: '',
+        })),
+      ctx
+        .exec(GIT_EXECUTABLE, [...WORKING_TREE_DIFF, '--numstat', '--no-renames'])
+        .catch(() => ({ stdout: '' })),
       getCurrentBranch(),
     ]);
 
@@ -125,6 +135,7 @@ export async function loadFullStatus(
     }
 
     return await buildFullGitStatus(
+      ctx,
       parser.status,
       stagedNumstat,
       unstagedNumstat,
@@ -207,81 +218,151 @@ export async function getUnstagedChanges(
   }
 }
 
+/** Runs a git command on the files named, never on others a name matches as a pattern. */
+function gitOnFiles(
+  ctx: IExecutionContext,
+  args: string[],
+  filePaths: string[],
+  timeoutMs = QUEUED_TIMEOUT_MS
+): Promise<ExecResult> {
+  return ctx.exec(
+    GIT_EXECUTABLE,
+    [...args, '--', ...filePaths.map((filePath) => `:(literal)${filePath}`)],
+    within(timeoutMs)
+  );
+}
+
 export async function stageFiles(ctx: IExecutionContext, filePaths: string[]): Promise<void> {
   if (filePaths.length === 0) return;
-  await ctx.exec(GIT_EXECUTABLE, ['add', '--', ...filePaths]);
+  await queueIndexOp(ctx, () => gitOnFiles(ctx, ['add'], filePaths));
 }
 
 export async function stageAllFiles(ctx: IExecutionContext): Promise<void> {
-  await ctx.exec(GIT_EXECUTABLE, ['add', '-A']);
+  await queueIndexOp(ctx, () => ctx.exec(GIT_EXECUTABLE, ['add', '-A'], within(QUEUED_TIMEOUT_MS)));
 }
 
 export async function unstageFiles(ctx: IExecutionContext, filePaths: string[]): Promise<void> {
   if (filePaths.length === 0) return;
-  try {
-    await ctx.exec(GIT_EXECUTABLE, ['reset', 'HEAD', '--', ...filePaths]);
-  } catch {
-    for (const filePath of filePaths) {
-      try {
-        await ctx.exec(GIT_EXECUTABLE, ['reset', 'HEAD', '--', filePath]);
-      } catch {
-        await ctx.exec(GIT_EXECUTABLE, ['rm', '--cached', '--', filePath]);
-      }
-    }
-  }
+  await queueIndexOp(ctx, () => gitOnFiles(ctx, ['reset', '-q'], filePaths));
 }
 
 export async function unstageAllFiles(ctx: IExecutionContext): Promise<void> {
+  await queueIndexOp(ctx, () =>
+    ctx.exec(GIT_EXECUTABLE, ['reset', '-q'], within(QUEUED_TIMEOUT_MS))
+  );
+}
+
+/** Git's own word that the branch has no commit. For a branch it cannot read, it says the same but names no branch. */
+async function hasNoCommits(ctx: IExecutionContext, timeoutMs: number): Promise<boolean> {
+  const { stdout } = await ctx.exec(
+    GIT_EXECUTABLE,
+    ['--no-optional-locks', 'status', '--porcelain=v2', '--branch', '--untracked-files=no'],
+    within(timeoutMs)
+  );
+  const [commit, branch] = stdout.split('\n');
+  return commit === '# branch.oid (initial)' && branch !== '# branch.head (unknown)';
+}
+
+/** Which of the files HEAD has. Throws when git cannot tell: a file it does not list is deleted. */
+async function filesInHead(
+  ctx: IExecutionContext,
+  filePaths: string[],
+  timeoutMs: number
+): Promise<Set<string>> {
   try {
-    await ctx.exec(GIT_EXECUTABLE, ['reset', 'HEAD']);
-  } catch {
-    // Repo may have no commits yet; ignore.
+    const args = ['ls-tree', '-z', '--name-only', 'HEAD'];
+    const { stdout } = await gitOnFiles(ctx, args, filePaths, timeoutMs);
+    return new Set(stdout.split('\0').filter(Boolean));
+  } catch (error) {
+    if (!ranOutOfTime(error) && (await hasNoCommits(ctx, timeoutMs).catch(() => false))) {
+      return new Set();
+    }
+    throw error;
   }
 }
 
-export async function revertFiles(
+/**
+ * Deletes exactly the entry git named: a link goes, not what it points to.
+ * Not through `FileSystemProvider`, which follows links and reads a backslash
+ * in a name as a folder separator.
+ */
+async function removeNewFile(
   ctx: IExecutionContext,
-  fs: FileSystemProvider,
-  filePaths: string[]
+  filePath: string,
+  timeoutMs: number
+): Promise<void> {
+  if (ctx.supportsLocalSpawn) await rm(path.resolve(ctx.root ?? '', filePath), { force: true });
+  else await ctx.exec('rm', ['-f', '--', filePath], within(timeoutMs));
+}
+
+/** Exits 3 when the folder `$1`, links followed, is not the working folder or below it. */
+const FOLDER_IS_INSIDE = `root=$(pwd -P) || exit 1
+[ -d "$1" ] || exit 0
+cd -P -- "$1" || exit 1
+case "$(pwd -P)/" in "$root"/*) ;; *) exit 3 ;; esac`;
+
+/**
+ * Git never works beyond a link, but `removeNewFile` would. The parent is what
+ * counts: a link that is itself the discarded file is removed as a link. A
+ * parent that is gone holds nothing to remove.
+ */
+async function assertParentInsideCheckout(
+  ctx: IExecutionContext,
+  filePath: string,
+  timeoutMs: number
+): Promise<void> {
+  const refusal = new Error(`path resolves outside the repo: ${filePath}`);
+  if (ctx.supportsLocalSpawn) {
+    const root = path.resolve(ctx.root ?? '');
+    if (!resolvesInside(root, path.dirname(path.resolve(root, filePath)))) throw refusal;
+    return;
+  }
+  const parent = path.posix.dirname(filePath);
+  try {
+    await ctx.exec('sh', ['-c', FOLDER_IS_INSIDE, 'sh', parent], within(timeoutMs));
+  } catch (error) {
+    throw (error as { code?: unknown }).code === 3 ? refusal : error;
+  }
+}
+
+/** `revertFiles` for a caller that already has the checkout's turn. */
+export async function revertFilesInTurn(
+  ctx: IExecutionContext,
+  filePaths: string[],
+  timeoutMs = QUEUED_TIMEOUT_MS
 ): Promise<void> {
   if (filePaths.length === 0) return;
+  for (const filePath of filePaths) assertInsideCheckout(ctx, filePath);
 
-  let trackedPaths = new Set<string>();
-  try {
-    const { stdout } = await ctx.exec(GIT_EXECUTABLE, [
-      'ls-tree',
-      '--name-only',
-      'HEAD',
-      '--',
-      ...filePaths,
-    ]);
-    trackedPaths = new Set(stdout.trim().split('\n').filter(Boolean));
-  } catch {
-    // Empty repo — no HEAD yet, all files are untracked
-  }
+  const inHead = await filesInHead(ctx, filePaths, timeoutMs);
+  const tracked = filePaths.filter((f) => inHead.has(f));
+  const untracked = filePaths.filter((f) => !inHead.has(f));
+  for (const filePath of untracked) await assertParentInsideCheckout(ctx, filePath, timeoutMs);
 
-  const tracked = filePaths.filter((f) => trackedPaths.has(f));
-  const untracked = filePaths.filter((f) => !trackedPaths.has(f));
+  if (tracked.length > 0) await gitOnFiles(ctx, ['checkout', 'HEAD'], tracked, timeoutMs);
+  if (untracked.length === 0) return;
+  const unstage = ['rm', '--cached', '--force', '--ignore-unmatch'];
+  await gitOnFiles(ctx, unstage, untracked, timeoutMs);
+  for (const filePath of untracked) await removeNewFile(ctx, filePath, timeoutMs);
+}
 
-  if (tracked.length > 0) {
-    await ctx.exec(GIT_EXECUTABLE, ['checkout', 'HEAD', '--', ...tracked]);
-  }
-
-  for (const filePath of untracked) {
-    try {
-      const exists = await fs.exists(filePath);
-      if (exists) await fs.remove(filePath);
-    } catch {}
-  }
+/**
+ * Drops every change to the files, staged and unstaged: one HEAD has goes back
+ * to HEAD, any other leaves the index and the disk.
+ */
+export async function revertFiles(
+  ctx: IExecutionContext,
+  filePaths: string[],
+  timeoutMs = QUEUED_TIMEOUT_MS
+): Promise<void> {
+  await queueIndexOp(ctx, () => revertFilesInTurn(ctx, filePaths, timeoutMs));
 }
 
 export async function revertAllFiles(ctx: IExecutionContext): Promise<void> {
-  try {
-    await ctx.exec(GIT_EXECUTABLE, ['reset', '--hard', 'HEAD']);
-  } catch {
-    // Repo may have no commits yet; ignore.
-  }
-  await ctx.exec(GIT_EXECUTABLE, ['clean', '-fd']);
+  await queueIndexOp(ctx, async () => {
+    await ctx.exec(GIT_EXECUTABLE, ['reset', '--hard'], within(QUEUED_TIMEOUT_MS));
+    await ctx.exec(GIT_EXECUTABLE, ['clean', '-fd'], within(QUEUED_TIMEOUT_MS));
+  });
 }
 
 /**

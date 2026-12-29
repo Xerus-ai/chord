@@ -1,7 +1,7 @@
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { err, ok, type Result } from '@shared/result';
-import { enqueueRepoIndexOp } from '@main/core/work-items/git-index-queue';
+import { enqueueRepoIndexOp } from '@main/core/git/git-index-queue';
 import { backupRootFiles, restoreRootFiles } from './solo-backup';
 import {
   detectRootOperation,

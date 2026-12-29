@@ -10,18 +10,29 @@ import { DEFAULT_REMOTE_NAME } from '@shared/git-utils';
 import { err, ok, type Result } from '@shared/result';
 import type { IExecutionContext } from '@main/core/execution-context/types';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
+import { QUEUED_TIMEOUT_MS, ranOutOfTime, within } from '../bounded-git';
+import { queueIndexOp } from '../git-index-queue';
 import { MAX_REF_LIST_BYTES } from './git-utils';
 import { planPullRequestPush } from './pull-request-push';
 import { classifyPushFailure } from './push-failure';
 
 export async function commit(
   ctx: IExecutionContext,
-  message: string
+  message: string,
+  timeoutMs = QUEUED_TIMEOUT_MS
 ): Promise<Result<{ hash: string }, CommitError>> {
   if (!message || !message.trim()) return err({ type: 'empty_message' });
   try {
-    await ctx.exec(GIT_EXECUTABLE, ['commit', '-m', message]);
+    await queueIndexOp(ctx, () =>
+      ctx.exec(GIT_EXECUTABLE, ['commit', '-m', message], within(timeoutMs))
+    );
   } catch (error: unknown) {
+    if (ranOutOfTime(error)) {
+      return err({
+        type: 'error',
+        message: `The commit was stopped: it, or a hook it runs, took longer than ${timeoutMs / 1000} seconds.`,
+      });
+    }
     const stderr = (error as { stderr?: string })?.stderr || '';
     const stdout = (error as { stdout?: string })?.stdout || '';
     const output = stderr || stdout || String(error);
@@ -204,14 +215,42 @@ export async function publishBranch(
   }
 }
 
+/** Whether the current branch has an upstream this clone already tracks: git exits 1 when not. */
+async function hasTrackedUpstream(ctx: IExecutionContext): Promise<boolean> {
+  try {
+    await ctx.exec(GIT_EXECUTABLE, ['rev-parse', '--verify', '--quiet', '@{upstream}']);
+    return true;
+  } catch (error) {
+    if ((error as { code?: unknown }).code === 1) return false;
+    throw error;
+  }
+}
+
+/**
+ * The merge half writes the index and takes its turn on the checkout's queue.
+ * The upstream is fetched before that, so the download and an unreachable
+ * remote hold up no stage or commit; the pull asks the remote once more, for
+ * a bounded time.
+ */
 export async function pull(
   authCtx: IExecutionContext,
   ctx: IExecutionContext
 ): Promise<Result<{ output: string }, PullError>> {
   try {
-    const { stdout } = await authCtx.exec(GIT_EXECUTABLE, ['pull']);
+    if (await hasTrackedUpstream(ctx)) {
+      await authCtx.exec(GIT_EXECUTABLE, ['fetch'], { maxBuffer: MAX_REF_LIST_BYTES });
+    }
+    const { stdout } = await queueIndexOp(ctx, () =>
+      authCtx.exec(GIT_EXECUTABLE, ['pull'], within(QUEUED_TIMEOUT_MS))
+    );
     return ok({ output: stdout.trim() });
   } catch (error: unknown) {
+    if (ranOutOfTime(error)) {
+      return err({
+        type: 'error',
+        message: `The pull was stopped: it took longer than ${QUEUED_TIMEOUT_MS / 1000} seconds.`,
+      });
+    }
     const stdout = (error as { stdout?: string })?.stdout || '';
     const stderr = (error as { stderr?: string })?.stderr || '';
     const message = stderr || String(error);
