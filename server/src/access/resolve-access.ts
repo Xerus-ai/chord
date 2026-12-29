@@ -1,4 +1,16 @@
-import { and, desc, eq, inArray, isNotNull, isNull, ne, or } from 'drizzle-orm';
+import {
+  and,
+  desc,
+  eq,
+  exists,
+  inArray,
+  isNotNull,
+  isNull,
+  ne,
+  or,
+  sql,
+  type SQL,
+} from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { db } from '../db/client.js';
 import { artifacts } from '../db/schema-artifacts.js';
@@ -79,6 +91,30 @@ function computeWorkItemAccess(row: WorkItemAccessRow, userId: string): WorkItem
     source: memberRole === role ? 'member' : 'team',
     work_item_id: row.work_item_id,
   };
+}
+
+/**
+ * computeWorkItemAccess as a condition on `work_items`, for a query that lists
+ * them: true for the items the user reaches. An item reached only through its
+ * artifacts is not one. Change the two together.
+ */
+export function workItemReachableBy(userId: string): SQL {
+  const memberRow = db
+    .select({ id: resourceMembers.id })
+    .from(resourceMembers)
+    .where(
+      and(
+        eq(resourceMembers.work_item_id, workItems.id),
+        isNull(resourceMembers.artifact_id),
+        eq(resourceMembers.user_id, userId)
+      )
+    );
+  const teamMembership = db
+    .select({ user_id: orgMemberships.user_id })
+    .from(orgMemberships)
+    .where(and(eq(orgMemberships.org_id, workItems.org_id), eq(orgMemberships.user_id, userId)));
+  const openToTeam = and(eq(workItems.general_access, 'team'), exists(teamMembership));
+  return sql`(${eq(workItems.creator_id, userId)} or ${exists(memberRow)} or ${openToTeam})`;
 }
 
 const workItemMember = alias(resourceMembers, 'work_item_member');
