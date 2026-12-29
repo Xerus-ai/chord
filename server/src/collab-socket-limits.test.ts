@@ -1,32 +1,36 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
 import { createConnection } from 'node:net';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { setFlagsFromString } from 'node:v8';
-import { runInNewContext } from 'node:vm';
 import { CHORD_VERSION_PARAM, MIN_DESKTOP_VERSION } from '@chord/protocol';
-import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider';
 import { MessageType } from '@hocuspocus/server';
 import * as decoding from 'lib0/decoding';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
-import * as Y from 'yjs';
 import {
   authFrame,
   closed,
-  freePort,
   queryFrame,
   syncFrame,
   syncRequestFrame,
   upgradeOutcome,
 } from './test-collab-client.js';
+import {
+  connect,
+  heldMemory,
+  joinDocument,
+  joinedConnections,
+  openDocument,
+  port,
+  slowDocumentLoads,
+  startCollab,
+  stopCollab,
+} from './test-collab-server.js';
 
 /**
  * What one collab socket may make the server hold (devstation-tv8n.42),
  * against the real createHocuspocusServer on a real port. The bugs these
  * catch: frames for a document that has not been authorized piling up in
- * memory, sockets that never sign in kept without limit, and a limit so tight
+ * memory, sockets that never sign in kept without limit, messages piling up for
+ * a client that does not read them (devstation-tv8n.267), and a limit so tight
  * that it cuts off real editing.
  */
 const MIB = 1024 * 1024;
@@ -37,57 +41,11 @@ const PATIENT = { timeout: 20_000 };
 // y-protocols/auth as Hocuspocus numbers it: 0 token, 1 permission denied, 2 authenticated.
 const AUTHENTICATED = 2;
 
-let port: number;
-let stop: () => Promise<void>;
-let slowDocumentLoads: (ms: number) => void;
-let dataDir: string;
-const home = process.cwd();
-const sockets: WebSocket[] = [];
-
-async function startCollab(env: { DEV_MODE: string; TRUST_PROXY?: string }): Promise<void> {
-  vi.resetModules();
-  vi.stubEnv('DATABASE_URL', '');
-  vi.stubEnv('NODE_ENV', 'test');
-  vi.stubEnv('WORKOS_CLIENT_ID', 'client_collab_limits_test');
-  vi.stubEnv('DEV_MODE', env.DEV_MODE);
-  vi.stubEnv('TRUST_PROXY', env.TRUST_PROXY);
-  // Without a database the server keeps documents under its working directory.
-  dataDir = await mkdtemp(join(tmpdir(), 'chord-collab-limits-'));
-  process.chdir(dataDir);
-  const { createHocuspocusServer } = await import('./hocuspocus');
-  port = await freePort();
-  const server = createHocuspocusServer(port);
-  await server.listen();
-  slowDocumentLoads = (ms) =>
-    server.hocuspocus.configuration.extensions.push({
-      onLoadDocument: () => new Promise((resolve) => setTimeout(resolve, ms)),
-    });
-  stop = () => server.destroy();
-}
-
-afterEach(async () => {
-  vi.useRealTimers();
-  for (const socket of sockets.splice(0)) socket.terminate();
-  await stop();
-  process.chdir(home);
-  await rm(dataDir, { recursive: true, force: true });
-  vi.unstubAllEnvs();
-});
-
-function connect(headers: Record<string, string> = {}, query = ''): WebSocket {
-  const socket = new WebSocket(`ws://127.0.0.1:${port}/${query}`, { headers });
-  socket.on('error', () => {});
-  sockets.push(socket);
-  return socket;
-}
-
-setFlagsFromString('--expose-gc');
-const collectGarbage = runInNewContext('gc') as () => void;
+afterEach(stopCollab);
 
 /** Buffer bytes something still holds, so the test's own sent frames do not count. */
 function heldBytes(): number {
-  collectGarbage();
-  return process.memoryUsage().arrayBuffers;
+  return heldMemory().arrayBuffers;
 }
 
 describe('a collab socket that has not signed in', () => {
@@ -215,33 +173,6 @@ describe('behind the reverse proxy', () => {
 describe('a signed-in collab client', () => {
   beforeEach(() => startCollab({ DEV_MODE: 'true' }));
 
-  function openDocument(name: string) {
-    const websocketProvider = new HocuspocusProviderWebsocket({
-      url: `ws://127.0.0.1:${port}?${CHORD_VERSION_PARAM}=${MIN_DESKTOP_VERSION}`,
-      WebSocketPolyfill: WebSocket,
-    });
-    const document = new Y.Doc();
-    const provider = new HocuspocusProvider({
-      websocketProvider,
-      name,
-      document,
-      token: 'dev',
-    });
-    let closes = 0;
-    websocketProvider.on('close', () => (closes += 1));
-    provider.attach();
-    return {
-      document,
-      provider,
-      closes: () => closes,
-      raw: () => websocketProvider.webSocket as unknown as WebSocket,
-      destroy: () => {
-        provider.destroy();
-        websocketProvider.destroy();
-      },
-    };
-  }
-
   it('syncs a document with a large embedded picture on one connection', async () => {
     const name = `artifact-${randomUUID()}`;
     const author = openDocument(name);
@@ -320,17 +251,7 @@ describe('a signed-in collab client', () => {
   async function joinedSocket(address: string): Promise<WebSocket> {
     const socket = connect({}, `?${CHORD_VERSION_PARAM}=${MIN_DESKTOP_VERSION}`);
     expect(await upgradeOutcome(socket)).toBe('open');
-    // The server answers a first sync request only once the document is joined.
-    const answered = new Promise<void>((resolve) => {
-      socket.on('message', (data: Buffer) => {
-        const decoder = decoding.createDecoder(data);
-        decoding.readVarString(decoder);
-        if (decoding.readVarUint(decoder) === MessageType.Sync) resolve();
-      });
-    });
-    socket.send(authFrame(address));
-    socket.send(syncRequestFrame(address));
-    await answered;
+    await joinDocument(socket, address);
     return socket;
   }
 
@@ -339,6 +260,57 @@ describe('a signed-in collab client', () => {
     socket.ping();
     await pong;
   }
+
+  it('is dropped when it stops reading and keeps asking for the document', async () => {
+    const name = `artifact-${randomUUID()}`;
+    const author = openDocument(name);
+    try {
+      const socket = await joinedSocket(name);
+      author.document.getMap('images').set('picture', 'x'.repeat(MIB));
+      await vi.waitFor(() => expect(author.provider.unsyncedChanges).toBe(0), PATIENT);
+      expect(joinedConnections()).toBe(2);
+      socket.pause();
+      // 100 MB of answers for a few kilobytes of questions.
+      for (let i = 0; i < 100; i++) socket.send(syncRequestFrame(name));
+      await vi.waitFor(() => expect(joinedConnections()).toBe(1), PATIENT);
+      expect(author.closes()).toBe(0);
+    } finally {
+      author.destroy();
+    }
+  });
+
+  it('is dropped when it stops reading and keeps pinging', async () => {
+    const socket = await joinedSocket('artifact-a');
+    socket.pause();
+    // 75 MB of pongs. They are no `message` event, so no rate limit counts them.
+    const payload = Buffer.alloc(125);
+    for (let batch = 0; batch < 60 && joinedConnections() > 0; batch++) {
+      for (let i = 1; i < 10_000; i++) socket.ping(payload);
+      await new Promise<void>((resolve) => socket.ping(payload, true, () => resolve()));
+    }
+    await vi.waitFor(() => expect(joinedConnections()).toBe(0), PATIENT);
+  });
+
+  it('gets everything it missed on the same connection when it falls behind and reads again', async () => {
+    const name = `artifact-${randomUUID()}`;
+    const author = openDocument(name);
+    const reader = openDocument(name);
+    try {
+      await vi.waitFor(() => expect(reader.provider.isSynced).toBe(true), PATIENT);
+      reader.raw().pause();
+      const images = author.document.getMap('images');
+      for (let i = 0; i < 4; i++) images.set(`picture-${i}`, 'x'.repeat(4 * MIB));
+      images.set('last', true);
+      await vi.waitFor(() => expect(author.provider.unsyncedChanges).toBe(0), PATIENT);
+      expect(reader.document.getMap('images').size).toBe(0);
+      reader.raw().resume();
+      await vi.waitFor(() => expect(reader.document.getMap('images').size).toBe(5), PATIENT);
+      expect(reader.closes()).toBe(0);
+    } finally {
+      author.destroy();
+      reader.destroy();
+    }
+  });
 
   it('gets no allowance for another address of the document it joined', async () => {
     for (const joined of ['artifact-a\0', 'artifact-a\0session']) {
