@@ -44,7 +44,7 @@ const { agentSessions, chatMessages, repos, workItems, workItemWorktrees } = awa
   '@main/db/schema-work-items'
 );
 const { captureTurnCheckpoint } = await import('@main/core/checkpoints/checkpoint-service');
-const { claudeConversationExists, resolveClaudeTranscriptPath } = await import(
+const { makeClaudeResumable, resolveClaudeTranscriptPath } = await import(
   '@main/core/agent-sessions/claude-conversation-store'
 );
 const { addLane, createLaneRepo, git, insertRepoAndItems, REPO_ID, removeLaneRepo } = await import(
@@ -245,7 +245,7 @@ describe('forkToNewWorktree (real DB, git, lane provisioning and Agent SDK fork)
     });
     const externalId = session.externalSessionId as string;
     expect(externalId).not.toBe(CLAUDE_SESSION_ID);
-    expect(claudeConversationExists(lane.path, externalId)).toBe(true);
+    expect(makeClaudeResumable(lane.path, externalId)).toBe(true);
     expect(resolveClaudeTranscriptPath(sourceLane, externalId)).toBeNull();
     const forked = readFileSync(
       resolveClaudeTranscriptPath(lane.path, externalId) as string,
@@ -255,7 +255,7 @@ describe('forkToNewWorktree (real DB, git, lane provisioning and Agent SDK fork)
     expect(forked).not.toContain('BRAVO-29');
     // The source chat keeps its whole conversation.
     expect(sessionRow(SESSION_ID).externalSessionId).toBe(CLAUDE_SESSION_ID);
-    expect(claudeConversationExists(sourceLane, CLAUDE_SESSION_ID)).toBe(true);
+    expect(makeClaudeResumable(sourceLane, CLAUDE_SESSION_ID)).toBe(true);
   });
 
   it('copies the thread to the turn, and gives the copied turn a checkpoint on the new lane', async () => {
@@ -298,7 +298,7 @@ describe('forkToNewWorktree (real DB, git, lane provisioning and Agent SDK fork)
     const lane = laneRow(worktreeId);
     await expectTurn1Files(lane.path);
     const externalId = sessionRow(sessionId).externalSessionId as string;
-    expect(claudeConversationExists(lane.path, externalId)).toBe(true);
+    expect(makeClaudeResumable(lane.path, externalId)).toBe(true);
   });
 
   it('refuses a turn with no checkpoint or no history point, and makes no lane', async () => {
@@ -354,7 +354,7 @@ describe('forkToNewWorktree (real DB, git, lane provisioning and Agent SDK fork)
     const session = sessionRow(sessionId);
     expect(session.cwd).toBe(lane.companionPath);
     const externalId = session.externalSessionId as string;
-    expect(claudeConversationExists(lane.companionPath as string, externalId)).toBe(true);
+    expect(makeClaudeResumable(lane.companionPath as string, externalId)).toBe(true);
     expect(resolveClaudeTranscriptPath(lane.path, externalId)).toBeNull();
     await expectTurn1Files(lane.path);
   });

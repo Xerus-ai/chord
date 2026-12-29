@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -111,6 +119,22 @@ describe('a lane reached by another spelling of its folder', () => {
     expect(resolveClaudeTranscriptPath(linked, session)).toBe(file);
   });
 
+  // An imported session, or a fork an earlier version wrote: `claude --resume` looks under its own
+  // name for the folder alone. Both names stay one file, so a `claude` run there keeps its history.
+  it('puts a conversation kept under another name where the CLI resumes it', () => {
+    const kept = keepUnder(linked);
+    expect(resolveClaudeResumeId(linked, true, session)).toBe(session);
+    const resumed = join(
+      configDir,
+      'projects',
+      lane.replace(/[^A-Za-z0-9]/g, '-'),
+      `${session}.jsonl`
+    );
+    appendFileSync(resumed, 'next turn\n');
+    expect(readFileSync(kept, 'utf8')).toBe('{}\nnext turn\n');
+    expect(resolveClaudeResumeId(linked, true, session)).toBe(session);
+  });
+
   // "No conversation" starts a fresh one, or retires the chat: not an answer to a failed read.
   it('fails on a folder it cannot read', () => {
     const loop = join(root, 'loop');
@@ -153,6 +177,8 @@ describe('a lane reached by another spelling of its folder', () => {
     removeDirSync(dirname(spelled));
     const long = keepUnder(realpathSync.native(short));
     expect(resolveClaudeTranscriptPath(short, session)).toBe(long);
+    expect(resolveClaudeResumeId(short, true, session)).toBe(session);
+    expect(resolveClaudeTranscriptPath(short, session)).toBe(spelled);
   });
 });
 

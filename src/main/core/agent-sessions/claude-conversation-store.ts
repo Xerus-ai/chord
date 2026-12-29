@@ -1,6 +1,6 @@
-import { existsSync, readdirSync, realpathSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, readdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { realPathOrNull } from '@main/core/utils/real-path';
 
 /** Encoded cwds longer than this are cut and suffixed with a hash (SDK `Rs`). */
@@ -88,15 +88,43 @@ export function resolveClaudeTranscriptPath(cwd: string, externalSessionId: stri
   return null;
 }
 
+/** `file` is where `claude --resume` run in `cwd` looks: under the CLI's own name for it alone. */
+export function isWhereClaudeResumes(cwd: string, file: string): boolean {
+  return projectDirsNamed(encodeClaudeProjectDir(cwd)).includes(dirname(file));
+}
+
+/**
+ * Makes a conversation of `cwd` found under the project directory `name` too;
+ * false when there is none. A hard link, so it stays one file: a `claude` the
+ * user runs under the other name keeps the whole conversation.
+ */
+function keepUnderName(cwd: string, externalSessionId: string, name: string): boolean {
+  const kept = resolveClaudeTranscriptPath(cwd, externalSessionId);
+  if (kept === null) return false;
+  const file = `${externalSessionId}.jsonl`;
+  if (projectDirsNamed(name).some((dir) => existsSync(join(dir, file)))) return true;
+  const dir = join(claudeConfigDir(), 'projects', name);
+  mkdirSync(dir, { recursive: true });
+  linkSync(kept, join(dir, file));
+  return true;
+}
+
 /**
  * True when `claude --resume <externalSessionId>` run in `cwd` will find a
  * conversation. The CLI persists one JSONL per session under
  * `~/.claude/projects/<encoded cwd>/` — a session id that was only reserved
  * via `--session-id` (terminal opened, nothing exchanged) has no file, and
- * resuming it dies with "No conversation found with session ID".
+ * resuming it dies with "No conversation found with session ID". One kept
+ * under another name for the folder (an import, an earlier fork) is first
+ * linked to where the CLI looks.
  */
-export function claudeConversationExists(cwd: string, externalSessionId: string): boolean {
-  return resolveClaudeTranscriptPath(cwd, externalSessionId) !== null;
+export function makeClaudeResumable(cwd: string, externalSessionId: string): boolean {
+  return keepUnderName(cwd, externalSessionId, encodeClaudeProjectDir(cwd));
+}
+
+/** As `makeClaudeResumable`, for the SDK's `forkSession({ dir: cwd })`, which uses its own name. */
+export function makeClaudeForkable(cwd: string, externalSessionId: string): boolean {
+  return keepUnderName(cwd, externalSessionId, encodeProjectPath(sdkCwd(cwd)));
 }
 
 /**
@@ -111,5 +139,5 @@ export function resolveClaudeResumeId(
   externalSessionId: string | undefined
 ): string | undefined {
   if (!isResuming || externalSessionId === undefined) return undefined;
-  return claudeConversationExists(cwd, externalSessionId) ? externalSessionId : undefined;
+  return makeClaudeResumable(cwd, externalSessionId) ? externalSessionId : undefined;
 }
