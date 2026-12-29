@@ -27,6 +27,7 @@ const { syncQueue } = await import('@main/db/schema-sync');
 const { repos, workItems } = await import('@main/db/schema-work-items');
 const { serverTraffic } = await import('@main/core/app/server-traffic');
 const { signInTestAccount } = await import('@main/core/account/_testing/test-account');
+const { chordAccountService } = await import('@main/core/account/services/chord-account-service');
 const { syncQueueService } = await import('./sync-queue-service');
 const { markWorkItemOwnedByAnotherAccount } = await import('./work-item-account-ownership');
 const { deleteWorkItem } = await import('./work-item-crud');
@@ -113,6 +114,8 @@ function insertLeftover(operation: string, status: string): void {
 
 beforeAll(async () => {
   await signInTestAccount({ username: 'traces', email: 'traces@example.com' });
+  // Whose item it is, is judged by the account the last read of the session found.
+  await chordAccountService.getSession();
   process.env.CHORD_CLOUD_API_URL = await startSyncServer();
   await db.insert(repos).values({ id: 'r-traces', alias: 'repo', path: '/tmp/chord-gone-repo' });
 });
@@ -217,6 +220,22 @@ describe('deleting an item the cloud stored without this machine knowing', () =>
   });
 });
 
+describe('deleting an item the queue holds no create for', () => {
+  it.each([
+    ['nothing at all', () => {}],
+    ['an update never sent', () => syncQueueService.enqueueUpdate(ITEM, { name: 'Renamed' })],
+  ])('deletes it in the cloud when the queue holds %s', async (_, enqueue) => {
+    cloud.add(ITEM);
+    enqueue();
+
+    await deleteWorkItem(ITEM);
+    await drain();
+
+    expect(requests).toEqual([`DELETE /work-items/${ITEM}`]);
+    expect(cloud.has(ITEM)).toBe(false);
+  });
+});
+
 describe('a create the retry put back to pending', () => {
   it('is sent by the next drain, with no backoff', async () => {
     createAnswer = 'gateway_timeout';
@@ -306,6 +325,21 @@ describe('startup with a create an older build left for a deleted item', () => {
     expect(queue()).toEqual([{ operation: 'delete', status: 'pending' }]);
     await vi.waitFor(() => expect(queue()).toEqual([]));
     expect(creates()).toEqual([]);
+    expect(cloud.has(ITEM)).toBe(false);
+  });
+
+  it.each([
+    ['create', 'HTTP 504: {"error":"gateway timeout"}'],
+    ['update', 'HTTP 409: {"error":"version conflict"}'],
+  ])('deletes it there when its %s failed with %s', async (operation, errorMessage) => {
+    db.delete(workItems).run();
+    cloud.add(ITEM);
+    insertLeftover(operation, 'failed');
+    db.update(syncQueue).set({ errorMessage }).run();
+
+    syncQueueService.initialize();
+    expect(queue()).toEqual([{ operation: 'delete', status: 'pending' }]);
+    await vi.waitFor(() => expect(queue()).toEqual([]));
     expect(cloud.has(ITEM)).toBe(false);
   });
 

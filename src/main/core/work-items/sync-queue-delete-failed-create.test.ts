@@ -223,6 +223,19 @@ describe('whether the cloud is asked to delete', () => {
     expect(queue()).toEqual([]);
   });
 
+  it('is, when a second create was queued while the first is in flight', async () => {
+    enqueueCreate(ITEM);
+    beforeCreateAnswer = async () => {
+      enqueueCreate(ITEM);
+      await deleteWorkItem(ITEM);
+    };
+    await drain(2);
+
+    expect(creates()).toHaveLength(1);
+    expect(cloud.has(ITEM)).toBe(false);
+    expect(queue()).toEqual([]);
+  });
+
   it('is not, when no drain ever tried its create', async () => {
     enqueueCreate(ITEM);
     await deleteWorkItem(ITEM);
