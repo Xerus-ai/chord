@@ -144,10 +144,14 @@ describe('a stop that lands while the agent launches', () => {
     const { agent, start } = await addChat('cancels');
     const launching = start(ACP_TEST_PROMPTS.outliveClose);
     const stopped = stopSession('cancels');
-    const waiting = start('hello');
+    const waiting = Promise.allSettled([start('hello')]);
 
     await stopSession('cancels');
-    await Promise.all([launching, stopped, waiting]);
+    await Promise.all([launching, stopped]);
+    // Said, not passed over: its sender would take the message for delivered.
+    expect(await waiting).toMatchObject([
+      { status: 'rejected', reason: { message: expect.stringContaining('stopped again') } },
+    ]);
 
     expectLaunchedAndGone(agent);
     expect(receivedPrompts(agent)).toEqual([ACP_TEST_PROMPTS.outliveClose]);

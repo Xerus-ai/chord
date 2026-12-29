@@ -147,12 +147,13 @@ export async function startSession(
     const { requests } = stop;
     await stop.ended;
     if (stop.requests > requests) {
-      log.info('session-service: stopped again before it could start', { sessionId });
-      return sessionId;
+      throw new Error('The agent was stopped again before it could start.');
     }
   }
   if (launchesInProgress.has(sessionId) && !supervisor.isDesired(sessionId)) {
-    throw new Error('The agent stopped earlier is still starting. Try again in a moment.');
+    throw new Error(
+      'The agent you stopped is still starting. If its approval window is open, answer it; otherwise restart Chord.'
+    );
   }
 
   const transport = resolveTransport(opts.providerId, opts.kind);
