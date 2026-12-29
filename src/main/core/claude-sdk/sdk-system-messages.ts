@@ -123,36 +123,20 @@ export function translateResultMessage(
   historyRef: string | undefined
 ): AgentOutputEvent[] {
   const events: AgentOutputEvent[] = [];
+  const usage = {
+    inputTokens: msg.usage.input_tokens,
+    outputTokens: msg.usage.output_tokens,
+    totalCostUsd: msg.total_cost_usd,
+  };
 
-  if (msg.subtype === 'success') {
-    events.push({
-      type: 'usage',
-      inputTokens: msg.usage.input_tokens,
-      outputTokens: msg.usage.output_tokens,
-      totalCostUsd: msg.total_cost_usd,
-    });
-    events.push({
-      type: 'turn_completed',
-      usage: {
-        inputTokens: msg.usage.input_tokens,
-        outputTokens: msg.usage.output_tokens,
-        totalCostUsd: msg.total_cost_usd,
-      },
-      ...(historyRef ? { historyRef } : {}),
-    });
-  } else {
-    const errorMessages: string[] = [];
-    if ('errors' in msg && Array.isArray(msg.errors)) {
-      errorMessages.push(...(msg.errors as string[]));
-    }
-    const detail = errorMessages.length > 0 ? errorMessages.join('; ') : msg.subtype;
-    events.push({
-      type: 'error',
-      message: `Session ended: ${detail}`,
-    });
-    // One result ends every turn, a failed or interrupted one included.
-    events.push({ type: 'turn_completed', ...(historyRef ? { historyRef } : {}) });
+  if (msg.subtype !== 'success') {
+    const detail = msg.errors.length > 0 ? msg.errors.join('; ') : msg.subtype;
+    events.push({ type: 'error', message: `Session ended: ${detail}` });
   }
+
+  // One result ends every turn, a failed or interrupted one included.
+  events.push({ type: 'usage', ...usage });
+  events.push({ type: 'turn_completed', usage, ...(historyRef ? { historyRef } : {}) });
 
   return events;
 }

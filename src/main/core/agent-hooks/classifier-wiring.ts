@@ -65,7 +65,8 @@ function createEmissionGuard() {
 
       isWaiting = waits;
       lastEmittedKey = key;
-      lastEmitTime = now;
+      // A prompt merely gone is no reason to hold back what the agent does next.
+      if (key) lastEmitTime = now;
       chunksSinceLastEmit = 0;
       return true;
     },
