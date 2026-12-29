@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { nameEscapedErrors } from './mutation/escaped-errors.mjs';
 
 /**
  * A defect that throws where no test can catch it, such as in an event listener: vitest fails the
@@ -98,4 +99,38 @@ describe('a mutant whose error escapes its test (zb8y.3)', () => {
       out.split(/\r?\n/).filter((line) => /^(killed|survived|mutation: score)/.test(line));
     expect(verdict(joined.stdout)).toEqual(verdict(whole.stdout));
   }, 420_000);
+
+  // Nobody can say what the tests would have found: counted as caught, a machine short of memory
+  // would pass any change.
+  it('is not a test process that died: that still fails the check', () => {
+    put({
+      'src/on-stop.ts':
+        "export function onStop(kill: boolean): number {\n  if (kill) process.kill(process.pid, 'SIGKILL');\n  return 1;\n}\n",
+      'src/on-stop.test.ts':
+        "import { expect, it } from 'vitest';\nimport { onStop } from './on-stop';\n\nit('goes on', () => {\n  expect(onStop(false)).toBe(1);\n});\n",
+    });
+    const r = mutation('--break', '50');
+    expect(r.status, r.stdout + r.stderr).toBe(2);
+    expect(r.stderr).toMatch(/^error src\/on-stop\.ts:2 /m);
+  }, 420_000);
+});
+
+describe('nameEscapedErrors (zb8y.3)', () => {
+  // As vitest hands them over: node's worker, the browser's page, and the pool for a dead worker.
+  it.each([
+    ['Uncaught Exception', '/app/a.test.ts', 'escaped a test in /app/a.test.ts: boom'],
+    ['Unhandled Rejection', '/app/a.test.ts', 'escaped a test in /app/a.test.ts: boom'],
+    ['Error', '/app/a.test.tsx', 'escaped a test in /app/a.test.tsx: boom'],
+    ['Unhandled Error', undefined, 'boom'],
+  ])('a %s of test file %s reads "%s"', (type, file, message) => {
+    const caught: { message: string }[] = [];
+    const state = { catchError: (error: { message: string }) => void caught.push(error) };
+    nameEscapedErrors(state);
+    state.catchError(
+      Object.assign(Object.create(null), { message: 'boom', VITEST_TEST_PATH: file }),
+      // @ts-expect-error -- the type is vitest's second argument, which this stand-in ignores.
+      type
+    );
+    expect(caught.map((error) => error.message)).toEqual([message]);
+  });
 });

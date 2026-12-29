@@ -8,9 +8,6 @@ import { join } from 'node:path';
 
 export class Refusal extends Error {}
 
-/** How shard-runner.mjs begins the message of an error no test caught; run.mjs reads it. */
-export const ESCAPED_FROM = 'escaped a test in ';
-
 // PR #58's 1,817 changed lines hold 1,276 mutants: 19 shards of 67 or 68. Shards 1 and 10, run on
 // their own in a cloud container, took 4 minutes each with the first test run and without setup, and
 // shard 19 took 5. CI runs 20 at once (ci.yml max-parallel): above 2,000 lines they run in waves.

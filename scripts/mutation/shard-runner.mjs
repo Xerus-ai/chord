@@ -9,22 +9,10 @@
 // An error thrown where no test can catch it reaches vitest's main process as an object that Stryker
 // crashes on when it prints it: it is made an Error that names the test file it escaped from.
 import { strykerPlugins as vitestPlugins } from '@stryker-mutator/vitest-runner';
-import { ESCAPED_FROM, ownerOf } from './shards.mjs';
+import { nameEscapedErrors } from './escaped-errors.mjs';
+import { ownerOf } from './shards.mjs';
 
 const vitest = vitestPlugins.find((p) => p.name === 'vitest');
-
-// What vitest calls an error that a test file left uncaught. A worker that died has another type, and
-// no test file with it.
-const ESCAPED = new Set(['Uncaught Exception', 'Unhandled Rejection']);
-
-function nameEscapedErrors(state) {
-  const catchError = state.catchError.bind(state);
-  state.catchError = (error, type) => {
-    const file = error?.VITEST_TEST_PATH;
-    if (!ESCAPED.has(type) || !file) return catchError(error, type);
-    return catchError(new Error(`${ESCAPED_FROM}${file}: ${error.message}`), type);
-  };
-}
 
 function createRunner(injector) {
   const runner = vitest.factory(injector);

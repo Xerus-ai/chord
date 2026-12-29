@@ -33,14 +33,8 @@ import {
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import {
-  ESCAPED_FROM,
-  joinShards,
-  Refusal,
-  shardCount,
-  shardFile,
-  shardRecord,
-} from './shards.mjs';
+import { ESCAPED_FROM } from './escaped-errors.mjs';
+import { joinShards, Refusal, shardCount, shardFile, shardRecord } from './shards.mjs';
 
 const ROOTS = ['src/', 'server/src/'];
 const CODE = /\.[cm]?[jt]sx?$/;
@@ -60,7 +54,7 @@ const UNMEASURED = new Set(['RuntimeError', 'CompileError', 'Ignored', 'Pending'
 const COULD_NOT_LOAD =
   /^An error occurred outside of a test run: (?!\w*Error: )[^\n]*?\.(?:test|spec)\.[cm]?[jt]sx?: /;
 
-// An error the mutant threw where no test could catch it, as shard-runner.mjs names it.
+// An error the mutant threw where no test could catch it, as escaped-errors.mjs names it.
 const ESCAPED = new RegExp(`^An error occurred outside of a test run: Error: ${ESCAPED_FROM}`);
 
 export function isSource(path) {
