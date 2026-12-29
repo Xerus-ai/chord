@@ -4,7 +4,7 @@ import { createServer, type Server, type ServerResponse } from 'node:http';
 import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { removeDirSync } from '@main/lib/remove-dir-sync';
 
@@ -21,6 +21,19 @@ const { startClaudeSDKSession } = await import('./claude-sdk-session');
 // option or SDK default put it there.
 
 const TEST_TIMEOUT_MS = 60_000;
+
+/**
+ * This process's PATH without the Windows folders. At startup claude.exe runs `tasklist | findstr` in
+ * the session's folder to find open editors. The listing took 76 s on a busy laptop, outlives
+ * claude.exe, and Windows deletes no folder a process sits in. No setting turns it off; not found, it
+ * ends at once.
+ */
+function pathWithoutTasklist(): Record<string, string> {
+  // Windows spells it `Path`; a second spelling beside it would leave which one counts to chance.
+  const key = Object.keys(process.env).find((name) => name.toUpperCase() === 'PATH') ?? 'PATH';
+  const folders = (process.env[key] ?? '').split(delimiter);
+  return { [key]: folders.filter((dir) => !/^[a-z]:\\windows(\\|$)/i.test(dir)).join(delimiter) };
+}
 
 interface MessagesRequest {
   system?: { text: string }[];
@@ -82,6 +95,7 @@ describe('the system prompt of a Claude chat session', () => {
     });
     await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
     env = {
+      ...pathWithoutTasklist(),
       ANTHROPIC_BASE_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
       ANTHROPIC_API_KEY: 'test-key',
       CLAUDE_CONFIG_DIR: join(root, 'config'),
