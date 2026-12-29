@@ -59,6 +59,32 @@ describe('a collab client that is behind on reading', () => {
     expect(most).toBeLessThan(80 * MIB);
   });
 
+  it('does not keep the network chunk that each of its pings arrived in', async () => {
+    const name = `artifact-${randomUUID()}`;
+    const author = openDocument(name);
+    try {
+      await vi.waitFor(() => expect(author.provider.isSynced).toBe(true), PATIENT);
+      author.document.getMap('images').set('picture', 'x'.repeat(12 * MIB));
+      await vi.waitFor(() => expect(author.provider.unsyncedChanges).toBe(0), PATIENT);
+      const socket = await joinedSocket(name);
+      socket.pause();
+      // Fills the kernel's buffers, so that every answer after it waits in the server.
+      socket.send(syncRequestFrame(name));
+      const before = heldMemory().arrayBuffers;
+      // One byte to answer in each 64 KB that arrives; a pong gets no answer.
+      const padding = Buffer.alloc(125);
+      for (let i = 0; i < 1000; i++) {
+        socket.ping('x');
+        for (let j = 1; j < 500; j++) socket.pong(padding);
+        await new Promise<void>((resolve) => socket.pong(padding, true, () => resolve()));
+      }
+      expect(joinedConnections()).toBe(2);
+      expect(heldMemory().arrayBuffers - before).toBeLessThan(25 * MIB);
+    } finally {
+      author.destroy();
+    }
+  });
+
   it('gets its pings answered while it reads, however many it sends', async () => {
     const socket = await joinedSocket('artifact-a');
     let pongs = 0;

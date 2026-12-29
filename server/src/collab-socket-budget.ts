@@ -8,8 +8,8 @@ import { createWsRateLimiter } from './middleware/rate-limit.js';
 // A client with more unsynced content than this cannot sync it.
 export const MAX_FRAME_BYTES = 20 * 1024 * 1024;
 
-// What may wait for a client to read it, besides the largest message: that one
-// is a whole document, of any size, which a slow connection takes a while to read.
+// What may wait for a client to read it, on top of the largest message sent to it
+// so far: a whole document, of any size, takes a slow connection a while to read.
 const MAX_UNREAD_BYTES = 2 * MAX_FRAME_BYTES;
 // What a waiting message costs on top of its bytes, about: an empty one is not free.
 const WAITING_MESSAGE_BYTES = 512;
@@ -112,7 +112,8 @@ export class CollabSocketBudget {
 
   /** Answers a ping, which no rate limit counts, under the same limit. */
   pong(payload: Uint8Array): void {
-    if (this.queues(payload)) this.ws.pong(payload, false, this.messageTaken);
+    // Copied: `ws` hands over a view that keeps the whole network chunk it arrived in.
+    if (this.queues(payload)) this.ws.pong(new Uint8Array(payload), false, this.messageTaken);
   }
 
   signedIn(documentName: string): void {
