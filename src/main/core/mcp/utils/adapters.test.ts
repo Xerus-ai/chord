@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ServerMap } from '@shared/mcp/types';
-import { adaptForward, adaptReverse } from './adapters';
+import { adaptForward, adaptReverse, entryTransport } from './adapters';
 
 describe('adaptForward (canonical → agent)', () => {
   const stdioServer = { command: 'npx', args: ['-y', 'foo'] };
@@ -97,6 +97,73 @@ describe('adaptForward (canonical → agent)', () => {
       const result = adaptForward('copilot', { s1: server });
       expect(result.s1).toHaveProperty('tools', ['read']);
     });
+  });
+});
+
+describe('SSE servers', () => {
+  const headers = { 'X-Key': 'abc' };
+  const sse = { type: 'sse', url: 'https://example.com/sse', headers };
+
+  it.each([
+    ['passthrough', sse],
+    ['gemini', { url: sse.url, headers }],
+    ['cursor', sse],
+    ['copilot', { ...sse, tools: ['*'] }],
+  ] as const)('%s states SSE in its own form and reads it back', (adapter, entry) => {
+    expect(adaptForward(adapter, { s1: sse }).s1).toEqual(entry);
+    expect(adaptReverse(adapter, { s1: entry }).s1).toEqual(sse);
+  });
+
+  it('gemini keeps the env and adds no headers of its own', () => {
+    const { type, url } = sse;
+    const env = { KEY: 'k' };
+    expect(adaptForward('gemini', { s1: { type, url, env } }).s1).toEqual({ url, env });
+  });
+
+  it('gemini reads a url with a stated type, or a command, as what it says', () => {
+    const http = { type: 'http', url: sse.url };
+    const local = { command: 'npx', url: sse.url };
+    expect(adaptReverse('gemini', { http, local })).toEqual({ http, local });
+  });
+
+  it('gemini leaves a stdio type and a websocket entry alone', () => {
+    const local = { type: 'stdio', command: 'npx' };
+    const ws = { tcp: 'ws://example.com' };
+    expect(adaptForward('gemini', { local })).toEqual({ local });
+    expect(adaptReverse('gemini', { ws })).toEqual({ ws });
+  });
+
+  const { url } = sse;
+  it.each([
+    ['claude', 'passthrough', { type: 'sse', url }, { transport: 'sse', stated: true }],
+    ['claude', 'passthrough', { type: 'http', url }, { transport: 'http', stated: true }],
+    [
+      'claude',
+      'passthrough',
+      { type: 'streamable-http', url },
+      { transport: 'http', stated: true },
+    ],
+    ['claude', 'passthrough', { url }, { transport: 'http', stated: false }],
+    ['cursor', 'cursor', { url }, { transport: 'http', stated: false }],
+    ['opencode', 'opencode', { type: 'remote', url }, { transport: 'http', stated: false }],
+    ['gemini', 'gemini', { httpUrl: url }, { transport: 'http', stated: true }],
+    ['gemini', 'gemini', { url }, { transport: 'sse', stated: false }],
+    ['qwen', 'gemini', { url }, { transport: 'sse', stated: true }],
+  ] as const)('entryTransport of a %s (%s) entry %o is %o', (agentId, adapter, entry, expected) => {
+    expect(entryTransport({ agentId, adapter }, entry)).toEqual(expected);
+  });
+
+  it('opencode writes a remote server, which has no transport of its own', () => {
+    expect(adaptForward('opencode', { s1: sse }).s1).toEqual({
+      type: 'remote',
+      url: sse.url,
+      headers: { ...headers, Accept: 'application/json, text/event-stream' },
+      enabled: true,
+    });
+  });
+
+  it('codex holds none', () => {
+    expect(adaptForward('codex', { s1: sse })).toEqual({});
   });
 });
 

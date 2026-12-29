@@ -9,7 +9,7 @@ import type {
 } from '@shared/mcp/types';
 import { isReservedMcpServerName } from '@main/core/agent-artifact-tools/chord-server-name';
 import { log } from '@main/lib/logger';
-import { adaptForward, adaptReverse } from '../utils/adapters';
+import { adaptForward, adaptReverse, entryTransport } from '../utils/adapters';
 import { loadCatalog } from '../utils/catalog';
 import { readServers, updateServers } from '../utils/config-io';
 import { getAgentMcpMeta, getAllMcpAgentIds } from '../utils/config-paths';
@@ -19,6 +19,7 @@ import {
   rawEntryToMcpFields,
   rawToMcpServer,
 } from '../utils/conversion';
+import { createTransportPicker, type AgentServers } from '../utils/saved-transport';
 
 /** Some agents' configs could not be updated; `errors` holds each one's own error. */
 export class McpUpdateError extends AggregateError {
@@ -38,6 +39,15 @@ export class McpService {
 
   private _writeLock = Promise.resolve();
 
+  /** Per agent, the servers its file held when it could last be read. */
+  private readonly lastRead = new Map<string, ServerMap>();
+
+  /**
+   * Per server name, what a save that failed for an agent it was meant for started from. That save
+   * changed the other files, so only this still tells its retry what the server was.
+   */
+  private readonly unfinished = new Map<string, AgentServers[]>();
+
   private async withWriteLock<T>(fn: () => Promise<T>): Promise<T> {
     const prev = this._writeLock;
     let resolve: () => void;
@@ -54,21 +64,11 @@ export class McpService {
 
   async loadAll(): Promise<McpLoadAllResponse> {
     return this.withWriteLock(async () => {
-      const agentIds = getAllMcpAgentIds();
       const serversByName = new Map<string, { server: McpServer; providers: Set<string> }>();
 
-      for (const agentId of agentIds) {
-        const meta = getAgentMcpMeta(agentId, this.homeDir);
-        if (!meta) continue;
-
-        let rawServers: ServerMap;
-        try {
-          rawServers = await readServers(meta);
-        } catch (err) {
-          log.warn(`Failed to read MCP config for ${agentId}:`, err);
-          continue;
-        }
-
+      for (const { meta, servers: rawServers } of await this.readEachAgent()) {
+        if (!rawServers) continue;
+        const { agentId } = meta;
         const canonical = adaptReverse(meta.adapter, rawServers);
 
         for (const [name, raw] of Object.entries(canonical)) {
@@ -120,14 +120,24 @@ export class McpService {
         `"${server.name}" is reserved for Chord's built-in artifact tools. Choose another name.`
       );
     }
-    return this.withWriteLock(() => {
+    return this.withWriteLock(async () => {
       const selectedProviders = new Set(server.providers);
       const raw = mcpServerToRaw(server);
+      const agents = await this.agentsBeforeSave(server.name);
+      const transportFor =
+        server.transport === 'http' ? createTransportPicker(server, agents) : null;
+      this.unfinished.delete(server.name);
+      const onFailure = (failed: string[]) => {
+        if (failed.some((agentId) => selectedProviders.has(agentId))) {
+          this.unfinished.set(server.name, agents);
+        }
+      };
       return this.updateEachAgent((meta, servers) => {
         if (!selectedProviders.has(meta.agentId)) {
           return deselected.includes(meta.agentId) ? removeEntry(servers, server.name) : null;
         }
-        const adaptedEntry = adaptForward(meta.adapter, { [server.name]: raw })[server.name];
+        const wanted = transportFor ? { ...raw, type: transportFor(meta, servers) } : raw;
+        const adaptedEntry = adaptForward(meta.adapter, { [server.name]: wanted })[server.name];
         if (!adaptedEntry) {
           // Chord cannot write this server for the agent. That is fine only when the agent's own
           // entry already agrees with it; otherwise the save reports the agent.
@@ -140,30 +150,63 @@ export class McpService {
         const storedTransport = storedServer(meta, servers, server.name)?.transport;
         const entry = storedTransport
           ? keepUnmodelledFields(
-              servers[server.name],
+              storedForTransport(meta, servers[server.name], wanted.type),
               adaptedEntry,
               storedTransport === server.transport
             )
           : adaptedEntry;
         return { ...servers, [server.name]: entry };
-      });
+      }, onFailure);
     });
   }
 
   async removeServer(serverName: string): Promise<void> {
-    return this.withWriteLock(() =>
-      this.updateEachAgent((_meta, servers) => removeEntry(servers, serverName))
+    return this.withWriteLock(() => {
+      this.unfinished.delete(serverName);
+      return this.updateEachAgent((_meta, servers) => removeEntry(servers, serverName));
+    });
+  }
+
+  /** Every agent with its servers from before the save of that name, or before the one it retries. */
+  private async agentsBeforeSave(name: string): Promise<AgentServers[]> {
+    const before = new Map(
+      this.unfinished.get(name)?.map(({ meta, servers }) => [meta.agentId, servers])
     );
+    return (await this.readEachAgent()).map(({ meta, servers }) => ({
+      meta,
+      servers: before.get(meta.agentId) ?? servers ?? this.lastRead.get(meta.agentId) ?? null,
+      readable: servers !== null,
+    }));
+  }
+
+  /** Every agent's servers; `null`, and a log line, for a config that cannot be read. */
+  private async readEachAgent(): Promise<{ meta: AgentMcpMeta; servers: ServerMap | null }[]> {
+    const agents: { meta: AgentMcpMeta; servers: ServerMap | null }[] = [];
+    for (const agentId of getAllMcpAgentIds()) {
+      const meta = getAgentMcpMeta(agentId, this.homeDir);
+      if (!meta) continue;
+      try {
+        const servers = await readServers(meta);
+        this.lastRead.set(agentId, servers);
+        agents.push({ meta, servers });
+      } catch (err) {
+        log.warn(`Failed to read MCP config for ${agentId}:`, err);
+        agents.push({ meta, servers: null });
+      }
+    }
+    return agents;
   }
 
   /**
    * Apply a change to every agent's config. An agent whose file cannot be read, parsed or
    * written is reported with the reason; the others are still updated. The rejection is an
-   * McpUpdateError, which names the agents that were.
+   * McpUpdateError, which names the agents that were; `onFailure` gets the failed agents' ids first.
    */
   private async updateEachAgent(
-    change: (meta: AgentMcpMeta, servers: ServerMap) => ServerMap | null
+    change: (meta: AgentMcpMeta, servers: ServerMap) => ServerMap | null,
+    onFailure?: (agentIds: string[]) => void
   ): Promise<void> {
+    const failed: string[] = [];
     const errors: Error[] = [];
     const failures: string[] = [];
     const updated: string[] = [];
@@ -181,11 +224,13 @@ export class McpService {
       } catch (err: unknown) {
         log.error(`Failed to update MCP config for ${agentId}:`, err);
         const error = err instanceof Error ? err : new Error(String(err));
+        failed.push(agentId);
         errors.push(error);
         failures.push(`${agentId}: ${error.message}`);
       }
     }
     if (errors.length) {
+      onFailure?.(failed);
       throw new McpUpdateError(
         errors,
         `Failed to update MCP config for ${failures.join('; ')}`,
@@ -200,6 +245,17 @@ function storedServer(meta: AgentMcpMeta, servers: ServerMap, name: string): Mcp
   if (!Object.hasOwn(servers, name)) return undefined;
   const canonical = adaptReverse(meta.adapter, { [name]: servers[name] })[name];
   return rawToMcpServer(name, canonical, new Set());
+}
+
+/** The stored entry, without a `type` that states another transport than the one being written. */
+function storedForTransport(
+  meta: AgentMcpMeta,
+  stored: RawServerEntry,
+  wanted: unknown
+): RawServerEntry {
+  if (wanted === undefined || entryTransport(meta, stored).transport === wanted) return stored;
+  const { type: _type, ...rest } = stored;
+  return rest;
 }
 
 /**
