@@ -28,6 +28,7 @@ const { repos, workItems } = await import('@main/db/schema-work-items');
 const { serverTraffic } = await import('@main/core/app/server-traffic');
 const { signInTestAccount } = await import('@main/core/account/_testing/test-account');
 const { syncQueueService } = await import('./sync-queue-service');
+const { markWorkItemOwnedByAnotherAccount } = await import('./work-item-account-ownership');
 const { deleteWorkItem } = await import('./work-item-crud');
 
 const ITEM = '88888888-8888-4888-8888-888888888888';
@@ -255,6 +256,41 @@ describe("deleting another account's item", () => {
     expect(queue()).toEqual([]);
     await drain();
     expect(cloud.has(ITEM)).toBe(true);
+  });
+});
+
+/**
+ * Deletes the item and runs `change` once the delete has read the row and
+ * before it removes it, as a drain does while the checkouts are taken down.
+ */
+async function deleteWhile(change: () => void): Promise<void> {
+  const deletion = deleteWorkItem(ITEM);
+  await Promise.resolve();
+  await Promise.resolve();
+  change();
+  expect(db.select().from(workItems).all()).toHaveLength(1);
+  await deletion;
+}
+
+describe('an item whose create is answered while it is being deleted', () => {
+  it('is deleted in the cloud when the create was delivered and a stale listing queued another', async () => {
+    cloud.add(ITEM);
+    await deleteWhile(() => {
+      db.update(workItems).set({ cloudId: ITEM, syncedAt: 1 }).run();
+      enqueueCreate();
+    });
+
+    expect(queue()).toEqual([{ operation: 'delete', status: 'pending' }]);
+    await drain();
+    expect(cloud.has(ITEM)).toBe(false);
+  });
+
+  it("sends nothing when the answer was that it is another account's", async () => {
+    await deleteWhile(() => markWorkItemOwnedByAnotherAccount(ITEM));
+
+    expect(queue()).toEqual([]);
+    await drain();
+    expect(requests).toEqual([]);
   });
 });
 

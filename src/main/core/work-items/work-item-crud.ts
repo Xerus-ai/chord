@@ -385,7 +385,9 @@ export async function deleteWorkItem(id: string): Promise<Result<void, DeleteWor
     }
   }
 
-  await db.delete(workItems).where(eq(workItems.id, id));
-  syncQueueService.enqueueDelete(id, row);
+  // The row as it goes: a create can be answered while the checkouts are removed.
+  // An overlapping delete leaves none, and the first read stands in.
+  const [deleted] = await db.delete(workItems).where(eq(workItems.id, id)).returning();
+  syncQueueService.enqueueDelete(id, deleted ?? row);
   return ok();
 }
