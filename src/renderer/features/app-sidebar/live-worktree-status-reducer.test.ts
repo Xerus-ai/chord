@@ -251,6 +251,14 @@ describe('applySnapshot', () => {
     expect(after.streamingSessionIds.size).toBe(0);
   });
 
+  it('shows a stopped PTY chat as running again once a new process took over', () => {
+    let state = applyAgentEvent(initial, notification(S1));
+    state = applyAgentEvent(state, stop(S1));
+    state = applySnapshot(state, snapshot(), UNTOUCHED);
+    state = applySnapshot(state, snapshot({ running: [S1] }), UNTOUCHED);
+    expect(state.streamingSessionIds).toEqual(new Set(['s1']));
+  });
+
   it('keeps a working terminal agent while its process lives and ends it after', () => {
     const state = applyAgentEvent(initial, notification(S1));
     const alive = applySnapshot(state, snapshot({ liveTerminalIds: ['s1'] }), UNTOUCHED);

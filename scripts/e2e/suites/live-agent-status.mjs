@@ -40,7 +40,9 @@ await assertServerHealthy();
 const { scratch, root } = createScratchRepo('chord-live-status-');
 const account = await launchAccount({ seedProfile: SEED_PROFILE, label: 'live-agent-status' });
 const { page } = account.instance;
-const workingDots = () => page.getByRole('tab').locator('.bg-status-ok').count();
+/** The chat's own tab in the centre strip, the only one that ends a session. */
+const chatTab = page.locator('[role="tab"]:has([aria-label^="End session"])');
+const workingDots = () => chatTab.locator('.bg-status-ok').count();
 let workItem = null;
 try {
   const { repo } = await account.call('repos.create', { path: root, alias: 'live-agent-status' });
@@ -67,7 +69,7 @@ try {
   await page.screenshot({ path: shot('settings') });
 
   await page.getByRole('button', { name: 'Back to app' }).click();
-  await page.getByRole('tab').first().waitFor({ timeout: 15_000 });
+  await chatTab.waitFor({ timeout: 15_000 });
   await page.waitForTimeout(1000);
   const dots = await workingDots();
   await page.screenshot({ path: shot('returned') });
