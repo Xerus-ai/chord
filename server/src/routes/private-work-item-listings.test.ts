@@ -172,6 +172,32 @@ describe('work items in the org-wide listings (real DB)', () => {
     expect(listingsNaming(await listings(teammate.id, orgId), item)).toEqual([]);
   });
 
+  // The pulse of an org is read by all of it, so an item of the caller's
+  // other org must stay out even though the caller can open it.
+  it('keeps the items of another org of the caller out of activity-context', async () => {
+    const { author, teammate, orgId } = await setup();
+    const otherOrgId = await f.makeTeam(author.id, [teammate.id]);
+    const item = await makeItem(author.id, otherOrgId, 'team');
+
+    const { context } = await listings(teammate.id, orgId);
+    const other = await listings(teammate.id, otherOrgId);
+
+    expect(context.text).not.toContain(item.id);
+    expect(other.context.text).toContain(item.name);
+  });
+
+  it("leaves the caller's own items out of shared-with-me", async () => {
+    const { author, teammate, orgId } = await setup();
+    const own = await makeItem(author.id, orgId, 'team');
+    const theirs = await makeItem(teammate.id, orgId, 'team');
+
+    const { body } = await f.as(author.id).get('/work-items/shared-with-me');
+
+    const ids = body.map((row: { id: string }) => row.id);
+    expect(ids).toContain(theirs.id);
+    expect(ids).not.toContain(own.id);
+  });
+
   // Clients keep the first row of each user, so a hidden item must not take
   // the place of the one the caller may see.
   it('lists the item a person may see before a hidden one they were in more recently', async () => {

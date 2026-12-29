@@ -59,21 +59,32 @@ presenceRouter.get('/online-users', async (req, res) => {
 
 presenceRouter.get('/summary/by-work-item', async (req, res) => {
   const { user } = req as AuthenticatedRequest;
-  const hasWorkItem = sql`${presence.work_item_id} is not null`;
 
-  const result = await db
+  // The items first, then their presence rows by id: joined in one query,
+  // Postgres expects most items to match and reads the presence of every org.
+  const items = await db
+    .select({ id: workItems.id, name: workItems.name })
+    .from(workItems)
+    .where(DEV_MODE ? undefined : workItemReachableBy(user.userId));
+  const nameById = new Map(items.map((item) => [item.id, item.name]));
+
+  const counts = await db
     .select({
       work_item_id: presence.work_item_id,
-      work_item_name: workItems.name,
       online_count: sql<number>`count(*) filter (where ${presence.status} = 'online')`,
       total_count: sql<number>`count(*)`,
     })
     .from(presence)
-    .innerJoin(workItems, eq(presence.work_item_id, workItems.id))
-    .where(DEV_MODE ? hasWorkItem : and(hasWorkItem, workItemReachableBy(user.userId)))
-    .groupBy(presence.work_item_id, workItems.name);
+    .where(inArray(presence.work_item_id, [...nameById.keys()]))
+    .groupBy(presence.work_item_id);
 
-  res.json(result);
+  res.json(
+    counts.map(({ work_item_id, ...count }) => ({
+      work_item_id,
+      work_item_name: nameById.get(work_item_id!),
+      ...count,
+    }))
+  );
 });
 
 presenceRouter.get('/:work_item_id', requireWorkItemRole('view'), async (req, res) => {
