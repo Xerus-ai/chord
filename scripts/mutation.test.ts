@@ -123,6 +123,19 @@ describe('test:mutation ranges (2dgv.115)', () => {
     expect(r.stdout.trim().split(/\r?\n/)).toEqual(['src/a.ts:2-2']);
   });
 
+  // Wrapping a block moves all of it to the right: only what was edited in it needs a test.
+  it('leaves out lines that were only indented, and keeps the one edited among them', () => {
+    const dir = repo({ 'src/a.ts': lines(5) });
+    const moved = lines(5).replace(/^(?=.)/gm, '  ');
+    put(dir, { 'src/a.ts': moved });
+    const none = run(dir, '--changed', 'HEAD', '--break', '50');
+    expect(none.status, none.stdout + none.stderr).toBe(0);
+    expect(none.stdout).toContain('nothing to mutate');
+    put(dir, { 'src/a.ts': moved.replace('v3 = 3', 'v3 = 30') });
+    const r = run(dir, '--changed', 'HEAD', '--break', '50', '--list');
+    expect(r.stdout.trim().split(/\r?\n/)).toEqual(['src/a.ts:3-3']);
+  });
+
   it('exits 0 with nothing to mutate when no source line changed, without running Stryker', () => {
     const dir = repo({ 'src/a.ts': lines(2), 'src/a.test.ts': lines(2) });
     put(dir, { 'src/a.test.ts': lines(3) });

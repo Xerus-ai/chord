@@ -9,7 +9,8 @@
 //
 // The changed lines of non-test source under src/ and server/src (`git diff -U0` of the working
 // tree against the fork point of HEAD and <base>, `git merge-base`, so commits the base gained
-// after the branch are never the change; plus untracked files whole) go to Stryker as `--mutate file:a-b`
+// after the branch are never the change, nor is a line that differs only in white space; plus
+// untracked files whole) go to Stryker as `--mutate file:a-b`
 // ranges, run through stryker.config.mjs. Every surviving mutant is printed and written to
 // survivors.txt beside the JSON report; the run exits 1 when the score on those lines (killed, timed
 // out or stopping a test file from loading, over those plus survived and not covered) is below --break. No changed source line:
@@ -74,6 +75,8 @@ export function changedRanges(cwd, base) {
     '--no-color',
     '--no-renames',
     '--no-ext-diff',
+    // Code a change only moved to the right is not its own to test (devstation-zb8y.4).
+    '--ignore-all-space',
     // Fixed prefixes: diff.mnemonicPrefix or diff.noprefix would otherwise drop every hunk.
     '--src-prefix=a/',
     '--dst-prefix=b/',
