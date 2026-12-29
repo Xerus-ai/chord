@@ -80,6 +80,11 @@ export function purgeOperationsOwnedByAnotherAccount(currentUserId: string): num
   return Number(result.changes);
 }
 
+/** Drops everything queued for a work item, its child entities included. */
+export function dropWorkItemOperations(tx: Pick<typeof db, 'run'>, workItemId: string): void {
+  tx.run(sql`DELETE FROM ${syncQueue} WHERE (${QUEUE_ROW_WORK_ITEM_ID_SQL}) = ${workItemId}`);
+}
+
 /** Marks a row as another account's and drops everything queued for it. */
 export function markWorkItemOwnedByAnotherAccount(workItemId: string): void {
   db.transaction((tx) => {
@@ -87,6 +92,6 @@ export function markWorkItemOwnedByAnotherAccount(workItemId: string): void {
       .set({ ownerAccountId: OWNED_BY_ANOTHER_ACCOUNT })
       .where(eq(workItems.id, workItemId))
       .run();
-    tx.run(sql`DELETE FROM ${syncQueue} WHERE (${QUEUE_ROW_WORK_ITEM_ID_SQL}) = ${workItemId}`);
+    dropWorkItemOperations(tx, workItemId);
   });
 }

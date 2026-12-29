@@ -3,7 +3,11 @@ import { db } from '@main/db/client';
 import { syncQueue, type SyncQueueRow } from '@main/db/schema-sync';
 import { log } from '@main/lib/logger';
 import type { SendResult } from './cloud-work-items-client';
-import { WORK_ITEM_CHILD_ENTITIES, type SyncEntityType } from './sync-queue-entities';
+import {
+  ATTEMPTED_NO_BACKOFF,
+  WORK_ITEM_CHILD_ENTITIES,
+  type SyncEntityType,
+} from './sync-queue-entities';
 import { NonRetryableSyncError } from './sync-queue-send';
 import { purgeChildOperations } from './sync-queue-writes';
 
@@ -57,8 +61,8 @@ export async function processSyncRow(
   } catch (error) {
     // A row that can never succeed — an unsupported operation, or a payload
     // this client serialized wrong so JSON.parse throws — must fail-out,
-    // bounded and surfaced, NOT revert to pending. A bare revert leaves
-    // lastAttemptedAt NULL, so the row stays first-eligible and re-throws
+    // bounded and surfaced, NOT revert to pending. A revert adds
+    // no backoff, so the row stays first-eligible and re-throws
     // every cycle, wedging the whole queue behind it (head-of-line block).
     if (error instanceof NonRetryableSyncError || error instanceof SyntaxError) {
       db.update(syncQueue)
@@ -82,8 +86,12 @@ export async function processSyncRow(
 
     // Transient network/timeout failure, or the version gate closed between the
     // claim and the send (cloudFetch refuses before any request): revert without
-    // consuming a retry and stop the cycle so the batch is retried later.
-    db.update(syncQueue).set({ status: 'pending' }).where(eq(syncQueue.id, row.id)).run();
+    // consuming a retry and stop the cycle so the batch is retried later. The
+    // server may have acted on a request whose answer was lost.
+    db.update(syncQueue)
+      .set({ status: 'pending', lastAttemptedAt: row.lastAttemptedAt ?? ATTEMPTED_NO_BACKOFF })
+      .where(eq(syncQueue.id, row.id))
+      .run();
     log.warn('[sync-queue] transient send failure, deferring batch', {
       id: row.id,
       operation: row.operation,

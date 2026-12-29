@@ -24,10 +24,11 @@ import {
   type CloudWorkItemPatchBody,
 } from './cloud-work-items-client';
 import { drainEligibleRows } from './sync-queue-drain';
+import { ATTEMPTED_NO_BACKOFF, REVIVED } from './sync-queue-entities';
 import {
   assertNoFailedWritesOfDeletedWorkItems,
   collapseDuplicateFailedCreates,
-  dropWritesOfDeletedWorkItems,
+  replaceWritesOfDeletedWorkItems,
   reviveCreatesFailedOnConflict,
 } from './sync-queue-failed-rows';
 import { syncQueueHealth } from './sync-queue-health';
@@ -43,6 +44,7 @@ import {
   queueArtifactCommentImport,
 } from './sync-queue-writes';
 import {
+  dropWorkItemOperations,
   purgeOperationsOwnedByAnotherAccount,
   readWorkItemCloudIdentity,
 } from './work-item-account-ownership';
@@ -88,9 +90,9 @@ export class SyncQueueService implements IInitializable, IDisposable {
       void this.owed.runOwed();
     });
     this.resetInterruptedOperations();
-    const dropped = dropWritesOfDeletedWorkItems();
-    if (dropped > 0) {
-      log.info('[sync-queue] dropped queued writes of deleted work items', { removed: dropped });
+    const replaced = replaceWritesOfDeletedWorkItems();
+    if (replaced > 0) {
+      log.info('[sync-queue] replaced queued writes of deleted work items', { items: replaced });
     }
     const collapsed = collapseDuplicateFailedCreates();
     if (collapsed > 0) {
@@ -238,13 +240,15 @@ export class SyncQueueService implements IInitializable, IDisposable {
   /**
    * `item` is the local row as it was removed; by default it is read, for a
    * row that still exists. Another account's item is never deleted in the
-   * cloud from here.
+   * cloud from here; what was queued for it goes, since the purge finds a
+   * row's owner through the work item that is now gone.
    */
   enqueueDelete(id: string, item = readWorkItemCloudIdentity(id)): void {
     if (
       item &&
       isOwnedByAnotherAccount(item.ownerAccountId, chordAccountService.getCachedUserId())
     ) {
+      dropWorkItemOperations(db, id);
       log.info('[sync-queue] delete not queued: work item belongs to another account', { id });
       return;
     }
@@ -291,22 +295,19 @@ export class SyncQueueService implements IInitializable, IDisposable {
     const failed = this.getFailedOperations();
     if (failed.length === 0) return 0;
     assertNoFailedWritesOfDeletedWorkItems();
-    db.update(syncQueue)
-      .set({
-        status: 'pending',
-        retryCount: 0,
-        errorMessage: null,
-        lastAttemptedAt: null,
-        firstOrphanedAt: null,
-      })
-      .where(eq(syncQueue.status, 'failed'))
-      .run();
+    db.update(syncQueue).set(REVIVED).where(eq(syncQueue.status, 'failed')).run();
     this.scheduleProcessing();
     return failed.length;
   }
 
   private resetInterruptedOperations(): void {
-    db.update(syncQueue).set({ status: 'pending' }).where(eq(syncQueue.status, 'processing')).run();
+    db.update(syncQueue)
+      .set({
+        status: 'pending',
+        lastAttemptedAt: sql`coalesce(${syncQueue.lastAttemptedAt}, ${ATTEMPTED_NO_BACKOFF})`,
+      })
+      .where(eq(syncQueue.status, 'processing'))
+      .run();
   }
 
   private scheduleProcessing(): void {

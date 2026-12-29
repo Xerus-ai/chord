@@ -2,6 +2,7 @@ import { and, eq, inArray, like, notExists, sql } from 'drizzle-orm';
 import { db } from '@main/db/client';
 import { syncQueue } from '@main/db/schema-sync';
 import { workItems } from '@main/db/schema-work-items';
+import { REVIVED } from './sync-queue-entities';
 import { QUEUE_ROW_WORK_ITEM_ID_SQL } from './work-item-account-ownership';
 
 /**
@@ -17,18 +18,38 @@ const WRITES_OF_DELETED_WORK_ITEMS = and(
 );
 
 /**
- * Drops the creates and updates builds before devstation-tv8n.28 left queued
- * for deleted work items: sent, a create brings its item back in the cloud.
- * Runs at startup, idempotent.
+ * Replaces the creates and updates builds before devstation-tv8n.28 left
+ * queued for deleted work items: sent, a create brings its item back in the
+ * cloud. "Retry all" in such a build may already have done that, so each item
+ * keeps, or gets, a delete. Runs at startup, idempotent; returns the items.
  */
-export function dropWritesOfDeletedWorkItems(): number {
-  return Number(db.delete(syncQueue).where(WRITES_OF_DELETED_WORK_ITEMS).run().changes);
+export function replaceWritesOfDeletedWorkItems(): number {
+  return db.transaction((tx) => {
+    const removed = tx
+      .delete(syncQueue)
+      .where(WRITES_OF_DELETED_WORK_ITEMS)
+      .returning({ workItemId: syncQueue.entityId })
+      .all();
+    const workItemIds = new Set(removed.map((row) => row.workItemId));
+    for (const entityId of workItemIds) {
+      const queued = tx
+        .select({ id: syncQueue.id })
+        .from(syncQueue)
+        .where(and(eq(syncQueue.entityType, 'work_item'), eq(syncQueue.entityId, entityId)))
+        .get();
+      if (queued) continue;
+      tx.insert(syncQueue)
+        .values({ entityType: 'work_item', operation: 'delete', entityId, payload: '{}' })
+        .run();
+    }
+    return workItemIds.size;
+  });
 }
 
 /**
  * Throws when a failed row would re-create or patch a deleted work item.
  * Deleting an item drops its rows, nothing queues one afterwards and startup
- * drops older builds' leftovers, so a row found here is a defect in one of those.
+ * replaces older builds' leftovers, so a row found here is a defect in one of those.
  */
 export function assertNoFailedWritesOfDeletedWorkItems(): void {
   const orphans = db
@@ -94,13 +115,7 @@ export function reviveCreatesFailedOnConflict(): number {
 
     const result = tx
       .update(syncQueue)
-      .set({
-        status: 'pending',
-        retryCount: 0,
-        errorMessage: null,
-        lastAttemptedAt: null,
-        firstOrphanedAt: null,
-      })
+      .set(REVIVED)
       .where(and(eq(syncQueue.status, 'failed'), inArray(QUEUE_ROW_WORK_ITEM_ID_SQL, conflicted)))
       .run();
     return Number(result.changes);

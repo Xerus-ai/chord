@@ -5,6 +5,7 @@ import { syncQueue, type SyncQueueRow } from '@main/db/schema-sync';
 import { log } from '@main/lib/logger';
 import {
   mergeQueuePayloads,
+  REVIVED,
   WORK_ITEM_CHILD_ENTITIES,
   type SyncEntityType,
   type SyncPayloadByEntity,
@@ -127,14 +128,7 @@ export function mergeOrInsertQueueRow<E extends SyncEntityType>(
           payload
         );
         tx.update(syncQueue)
-          .set({
-            payload: JSON.stringify(merged),
-            status: 'pending',
-            retryCount: 0,
-            errorMessage: null,
-            lastAttemptedAt: null,
-            firstOrphanedAt: null,
-          })
+          .set({ ...REVIVED, payload: JSON.stringify(merged) })
           .where(eq(syncQueue.id, failedRow.id))
           .run();
         return;
@@ -147,7 +141,7 @@ export function mergeOrInsertQueueRow<E extends SyncEntityType>(
   });
 }
 
-/** A create no drain has attempted: the cloud cannot have the item from it. */
+/** A create no drain has claimed: the cloud cannot have the item from it. */
 function isUntriedCreate(row: SyncQueueRow): boolean {
   return (
     row.operation === 'create' &&
@@ -167,7 +161,7 @@ function isUntriedCreate(row: SyncQueueRow): boolean {
  * never left this machine: no cloud_id, and only an untried create to drop. A
  * create the server answered with an error does not prove that (a gateway's 504
  * can hide a stored item), and deleting an item the cloud lacks counts as
- * delivered, so after any recorded attempt the delete is sent.
+ * delivered, so after any attempt the delete is sent.
  */
 export function insertWorkItemDeleteRow(entityId: string, cloudId: string | null = null): void {
   db.transaction((tx) => {
