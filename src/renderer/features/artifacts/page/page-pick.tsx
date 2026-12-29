@@ -39,7 +39,7 @@ export function PagePickCard({
 }: {
   picked: PickedElement;
   onAskAgent?: (element: PickedElement, instruction: string) => void;
-  onComment: (element: PickedElement, body: string) => void;
+  onComment: (element: PickedElement, body: string) => Promise<boolean>;
   onRelease: () => void;
 }) {
   return (
@@ -53,11 +53,8 @@ export function PagePickCard({
             }
           : undefined
       }
-      onComment={(body) => {
-        onComment(picked, body);
-        onRelease();
-      }}
-      onCancel={onRelease}
+      onComment={(body) => onComment(picked, body)}
+      onClose={onRelease}
     />
   );
 }
