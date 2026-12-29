@@ -20,7 +20,15 @@
 // for each --shard, and one that judges with --join, which exits 2 when any shard's report is missing
 // or is not of this change. A change of no source line passes there without a report being read.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -304,7 +312,8 @@ export function decide(
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main(process.argv.slice(2), process.cwd()).then(
+  // By its long name on Windows: Stryker finds a file's tests by comparing paths with vitest's.
+  main(process.argv.slice(2), realpathSync.native(process.cwd())).then(
     (code) => process.exit(code),
     (e) => {
       console.error(`mutation: ${e instanceof Refusal ? e.message : e.stack}`);

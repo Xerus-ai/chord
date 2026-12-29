@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
+import { shortNameOf } from '../src/main/core/utils/_testing/short-name-of';
 import { decide, judge } from './mutation/run.mjs';
 
 /**
@@ -283,6 +284,20 @@ describe('test:mutation break (2dgv.115)', () => {
     expect(r.status, r.stdout + r.stderr).toBe(2);
     expect(r.stdout).not.toMatch(/score/);
   }, 420_000);
+
+  // GitHub's Windows machines keep their temp folder under C:\\Users\\RUNNER~1. Stryker names a file
+  // as its folder is spelled and vitest by its long path: tests that do kill would score 0.
+  it.runIf(process.platform === 'win32')(
+    'finds the tests of a folder opened by its short name',
+    () => {
+      const short = shortNameOf(toy(STRONG));
+      expect(short).toContain('~');
+      const r = run(short, '--changed', 'HEAD', '--break', '50');
+      expect(r.status, r.stdout + r.stderr).toBe(0);
+      expect(r.stdout).toMatch(/^mutation: score 100% /m);
+    },
+    420_000
+  );
 
   // PR #53 review: a second run in one repo must score this run's lines only. isSmall lands, then
   // only clamp changes, which the strong test never calls: its mutants survive and nothing of
