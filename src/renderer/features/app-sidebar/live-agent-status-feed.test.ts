@@ -84,7 +84,7 @@ function turnEvent(ref: typeof S1, action: TurnStreamAction) {
 }
 
 const sessionsChanged = (workItemId: string) =>
-  bus.events.emit(agentSessionsChangedChannel, { workItemId }, workItemId);
+  bus.events.emit(agentSessionsChangedChannel, { workItemId });
 
 beforeEach(() => {
   useLiveWorktreeStatusStore.setState(useLiveWorktreeStatusStore.getInitialState(), true);

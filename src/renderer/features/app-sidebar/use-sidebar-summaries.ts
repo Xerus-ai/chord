@@ -13,8 +13,8 @@ import {
 export function useSidebarSummaries(workItemIds: string[]) {
   const stableKey = workItemIds.join(',');
   // The caller rebuilds its id array on every 5s poll. Deriving the ids from
-  // the key keeps the identity stable, so the session listeners below are
-  // registered once per real membership change instead of once per poll.
+  // the key keeps the identity stable, so the query below is
+  // rebuilt once per real membership change instead of once per poll.
   const ids = useMemo(() => (stableKey === '' ? [] : stableKey.split(',')), [stableKey]);
 
   // Each lane's +/− is counted against Settings › Git › Compare base, so a
@@ -44,14 +44,10 @@ export function useSidebarSummaries(workItemIds: string[]) {
     [queryClient]
   );
 
-  useEffect(() => {
-    if (ids.length === 0) return;
-
-    const cleanups = ids.map((wid) =>
-      events.on(agentSessionsChangedChannel, handleSessionsChanged, wid)
-    );
-    return () => cleanups.forEach((fn) => fn());
-  }, [ids, handleSessionsChanged]);
+  useEffect(
+    () => events.on(agentSessionsChangedChannel, handleSessionsChanged),
+    [handleSessionsChanged]
+  );
 
   const summaryMap = useMemo(() => {
     const map = new Map<string, SidebarSummary>();
