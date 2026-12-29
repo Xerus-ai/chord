@@ -10,7 +10,7 @@ export interface FileBadgeData {
 export interface ArtifactData {
   artifactId?: string;
   title: string;
-  meta: string;
+  meta?: string;
   hasApprove?: boolean;
 }
 
@@ -83,7 +83,8 @@ export type ContentBlock =
       title: string;
       overview: string;
       steps: PlanEntryData[];
-      status: 'pending' | 'approved' | 'rejected' | 'adjusted';
+      /** 'expired': the session ended while the plan was pending. */
+      status: 'pending' | 'approved' | 'rejected' | 'adjusted' | 'expired';
       rationale?: string;
       /** Raw plan markdown from ExitPlanMode — the card body when present. */
       planMarkdown?: string;
@@ -120,7 +121,7 @@ export interface SystemEventEntry {
   /** Row creation time, same units as ChatMessageEntry — a commit event belongs where it happened. */
   createdAt: number;
   createdAtMs: number;
-  /** Set when the row's metadata could not be parsed; the row renders degraded instead of vanishing. */
+  /** Set when the row's metadata could not be read; the row renders degraded instead of vanishing. */
   degraded?: boolean;
   /**
    * A history event. `history_reset`: a Reset to an earlier turn; the turns
