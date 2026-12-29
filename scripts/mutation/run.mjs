@@ -3,6 +3,9 @@
 // of a change test it, in place of the agent watching its own test fail.
 //
 //   pnpm run test:mutation --changed <base> --break <score> [--list]
+//   ... --changed <base> --plan                        the shards of the change, a JSON list
+//   ... --changed <base> --shard <k>                   run shard k, write reports/mutation/shard-<k>.json
+//   ... --changed <base> --break <score> --join <dir>  judge the shards' reports in <dir>
 //
 // The changed lines of non-test source under src/ and server/src (`git diff -U0` of the working
 // tree against the fork point of HEAD and <base>, `git merge-base`, so commits the base gained
@@ -12,11 +15,16 @@
 // timed out, over those plus survived and not covered) is below --break. No changed source line:
 // it says so and exits 0 without starting Stryker. --list prints the ranges and exits. Exit 2:
 // it cannot measure (bad arguments, git or Stryker failing, no report).
+//
+// CI splits a large change over parallel jobs (shards.mjs, devstation-zb8y.1): a job for --plan, one
+// for each --shard, and one that judges with --join, which exits 2 when any shard's report is missing
+// or is not of this change.
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { joinShards, Refusal, shardCount, shardFile, shardRecord } from './shards.mjs';
 
 const ROOTS = ['src/', 'server/src/'];
 const CODE = /\.[cm]?[jt]sx?$/;
@@ -26,10 +34,9 @@ const TEST =
 const HUNK = /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/;
 const KILLED = new Set(['Killed', 'Timeout']);
 const ALIVE = new Set(['Survived', 'NoCoverage']);
+const REPORTS = join('reports', 'mutation');
 // Not a verdict on the tests: the runner failed (RuntimeError) or the mutant was not run.
 const UNMEASURED = new Set(['RuntimeError', 'CompileError', 'Ignored', 'Pending']);
-
-class Refusal extends Error {}
 
 export function isSource(path) {
   return ROOTS.some((r) => path.startsWith(r)) && CODE.test(path) && !TEST.test(path);
@@ -91,13 +98,19 @@ export function changedRanges(cwd, base) {
 }
 
 function parse(argv) {
-  const a = { list: false };
+  const a = { list: false, plan: false };
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === '--list') a.list = true;
-    else if (argv[i] === '--changed' || argv[i] === '--break') a[argv[i].slice(2)] = argv[++i];
-    else throw new Refusal(`unknown argument ${argv[i]}`);
+    const name = argv[i].slice(2);
+    if (argv[i] === '--list' || argv[i] === '--plan') a[name] = true;
+    else if (['--changed', '--break', '--shard', '--join'].includes(argv[i])) {
+      a[name] = argv[++i];
+      if (!a[name]) throw new Refusal(`--${name} needs a value`);
+    } else throw new Refusal(`unknown argument ${argv[i]}`);
   }
   if (!a.changed) throw new Refusal('--changed <base> is required');
+  if ([a.list, a.plan, a.shard, a.join].filter(Boolean).length > 1)
+    throw new Refusal('--list, --plan, --shard and --join are one command each');
+  if (a.plan || a.shard) return a;
   const score = Number(a.break);
   if (a.break === undefined || !Number.isFinite(score) || score < 0 || score > 100)
     throw new Refusal('--break <score> (0-100) is required: the score below which the run fails');
@@ -151,34 +164,26 @@ function writeAtomic(file, text) {
   renameSync(`${file}.part`, file);
 }
 
-async function main(argv, cwd) {
-  const a = parse(argv);
-  const ranges = changedRanges(cwd, a.changed);
-  if (ranges.length === 0) {
-    console.log(
-      `mutation: nothing to mutate (no changed non-test source line under src/ or server/src since ${a.changed})`
-    );
-    return 0;
-  }
-  if (a.list) {
-    for (const r of ranges) console.log(r);
-    return 0;
-  }
+/** Stryker's report on the ranges; with a shard (`<k>/<of>`), only its own mutants ran. */
+async function measure(cwd, ranges, shard) {
   const configFile = join(cwd, 'stryker.config.mjs');
   const config = (await import(pathToFileURL(configFile).href)).default;
-  const reportFile = join(cwd, config.jsonReporter?.fileName ?? 'reports/mutation/mutation.json');
+  const reportFile = join(cwd, config.jsonReporter?.fileName ?? join(REPORTS, 'mutation.json'));
   rmSync(reportFile, { force: true });
   const core = createRequire(join(cwd, 'package.json')).resolve(
     '@stryker-mutator/core/package.json'
   );
   const bin = join(dirname(core), JSON.parse(readFileSync(core, 'utf8')).bin.stryker);
-  console.log(`mutation: ${ranges.length} changed ranges since ${a.changed}`);
   const stryker = (...extra) =>
     spawnSync(process.execPath, [bin, 'run', configFile, '--mutate', ranges.join(','), ...extra], {
       cwd,
       stdio: 'inherit',
+      env: { ...process.env, ...(shard && { MUTATION_SHARD: shard }) },
     });
-  const r = stryker();
+  const plugin = fileURLToPath(new URL('./shard-runner.mjs', import.meta.url));
+  const r = shard
+    ? stryker('--appendPlugins', plugin, '--testRunner', 'vitest-shard', '--reporters', 'json')
+    : stryker();
   if (r.status !== 0) throw new Refusal(`Stryker exited ${r.status ?? r.signal}`);
   // No test reaches the changed files (allowEmpty): Stryker ends without a report. That is
   // untested code, so its mutants are listed through the command runner, which runs no test, and
@@ -202,18 +207,52 @@ async function main(argv, cwd) {
       );
     uncovered = true;
   }
+  console.log(`mutation: report ${reportFile}`);
   const report = JSON.parse(readFileSync(reportFile, 'utf8'));
   if (uncovered)
     for (const { mutants } of Object.values(report.files))
       for (const m of mutants) if (m.status === 'Survived') m.status = 'NoCoverage';
+  return report;
+}
+
+/** Runs shard k of the change and writes what the join needs, also for a change of no source. */
+async function runShard(cwd, ranges, k) {
+  const of = shardCount(ranges);
+  const shard = Number(k);
+  if (!Number.isInteger(shard) || shard < 1 || shard > of)
+    throw new Refusal(`--shard ${k}: this change has shards 1 to ${of}`);
+  console.log(`mutation: shard ${shard} of ${of}, ${ranges.length} changed ranges`);
+  const report = ranges.length ? await measure(cwd, ranges, `${shard}/${of}`) : { files: {} };
+  const file = shardFile(join(cwd, REPORTS), shard);
+  writeAtomic(file, JSON.stringify(shardRecord(report, ranges, shard)));
+  console.log(`mutation: shard report ${file}`);
+  return 0;
+}
+
+async function main(argv, cwd) {
+  const a = parse(argv);
+  const ranges = changedRanges(cwd, a.changed);
+  if (a.plan) {
+    console.log(JSON.stringify(Array.from({ length: shardCount(ranges) }, (_, i) => i + 1)));
+    return 0;
+  }
+  if (a.shard) return runShard(cwd, ranges, a.shard);
+  if (ranges.length === 0) {
+    console.log(
+      `mutation: nothing to mutate (no changed non-test source line under src/ or server/src since ${a.changed})`
+    );
+    return 0;
+  }
+  if (a.list) {
+    for (const r of ranges) console.log(r);
+    return 0;
+  }
+  console.log(`mutation: ${ranges.length} changed ranges since ${a.changed}`);
+  const report = a.join ? joinShards(join(cwd, a.join), ranges) : await measure(cwd, ranges);
   const judged = judge(report, ranges);
-  writeAtomic(
-    join(dirname(reportFile), 'survivors.txt'),
-    judged.survivors.map((s) => `${s}\n`).join('')
-  );
+  writeAtomic(join(cwd, REPORTS, 'survivors.txt'), judged.survivors.map((s) => `${s}\n`).join(''));
   const { code, lines } = decide(judged, a.break);
   for (const l of lines) (code === 2 ? console.error : console.log)(l);
-  console.log(`mutation: report ${reportFile}`);
   return code;
 }
 
