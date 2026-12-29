@@ -5,9 +5,11 @@ import { db } from '@main/db/client';
 import { agentSessions } from '@main/db/schema-work-items';
 
 /**
- * Every start passes through here, on entry and again right before its process
- * is spawned: a caller that read the lane before its removal began, or a launch
- * the removal overtook, must not put a process in the folder that is going away.
+ * Every start passes through here on entry, and an agent's again after the slow
+ * reads of its launch: a caller that read the lane before its removal began, or
+ * a launch the removal overtook, must not put a process in the folder that is
+ * going away. A launch waiting on the approval question is checked once more in
+ * lane-agent-start.ts; one past that is waited for by stop-checkout-sessions.ts.
  */
 export function refuseInClosedLane(sessionId: string): void {
   if (!isLaneClosed(resolveSessionWorktreeRow(sessionId))) return;
@@ -16,8 +18,8 @@ export function refuseInClosedLane(sessionId: string): void {
 }
 
 /**
- * The session reads as stopped, since nothing runs, but not as just used: the
- * refusal must not make it the newest chat of its work item.
+ * The session reads as stopped, since nothing runs. The refusal leaves
+ * lastActiveAt alone: it is not a use of the session.
  */
 export function suspendRefusedSession(sessionId: string): void {
   db.update(agentSessions)
