@@ -20,6 +20,19 @@ import {
   rawToMcpServer,
 } from '../utils/conversion';
 
+/** Some agents' configs could not be updated; `errors` holds each one's own error. */
+export class McpUpdateError extends AggregateError {
+  constructor(
+    errors: Error[],
+    message: string,
+    /** The agents whose config was changed all the same. */
+    readonly updated: string[]
+  ) {
+    super(errors, message);
+    this.name = 'McpUpdateError';
+  }
+}
+
 export class McpService {
   constructor(private readonly homeDir: string) {}
 
@@ -91,7 +104,12 @@ export class McpService {
     });
   }
 
-  async saveServer(server: McpServer): Promise<void> {
+  /**
+   * Write the server to its providers and remove it from the `deselected` agents. Any other agent
+   * keeps its own entry: `loadAll` leaves out an agent it could not read, so an agent missing from
+   * the providers may still have the server.
+   */
+  async saveServer(server: McpServer, deselected: readonly string[] = []): Promise<void> {
     if (!server.name || !/^[\w\-._]+$/.test(server.name)) {
       throw new Error(`Invalid server name: "${server.name}"`);
     }
@@ -106,7 +124,9 @@ export class McpService {
       const selectedProviders = new Set(server.providers);
       const raw = mcpServerToRaw(server);
       return this.updateEachAgent((meta, servers) => {
-        if (!selectedProviders.has(meta.agentId)) return removeEntry(servers, server.name);
+        if (!selectedProviders.has(meta.agentId)) {
+          return deselected.includes(meta.agentId) ? removeEntry(servers, server.name) : null;
+        }
         const adaptedEntry = adaptForward(meta.adapter, { [server.name]: raw })[server.name];
         if (!adaptedEntry) {
           // Chord cannot write this server for the agent. That is fine only when the agent's own
@@ -139,18 +159,25 @@ export class McpService {
   /**
    * Apply a change to every agent's config. An agent whose file cannot be read, parsed or
    * written is reported with the reason; the others are still updated. The rejection is an
-   * AggregateError holding each agent's own error.
+   * McpUpdateError, which names the agents that were.
    */
   private async updateEachAgent(
     change: (meta: AgentMcpMeta, servers: ServerMap) => ServerMap | null
   ): Promise<void> {
     const errors: Error[] = [];
     const failures: string[] = [];
+    const updated: string[] = [];
     for (const agentId of getAllMcpAgentIds()) {
       const meta = getAgentMcpMeta(agentId, this.homeDir);
       if (!meta) continue;
       try {
-        await updateServers(meta, (servers) => change(meta, servers));
+        let changes = false;
+        await updateServers(meta, (servers) => {
+          const next = change(meta, servers);
+          changes = next !== null;
+          return next;
+        });
+        if (changes) updated.push(agentId);
       } catch (err: unknown) {
         log.error(`Failed to update MCP config for ${agentId}:`, err);
         const error = err instanceof Error ? err : new Error(String(err));
@@ -159,7 +186,11 @@ export class McpService {
       }
     }
     if (errors.length) {
-      throw new AggregateError(errors, `Failed to update MCP config for ${failures.join('; ')}`);
+      throw new McpUpdateError(
+        errors,
+        `Failed to update MCP config for ${failures.join('; ')}`,
+        updated
+      );
     }
   }
 }

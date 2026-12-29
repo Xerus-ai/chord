@@ -13,6 +13,7 @@ export const mcpArgSchemas = {
       env: z.record(z.string(), z.string()).optional(),
       providers: z.array(z.string()),
     }),
+    z.array(z.string()).optional(),
   ]),
   removeServer: z.tuple([z.string()]),
   getProviders: z.tuple([]),
