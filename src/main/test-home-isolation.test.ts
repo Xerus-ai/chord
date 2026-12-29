@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { TestProject } from 'vitest/node';
+import setupIsolatedHome from '../../scripts/vitest/isolated-home.setup';
 
 /**
  * A test that reached `os.homedir()` wrote a server into the developer's own
@@ -59,17 +61,25 @@ it('writes to the home it is given', () => {
   }
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'probe-repo-'));
   let commit = 'ok';
+  let author = '';
   try {
     execFileSync('git', ['init', '-q', repo], { stdio: 'pipe' });
     execFileSync('git', ['-C', repo, 'commit', '-q', '--allow-empty', '-m', 'probe'], { stdio: 'pipe' });
+    author = execFileSync('git', ['-C', repo, 'log', '-1', '--format=%ae'], { encoding: 'utf8' }).trim();
   } catch (error) {
     commit = String(error);
   }
-  fs.writeFileSync(${JSON.stringify(report)}, JSON.stringify({ home: os.homedir(), written, commit }));
+  fs.writeFileSync(${JSON.stringify(report)}, JSON.stringify({ home: os.homedir(), userProfile: process.env.USERPROFILE, written, commit, author }));
 });
 `;
 
-type Report = { home: string; written: string[]; commit: string };
+type Report = {
+  home: string;
+  userProfile: string;
+  written: string[];
+  commit: string;
+  author: string;
+};
 
 const scratch = fs.realpathSync.native(
   fs.mkdtempSync(path.join(os.tmpdir(), 'test-home-isolation-'))
@@ -84,12 +94,13 @@ const readReport = (project: string): Report =>
 /**
  * This worker's environment without its vitest variables, which would make the
  * child a worker, on the stand-in home, with every variable that names a user
- * folder set, as a developer may have it.
+ * folder set, as a developer may have it, and no git identity of its own.
  */
 function childEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(process.env)) {
-    if (!/^VITEST/i.test(key) && key !== 'NODE_OPTIONS') env[key] = value;
+    if (/^(VITEST|GIT_AUTHOR_|GIT_COMMITTER_)/i.test(key)) continue;
+    if (key !== 'NODE_OPTIONS' && key !== 'EMAIL') env[key] = value;
   }
   for (const name of [...FOLDER_VARIABLES, ...FILE_VARIABLES]) {
     env[name] = path.join(developerHome, `from-${name}`);
@@ -141,8 +152,9 @@ afterAll(() => {
 
 describe('the home of the main-process suites', () => {
   it.each(ISOLATED)('a %s test writes nothing under the developer’s home', (project) => {
-    const { home, written } = readReport(project);
+    const { home, userProfile, written } = readReport(project);
     expect(home).not.toBe(developerHome);
+    expect(userProfile).toBe(home);
     expect(written).toHaveLength(1 + FOLDER_VARIABLES.length + FILE_VARIABLES.length);
     expect(written.filter((file) => !file.startsWith(home + path.sep))).toEqual([]);
     const left = fs.readdirSync(developerHome, { recursive: true }).map(String);
@@ -151,6 +163,8 @@ describe('the home of the main-process suites', () => {
 
   it.each(ISOLATED)('a %s test commits without the developer’s git config', (project) => {
     expect(readReport(project).commit).toBe('ok');
+    // The home's own identity, not one git found on this machine.
+    expect(readReport(project).author).toBe('test@chord.invalid');
   });
 
   it.each(ISOLATED)('the home of the %s tests is removed after the run', (project) => {
@@ -162,5 +176,23 @@ describe('the home of the main-process suites', () => {
   it('a node-codex test keeps the developer’s home, where the codex login is', () => {
     expect(readReport('node-codex').home).toBe(developerHome);
     expect(fs.existsSync(path.join(developerHome, 'written-by-node-codex'))).toBe(true);
+  });
+});
+
+describe('a user folder variable', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  // Set, it would keep a suite that changes only HOME on the old folder.
+  it('that the developer has not set stays unset', () => {
+    vi.stubEnv('CODEX_HOME', undefined);
+    vi.stubEnv('CLAUDE_CONFIG_DIR', path.join(developerHome, '.claude'));
+    const env: Record<string, string> = {};
+
+    setupIsolatedHome({ config: { env } } as unknown as TestProject)();
+
+    expect(env.CLAUDE_CONFIG_DIR).toBe(path.join(env.HOME ?? '', '.claude'));
+    expect(env).not.toHaveProperty('CODEX_HOME');
   });
 });

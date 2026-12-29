@@ -27,8 +27,8 @@ export async function probeClaudeCatalog(cwd: string): Promise<AgentControlCatal
   try {
     return buildClaudeCatalog(await q.supportedModels());
   } finally {
-    // Unlike `close()`, waits for the CLI to exit (the SDK gives it 2s). One still going down
-    // writes into the home folder.
+    // Unlike `close()`, waits up to 2s for the CLI to exit: one still going down writes into the
+    // home folder.
     await q.return();
   }
 }
