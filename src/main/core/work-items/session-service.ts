@@ -9,8 +9,6 @@ import { clearSessionEpoch, resetSessionEpoch } from '@main/core/chat-messages/s
 import { permissionPublicationService } from '@main/core/commands/permission-publication-service';
 import { planPublicationService } from '@main/core/commands/plan-publication-service';
 import { ptySessionRegistry } from '@main/core/pty/pty-session-registry';
-import { isLaneClosed, LaneClosedError } from '@main/core/worktrees/lane-removal';
-import { resolveSessionWorktreeRow } from '@main/core/worktrees/worktree-lookup';
 import { db } from '@main/db/client';
 import { agentSessions, workItems } from '@main/db/schema-work-items';
 import { events } from '@main/lib/events';
@@ -32,6 +30,7 @@ import {
 import { launchShellProcess } from './launch-shell-session';
 import { markSessionLaunched } from './mark-session-launched';
 import { reconcileSessionsOnStartup } from './reconcile-sessions-on-startup';
+import { refuseInClosedLane } from './refuse-closed-lane';
 import { notifySessionExited } from './session-exit-waiters';
 import { trackSessionLaunch } from './session-launches';
 import { resolveSessionLaneEnv } from './session-task-env';
@@ -132,16 +131,6 @@ function handleSessionExit(
       externalSessionId,
     });
   }
-}
-
-/**
- * Every start passes through here: a caller that read the lane before its
- * removal began must not put a process in the folder that is going away.
- */
-function refuseInClosedLane(sessionId: string): void {
-  if (!isLaneClosed(resolveSessionWorktreeRow(sessionId))) return;
-  suspendDbSession(sessionId);
-  throw new LaneClosedError();
 }
 
 export async function startSession(

@@ -36,7 +36,8 @@ export function resolveTargetSessionCwd(
 /**
  * The newest suspended chat row for the provider, resumable because it still
  * has an external session id to resume via. Used only by the default
- * (no explicit `sessionId`) send path.
+ * (no explicit `sessionId`) send path, which runs in whatever lane takes it: a
+ * chat whose lane is archived or being removed is passed over.
  */
 export async function findResumableChatRow(
   workItemId: string,
@@ -54,9 +55,8 @@ export async function findResumableChatRow(
         isNotNull(agentSessions.externalSessionId)
       )
     )
-    .orderBy(desc(agentSessions.lastActiveAt))
-    .limit(1);
-  return rows[0];
+    .orderBy(desc(agentSessions.lastActiveAt));
+  return rows.find((row) => !isLaneClosed(resolveSessionWorktreeRow(row.id)));
 }
 
 /** Where a brand-new chat session for the work item is born: its primary worktree. */
