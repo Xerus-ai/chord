@@ -673,3 +673,63 @@ describe('auto-merge waits for the mutation score (devstation-zb8y.1)', () => {
     expect(cut(on, red).action).toBe('disable');
   });
 });
+
+/**
+ * devstation-2dgv.179: CHECKS is what GitHub gave for PR 61's head. One push started CI twice, and the
+ * first run was cancelled before its shard matrix was expanded, which left a cancelled check named
+ * `mutation shard ${{ matrix.shard }} (Linux)`. The second run passed, and has no check of that name.
+ */
+describe('a cancelled run that a later run replaced (devstation-2dgv.179)', () => {
+  type SuiteRun = Run & { id: number; check_suite: { id: number } };
+  const CHECKS = JSON.parse(
+    readFileSync(join(SCRIPTS, '_testing', 'auto-merge', 'checks-351eab1.json'), 'utf8')
+  ) as { check_runs: SuiteRun[] };
+  const LEFTOVER = 'mutation shard ${{ matrix.shard }} (Linux)';
+  const suiteOf = (name: string, conclusion: string) =>
+    CHECKS.check_runs.find((r) => r.name === name && r.conclusion === conclusion)?.check_suite.id;
+  const replaced = suiteOf(LEFTOVER, 'cancelled');
+  const later = suiteOf('mutation plan (Linux)', 'success');
+  const without = (suite?: number) => CHECKS.check_runs.filter((r) => r.check_suite.id !== suite);
+  const decideOn = (runs: Run[]) => decide(pr(), [tierLow, approve], runs);
+
+  it('enables auto-merge on the later green run', () => {
+    expect(decideOn(CHECKS.check_runs).action).toBe('enable');
+  });
+
+  it('blocks on the cancelled run while no later run of the workflow exists', () => {
+    // Other workflows' later suites are still on the head: they replace nothing of CI.
+    const alone = decideOn(without(later));
+    expect(alone.action).toBe('none');
+    expect(alone.reason).toMatch(/^check .* is (cancelled|failure)$/);
+    // The leftover by itself, too: every other check of its run green.
+    const green61 = without(later).map((r) =>
+      r.name === LEFTOVER ? r : { ...r, conclusion: 'success' }
+    );
+    expect(decideOn(green61).reason).toBe(`check ${LEFTOVER} is cancelled`);
+  });
+
+  it('blocks when the later run is the cancelled one', () => {
+    const swapped = CHECKS.check_runs.map((r) =>
+      r.check_suite.id === replaced ? { ...r, check_suite: { id: (later ?? 0) + 1 } } : r
+    );
+    expect(decideOn(swapped).reason).toBe(`check ${LEFTOVER} is cancelled`);
+  });
+
+  it('waits for the later run and blocks on its failure', () => {
+    const lint = (over: Partial<Run>) =>
+      CHECKS.check_runs.map((r) =>
+        r.check_suite.id === later && r.name === 'lint (Linux)' ? { ...r, ...over } : r
+      );
+    expect(decideOn(lint({ status: 'in_progress', conclusion: null })).reason).toBe(
+      'check lint (Linux) is in_progress'
+    );
+    expect(decideOn(lint({ conclusion: 'failure' })).reason).toBe('check lint (Linux) is failure');
+  });
+
+  it('keeps a failure of the replaced run that no later check answers', () => {
+    const failed = CHECKS.check_runs.map((r) =>
+      r.name === LEFTOVER ? { ...r, conclusion: 'failure' } : r
+    );
+    expect(decideOn(failed).reason).toBe(`check ${LEFTOVER} is failure`);
+  });
+});

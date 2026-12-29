@@ -156,7 +156,9 @@ jobs:
       - name: The shards of the changed lines
         id: plan
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+          # The merge commit's first parent, main as this run merges it. The event's base.sha is main
+          # as it was when the pull request was opened, so later merges would count as its change.
+          BASE: ${{ github.sha }}^1
         run: |
           shards="$(node scripts/mutation/run.mjs --changed "$BASE" --plan)"
           echo "shards: $shards"
@@ -193,7 +195,7 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
       - name: This shard's mutants of the changed lines
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+          BASE: ${{ github.sha }}^1
           SHARD: ${{ matrix.shard }}
         run: |
           pnpm run build:protocol
@@ -237,7 +239,7 @@ jobs:
           merge-multiple: true
       - name: The score over every shard's mutants
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+          BASE: ${{ github.sha }}^1
         run: pnpm run test:mutation --changed "$BASE" --break 50 --join reports/shards
 
   windows-build:

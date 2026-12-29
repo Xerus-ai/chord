@@ -135,10 +135,30 @@ export function computedTier(tiers, files, changedFiles) {
   return { critical, high };
 }
 
+/** The runs without the cancelled ones a later run of their workflow replaced: a newer check suite
+ *  of the head with a check of the same name as one in theirs. A run cancelled before its matrix was
+ *  expanded leaves a check named `... ${{ matrix.shard }} ...`, which no later run has, so the
+ *  newest of each name alone would keep it for ever (devstation-2dgv.179). */
+function withoutReplaced(runs) {
+  const suites = new Map();
+  for (const { check_suite: suite, name } of runs) {
+    if (!suite) continue;
+    if (!suites.has(suite.id)) suites.set(suite.id, new Set());
+    suites.get(suite.id).add(name);
+  }
+  const replaced = (id) =>
+    [...suites].some(
+      ([newer, names]) => newer > id && [...suites.get(id)].some((name) => names.has(name))
+    );
+  return runs.filter(
+    (r) => !(r.conclusion === 'cancelled' && r.check_suite && replaced(r.check_suite.id))
+  );
+}
+
 /** The latest run of each check name, without the workflow's own jobs. */
 function latestRuns(runs, ignored) {
   const byName = new Map();
-  for (const run of runs) {
+  for (const run of withoutReplaced(runs)) {
     if (ignored.includes(run.name)) continue;
     const seen = byName.get(run.name);
     if (!seen || (run.id ?? 0) > (seen.id ?? 0)) byName.set(run.name, run);
