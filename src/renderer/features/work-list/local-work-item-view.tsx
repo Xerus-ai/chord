@@ -58,7 +58,7 @@ export function LocalWorkItemView({
 }) {
   const tabs = useCenterTabs(item.id);
   const openTabs = useOpenCenterTabs(item.id);
-  const { sessions, error: sessionsError, closeSession } = useWorkItemSessions(item.id);
+  const { sessions, unreadLabel, closeSession } = useWorkItemSessions(item.id);
   const [fileFinderOpen, setFileFinderOpen] = useState(false);
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const { files: repoFiles, fileSet: repoFileSet } = useRepoFiles(item.id);
@@ -155,14 +155,15 @@ export function LocalWorkItemView({
             onOpenFile={() => setFileFinderOpen(true)}
           />
         ),
-        emptyLabel: sessionsError?.message ?? 'No conversations. Start one from +',
+        emptyLabel: 'No conversations. Start one from +',
+        unreadLabel,
       },
       renderDocument: (tab, context) => (
         <OwnerDocumentBody workItemId={item.id} tab={tab} context={context} />
       ),
       missingArtifactIds,
     }),
-    [item.id, sessionsById, sessionsError, endedChats, closeSession, missingArtifactIds]
+    [item.id, sessionsById, unreadLabel, endedChats, closeSession, missingArtifactIds]
   );
 
   const sessionBodies = useMemo(

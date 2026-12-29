@@ -21,11 +21,16 @@ export function agentSessionsQueryOptions(workItemId: string) {
     queryKey: agentSessionsQueryKey(workItemId),
     queryFn: async () => {
       const result = await rpc.agentSessions.getAll(workItemId);
-      if (!result.success) throw new Error('Could not read the work item’s sessions');
+      if (!result.success) throw new Error('the read was refused');
       return result.data.sessions;
     },
     networkMode: 'always',
   });
+}
+
+/** What every surface says when the rows could not be read. */
+export function describeSessionsReadError(error: Error): string {
+  return `Couldn't read this work item's sessions: ${error.message}`;
 }
 
 /**

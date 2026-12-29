@@ -49,6 +49,14 @@ export function CenterPane({ pane, showFocus, layout }: CenterPaneProps) {
         tab.kind === 'session' && sessionsById.has(tab.sessionId) ? [tab.sessionId] : []
       )
     : [];
+  const unread = host.sessions?.unreadLabel;
+  const activeIsUnread = active?.kind === 'session' && !sessionsById?.has(active.sessionId);
+  const placeholder =
+    pane.tabs.length === 0
+      ? (unread ?? host.sessions?.emptyLabel ?? 'Drag a tab here')
+      : activeIsUnread
+        ? unread
+        : undefined;
   const focused = layout.layout.focusedPaneId === pane.id;
   const holdsWorkItemChat = useWorkItemChatPaneId() === pane.id;
 
@@ -83,9 +91,9 @@ export function CenterPane({ pane, showFocus, layout }: CenterPaneProps) {
               );
             },
           })}
-        {pane.tabs.length === 0 && !holdsWorkItemChat && (
+        {placeholder && !holdsWorkItemChat && (
           <div className="flex flex-1 items-center justify-center text-body tracking-body text-text-passive">
-            {host.sessions?.emptyLabel ?? 'Drag a tab here'}
+            {placeholder}
           </div>
         )}
         {dropZone && (

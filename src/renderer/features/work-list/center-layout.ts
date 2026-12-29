@@ -200,6 +200,21 @@ export function applySessionDefaultInLayout(
   return updatePane(layout, layout.root.id, (s) => defaultActiveForSessions(s, chatSessionIds));
 }
 
+/** Gives each session no pane shows a tab in the focused pane, without activating it. */
+export function ensureSessionTabsInLayout(
+  layout: CenterLayoutState,
+  sessionIds: readonly string[]
+): CenterLayoutState {
+  const open = new Set(
+    listPanes(layout.root).flatMap((pane) =>
+      pane.tabs.flatMap((t) => (t.kind === 'session' ? [t.sessionId] : []))
+    )
+  );
+  const missing = sessionIds.filter((id) => !open.has(id));
+  if (missing.length === 0) return layout;
+  return updateFocusedPane(layout, (s) => ensureSessionTabs(s, missing));
+}
+
 /**
  * The owner's session policy across panes. A done session keeps a tab it
  * already has (shared-items step 5, decision 5: the teammate's rule, so an
@@ -217,14 +232,8 @@ export function syncSessionTabsInLayout(
   const chatIds = notDone.filter((s) => s.kind === 'chat').map((s) => s.id);
   const reconciled = reconcileSessionsInLayout(layout, new Set(sessions.map((s) => s.id)));
   const defaulted = applySessionDefaultInLayout(reconciled, chatIds);
-  const open = new Set(
-    listPanes(defaulted.root).flatMap((pane) =>
-      pane.tabs.flatMap((t) => (t.kind === 'session' ? [t.sessionId] : []))
-    )
-  );
-  const missing = notDone.filter((s) => s.status === 'active' && !open.has(s.id)).map((s) => s.id);
-  if (missing.length === 0) return defaulted;
-  return updateFocusedPane(defaulted, (s) => ensureSessionTabs(s, missing));
+  const active = notDone.filter((s) => s.status === 'active').map((s) => s.id);
+  return ensureSessionTabsInLayout(defaulted, active);
 }
 
 /** A published chat as a teammate's tabs need it: when it last saw activity. */

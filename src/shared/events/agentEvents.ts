@@ -68,7 +68,7 @@ export const agentSessionExitedChannel = defineEvent<AgentSessionExited>('agent:
 /**
  * A work item's sessions changed: one started or ended, or a row was
  * created, renamed, marked done, removed or imported, or its turn finished.
- * Nothing polls the rows, so every write a reader shows is announced. No topic: one
+ * Nothing polls the rows, so a write that is not announced stays unseen. No topic: one
  * listener hears every work item's.
  */
 export const agentSessionsChangedChannel = defineEvent<{ workItemId: string }>(

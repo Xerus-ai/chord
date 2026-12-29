@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useMemo } from 'react';
 import type { AgentSessionRow } from '@main/db/schema-work-items';
-import { useAgentSessions, useCloseAgentSession } from '@renderer/lib/hooks/use-agent-sessions';
-import { closeCenterTab, openCenterTab, useCenterTabs } from './center-tabs-store';
+import {
+  describeSessionsReadError,
+  useAgentSessions,
+  useCloseAgentSession,
+} from '@renderer/lib/hooks/use-agent-sessions';
+import { ensureSessionTabsInLayout } from './center-layout';
+import { closeCenterTab, updateCenterLayout, useCenterTabs } from './center-tabs-store';
 import { keepSessionsOnLiveLanes } from './sessions-on-live-lanes';
 import { useWorkItemWorktrees } from './use-work-item-worktrees';
 
@@ -21,13 +26,18 @@ export function useWorkItemSessions(workItemId: string) {
 
   // Closing a live session's tab ends it; an ended chat's tab (reopened to
   // read, step 5) just closes, and the chat stays listed under `+`.
-  // A close that failed gives the tab back: the sync re-adds only running ones.
+  // A close that failed gives the tab back (the sync re-adds only running
+  // ones), behind whatever the user moved on to. A session whose row is not
+  // read is not on screen, so there is nothing to close.
   const closeSession = useCallback(
     (sessionId: string) => {
-      const tab = { kind: 'session', sessionId } as const;
-      closeCenterTab(workItemId, tab);
-      if (sessions.find((s) => s.id === sessionId)?.status === 'done') return;
-      endSession(sessionId).catch(() => openCenterTab(workItemId, tab));
+      const session = sessions.find((s) => s.id === sessionId);
+      if (!session) return;
+      closeCenterTab(workItemId, { kind: 'session', sessionId });
+      if (session.status === 'done') return;
+      endSession(sessionId).catch(() =>
+        updateCenterLayout(workItemId, (layout) => ensureSessionTabsInLayout(layout, [sessionId]))
+      );
     },
     [workItemId, sessions, endSession]
   );
@@ -50,5 +60,12 @@ export function useWorkItemSessions(workItemId: string) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- syncSessions only closes over the stable store `apply` and workItemId; listing it would re-run on every tab transition
   }, [sessions, rowsAreCurrent, liveWorktreeIds]);
 
-  return { sessions, error, closeSession };
+  /** Why a session may be missing from `sessions`; undefined once they are read. */
+  const unreadLabel = error
+    ? describeSessionsReadError(error)
+    : rows === undefined
+      ? 'Loading conversations…'
+      : undefined;
+
+  return { sessions, unreadLabel, closeSession };
 }

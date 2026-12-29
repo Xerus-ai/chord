@@ -11,7 +11,10 @@ import { artifactPathTab } from '@renderer/features/work-list/center-tab';
 import { openCenterTab } from '@renderer/features/work-list/center-tabs-store';
 import { useLanePullRequests } from '@renderer/features/work-list/use-lane-pull-requests';
 import { ListRow } from '@renderer/lib/components/list-row';
-import { useAgentSessions } from '@renderer/lib/hooks/use-agent-sessions';
+import {
+  describeSessionsReadError,
+  useAgentSessions,
+} from '@renderer/lib/hooks/use-agent-sessions';
 import { rpc } from '@renderer/lib/ipc';
 import { useShowModal } from '@renderer/lib/modal/modal-provider';
 import { pickLaneSession } from '../focus-lane';
@@ -206,7 +209,9 @@ export function WorkItemPanel({ workItem }: { workItem: WorkItemRow }) {
             </WorktreeGroup>
           ))
         )}
-        {sessionsQuery.error && <RailError message={sessionsQuery.error.message} />}
+        {sessionsQuery.error && (
+          <RailError message={describeSessionsReadError(sessionsQuery.error)} />
+        )}
         {foundQuery.error instanceof Error && (
           <RailError message={`Couldn't look for sessions: ${foundQuery.error.message}`} />
         )}

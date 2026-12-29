@@ -36,6 +36,8 @@ export interface PaneSessions {
   renderLauncher: (focusedWorktreeId: string | null) => ReactNode;
   /** What a pane with no tabs says, pointing at the `+`. */
   emptyLabel: string;
+  /** While the sessions are not read: why, in place of `emptyLabel` or of a tab's missing body. */
+  unreadLabel?: string;
 }
 
 export interface DocumentBodyContext {
