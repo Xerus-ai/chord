@@ -20,6 +20,7 @@ import { RemotePointers } from './remote-pointers';
 import { useAgentContentPush } from './use-agent-content-push';
 import type { DocumentReplacement } from './use-artifact-restore';
 import { useDocumentReplacement } from './use-document-replacement';
+import type { AnchoredComment } from './use-workspace-comment-handlers';
 
 // How long to wait for the collab server before seeding from the file anyway.
 // Without this, an unreachable/slow Hocuspocus server leaves a brand-new
@@ -40,12 +41,8 @@ interface ArtifactEditorProps {
   hasCloudCopy: boolean;
   borderless?: boolean;
   workItemId?: string;
-  onCommentCreate?: (data: {
-    body: string;
-    anchor_key: string | null;
-    anchor_text: string | null;
-    mentioned_user_ids: string[];
-  }) => void;
+  /** Answers whether the comment was stored; its composer stays open until it was. */
+  onCommentCreate?: (comment: AnchoredComment) => Promise<boolean>;
   onAskAgent?: (data: { selection: string; instruction: string }) => void;
   /**
    * Called once, with the editor's HTML, when the document's true state is
@@ -329,20 +326,7 @@ export function ArtifactEditor({
     [onAskAgent]
   );
 
-  const handleComposerSubmit = useCallback(
-    (data: {
-      body: string;
-      anchor_key: string | null;
-      anchor_text: string | null;
-      mentioned_user_ids: string[];
-    }) => {
-      onCommentCreate?.(data);
-      setComposerOpen(false);
-    },
-    [onCommentCreate]
-  );
-
-  const handleComposerCancel = useCallback(() => {
+  const handleComposerClose = useCallback(() => {
     setComposerOpen(false);
   }, []);
 
@@ -379,8 +363,8 @@ export function ArtifactEditor({
           <FloatingComposer
             editor={editor}
             workItemId={workItemId}
-            onSubmit={handleComposerSubmit}
-            onCancel={handleComposerCancel}
+            onSubmit={onCommentCreate}
+            onClose={handleComposerClose}
           />
         )}
         {onAskAgent && askAgentOpen && (

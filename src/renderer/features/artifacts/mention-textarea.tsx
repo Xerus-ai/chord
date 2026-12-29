@@ -1,6 +1,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { sharingApi, type Participant } from '@renderer/features/sharing/sharing-api';
 import { useCommentMentionsEnabled } from './comment-mentions';
+import { useCommentPost } from './use-comment-post';
 
 export interface MentionTextareaHandle {
   submit: () => void;
@@ -12,11 +13,16 @@ interface MentionTextareaProps {
   rows?: number;
   className?: string;
   autoFocus?: boolean;
-  /** Submit on plain Enter (Shift+Enter always inserts a newline). */
-  onSubmit: (text: string, mentionedUserIds: string[]) => void;
+  /**
+   * Submit on plain Enter (Shift+Enter always inserts a newline). Answers
+   * whether the comment was stored: the field keeps its text until it was.
+   */
+  onSubmit: (text: string, mentionedUserIds: string[]) => Promise<boolean>;
+  /** The comment was stored and the field cleared: a composer that opens for one comment closes. */
+  onPosted?: () => void;
   onCancel?: () => void;
-  /** Reports whether the field is empty so a parent submit button can disable. */
-  onEmptyChange?: (empty: boolean) => void;
+  /** Whether there is text to post and no post under way, for the parent's submit button. */
+  onCanSubmitChange?: (canSubmit: boolean) => void;
 }
 
 function participantLabel(p: Participant): string {
@@ -71,8 +77,9 @@ export const MentionTextarea = forwardRef<MentionTextareaHandle, MentionTextarea
       className = '',
       autoFocus = false,
       onSubmit,
+      onPosted,
       onCancel,
-      onEmptyChange,
+      onCanSubmitChange,
     },
     ref
   ) {
@@ -87,6 +94,7 @@ export const MentionTextarea = forwardRef<MentionTextareaHandle, MentionTextarea
     );
     const [query, setQuery] = useState<string | null>(null);
     const [activeIndex, setActiveIndex] = useState(0);
+    const { posting, post } = useCommentPost();
     const mentionsRef = useRef<Map<string, string>>(new Map());
     const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -167,19 +175,22 @@ export const MentionTextarea = forwardRef<MentionTextareaHandle, MentionTextarea
       return ids;
     }, []);
 
-    const submit = () => {
-      if (!value.trim()) return;
-      onSubmit(value.trim(), resolveMentions(value));
+    const submit = async () => {
+      const text = value.trim();
+      if (!text) return;
+      setQuery(null);
+      if (!(await post(() => onSubmit(text, resolveMentions(value))))) return;
       setValue('');
       mentionsRef.current.clear();
-      setQuery(null);
+      onPosted?.();
     };
 
-    useImperativeHandle(ref, () => ({ submit }));
+    useImperativeHandle(ref, () => ({ submit: () => void submit() }));
 
+    const canSubmit = value.trim().length > 0 && !posting;
     useEffect(() => {
-      onEmptyChange?.(value.trim().length === 0);
-    }, [value, onEmptyChange]);
+      onCanSubmitChange?.(canSubmit);
+    }, [canSubmit, onCanSubmitChange]);
 
     const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
       if (query !== null && matches.length > 0) {
@@ -206,7 +217,7 @@ export const MentionTextarea = forwardRef<MentionTextareaHandle, MentionTextarea
       }
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
-        submit();
+        void submit();
       }
       if (e.key === 'Escape') onCancel?.();
     };
@@ -220,6 +231,8 @@ export const MentionTextarea = forwardRef<MentionTextareaHandle, MentionTextarea
           onKeyDown={handleKeyDown}
           placeholder={mentionsEnabled ? `${placeholder}  @ to mention` : placeholder}
           rows={rows}
+          readOnly={posting}
+          aria-busy={posting}
           className={className}
         />
         {mentionsEnabled && rosterError?.workItemId === workItemId && (

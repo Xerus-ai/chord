@@ -321,7 +321,8 @@ describe('a comment on a document selection', () => {
     const { view } = render('document');
     await vi.waitFor(() => expect(view.querySelectorAll('.ProseMirror p')).toHaveLength(2));
     const [first, second] = view.querySelectorAll('.ProseMirror p');
-    await userEvent.dblClick(first);
+    // On the word: the line is wider than its text.
+    await userEvent.dblClick(first, { position: { x: 20, y: 10 } });
     await vi.waitFor(() =>
       expect(document.querySelector('button[title="Comment"]')).not.toBeNull()
     );

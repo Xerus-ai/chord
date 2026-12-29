@@ -22,7 +22,7 @@ interface CloudPageViewProps {
   mode: PageMode;
   /** Absent when the viewer cannot have the agent edit this page. */
   onAskAgent?: (element: PickedElement, instruction: string) => void;
-  onComment: (element: PickedElement, body: string) => void;
+  onComment: (element: PickedElement, body: string) => Promise<boolean>;
   /** The comments card's pins, at the stamped elements the view carries. */
   pins: PagePin[];
   selectedPin: number | null;

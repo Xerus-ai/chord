@@ -29,7 +29,7 @@ interface ArtifactPageViewProps {
   onTextEdited: (content: string) => void;
   /** Absent when the viewer cannot have the agent edit this page. */
   onAskAgent?: (element: PickedElement, instruction: string) => void;
-  onComment: (element: PickedElement, body: string) => void;
+  onComment: (element: PickedElement, body: string) => Promise<boolean>;
   /** The comments card's pins on the live page (shared-items step 1, S6). */
   pins: PagePin[];
   selectedPin: number | null;

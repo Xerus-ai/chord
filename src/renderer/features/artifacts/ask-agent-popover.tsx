@@ -1,6 +1,7 @@
 import type { Editor } from '@tiptap/react';
 import { MessageSquare, Sparkles } from 'lucide-react';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useCommentPost } from './use-comment-post';
 
 interface AskAgentPopoverProps {
   editor: Editor;
@@ -35,7 +36,7 @@ export function AskAgentPopover({ editor, onSubmit, onCancel }: AskAgentPopoverP
       quickActions
       style={{ top, left }}
       onAsk={(instruction) => onSubmit({ selection: selectedText, instruction })}
-      onCancel={onCancel}
+      onClose={onCancel}
     />
   );
 }
@@ -49,9 +50,14 @@ interface AskAgentCardProps {
   style: CSSProperties;
   /** Present when the viewer can have the agent act on the reference. */
   onAsk?: (instruction: string) => void;
-  /** Present when the reference can carry a comment thread; commenting is then the main action. */
-  onComment?: (body: string) => void;
-  onCancel?: () => void;
+  /**
+   * Present when the reference can carry a comment thread; commenting is then
+   * the main action. Answers whether the comment was stored: the card keeps
+   * its text until it was.
+   */
+  onComment?: (body: string) => Promise<boolean>;
+  /** Cancelled, or the comment was stored. */
+  onClose?: () => void;
 }
 
 /**
@@ -66,10 +72,12 @@ export function AskAgentCard({
   style,
   onAsk,
   onComment,
-  onCancel,
+  onClose,
 }: AskAgentCardProps) {
   const [text, setText] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const { posting, post } = useCommentPost();
+  const canSubmit = text.trim().length > 0 && !posting;
 
   useEffect(() => {
     setTimeout(() => textareaRef.current?.focus(), 50);
@@ -81,13 +89,14 @@ export function AskAgentCard({
     setText('');
   };
 
-  const comment = () => {
+  const comment = async () => {
     if (!onComment || !text.trim()) return;
-    onComment(text.trim());
+    if (!(await post(() => onComment(text.trim())))) return;
     setText('');
+    onClose?.();
   };
 
-  const submit = () => (onComment ? comment() : ask(text));
+  const submit = () => (onComment ? void comment() : ask(text));
   const placeholder = !onComment
     ? 'Ask the agent to…'
     : onAsk
@@ -135,17 +144,19 @@ export function AskAgentCard({
             e.preventDefault();
             submit();
           }
-          if (e.key === 'Escape') onCancel?.();
+          if (e.key === 'Escape') onClose?.();
         }}
         placeholder={placeholder}
         rows={2}
+        readOnly={posting}
+        aria-busy={posting}
         className="w-full resize-none rounded-md border border-border bg-surface-raised px-2 py-2 text-body tracking-body text-text outline-none transition-colors placeholder:text-text-passive focus:border-action-bg"
       />
 
       <div className="mt-2 flex items-center justify-end gap-2">
         <button
           type="button"
-          onClick={() => onCancel?.()}
+          onClick={() => onClose?.()}
           className="rounded-md px-2 py-1 text-tiny tracking-tiny font-medium text-text-passive transition-colors hover:text-text-muted"
         >
           Cancel
@@ -154,7 +165,7 @@ export function AskAgentCard({
           <button
             type="button"
             onClick={() => ask(text)}
-            disabled={!text.trim()}
+            disabled={!canSubmit}
             className="inline-flex items-center gap-1 rounded-md border border-border px-3 py-1 text-tiny tracking-tiny font-semibold text-text-muted transition-colors hover:border-border-strong hover:text-text disabled:text-text-disabled"
           >
             <Sparkles className="h-3 w-3" />
@@ -164,7 +175,7 @@ export function AskAgentCard({
         <button
           type="button"
           onClick={submit}
-          disabled={!text.trim()}
+          disabled={!canSubmit}
           className="rounded-md bg-action-bg px-3 py-1 text-tiny tracking-tiny font-semibold text-action-fg transition-[filter] hover:brightness-105 disabled:bg-action-bg-disabled disabled:text-action-fg-disabled"
         >
           {onComment ? 'Comment' : 'Send'}
