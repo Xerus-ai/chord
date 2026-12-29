@@ -263,6 +263,38 @@ describe('readFileDiff', () => {
     });
   });
 
+  it('reads a file whose folder became a file as deleted', async () => {
+    write(repo, 'docs/guide.md', 'committed\n');
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-m', 'docs');
+    fs.rmSync(path.join(repo, 'docs'), { recursive: true });
+    write(repo, 'docs', 'now a file\n');
+
+    expect(await readFileDiff(repo, 'docs/guide.md')).toEqual({
+      original: 'committed\n',
+      modified: '',
+    });
+  });
+
+  it('fails on a side it cannot read instead of showing the file as deleted', async () => {
+    fs.rmSync(path.join(repo, 'base.txt'));
+    fs.mkdirSync(path.join(repo, 'base.txt'));
+
+    await expect(readFileDiff(repo, 'base.txt')).rejects.toThrow('EISDIR');
+  });
+
+  it('refuses a path outside the checkout however it is spelled', async () => {
+    const outside = `${repo}-outside.txt`;
+    fs.writeFileSync(outside, 'secret\n');
+    try {
+      for (const spelled of [outside, `sub/../../${path.basename(outside)}`]) {
+        await expect(readFileDiff(repo, spelled)).rejects.toThrow('outside the checkout');
+      }
+    } finally {
+      fs.rmSync(outside);
+    }
+  });
+
   it('refuses a path that climbs out of the checkout', async () => {
     const outside = `${repo}-outside.txt`;
     fs.writeFileSync(outside, 'secret\n');

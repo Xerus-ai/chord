@@ -25,7 +25,9 @@ export async function readWorkingTreeFile(repoPath: string, filePath: string): P
     }
     return await readFile(current, 'utf-8');
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '';
+    const { code } = error as NodeJS.ErrnoException;
+    // ENOTDIR: the folder it was in is a file now.
+    if (code === 'ENOENT' || code === 'ENOTDIR') return '';
     throw error;
   }
 }
