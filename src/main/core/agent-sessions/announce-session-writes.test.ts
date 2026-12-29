@@ -17,6 +17,8 @@ import { removeDirSync } from '@main/lib/remove-dir-sync';
 const announced: { workItemId: string; topic?: string; rows: unknown[] }[] = [];
 /** The work item's agent at each announcement: a start records its own there first. */
 const agentWhenAnnounced: (string | null)[] = [];
+/** The work item's running sessions at each announcement. */
+const runningWhenAnnounced: string[][] = [];
 
 vi.mock('electron', async () => {
   const { electronWithTestKeychain } = await import('@main/core/account/_testing/test-keychain');
@@ -35,6 +37,7 @@ vi.mock('@main/lib/events', () => ({
       if (channel.name !== 'agent:sessions-changed') return;
       announced.push({ workItemId: data.workItemId, topic, rows: readRows(data.workItemId) });
       agentWhenAnnounced.push(readAgent(data.workItemId));
+      runningWhenAnnounced.push(listActiveSessions().map((s) => s.sessionId));
     },
     on: () => () => {},
   },
@@ -46,6 +49,8 @@ const { agentSessions, repos, workItems, workItemWorktrees } = await import(
 );
 const { AgentEventBridge } = await import('@main/core/chat-messages/agent-event-bridge');
 const { sendMessageToAgent } = await import('@main/core/chat-messages/send-to-agent');
+const { listActiveSessions } = await import('@main/core/work-items/active-sessions');
+const { detectTerminalShells } = await import('@main/core/terminal-shells/detect-terminal-shells');
 const { agentSessionsController } = await import('./controller');
 const { turnOffArtifactTools } = await import('@main/core/acp/_testing/acp-test-chat');
 
@@ -90,6 +95,7 @@ beforeEach(async () => {
     .values({ id: 'lane', workItemId: WORK_ITEM_ID, path: root, isPrimary: 1 });
   announced.length = 0;
   agentWhenAnnounced.length = 0;
+  runningWhenAnnounced.length = 0;
 });
 
 afterEach(() => vi.unstubAllEnvs());
@@ -180,5 +186,20 @@ describe('writes of a session row reach the renderer', () => {
     expect(readRows(WORK_ITEM_ID)).toHaveLength(1);
     expect(announced.at(-1)?.rows).toEqual(readRows(WORK_ITEM_ID));
     expect(agentWhenAnnounced).toEqual(['opencode']);
+  });
+  // Announced before it runs, a terminal's tab would mount and resume it: a second start.
+  it('announces a shell terminal once, when it is running', async () => {
+    const [shell] = detectTerminalShells({ platform: process.platform, env: process.env });
+    const created = await agentSessionsController.createShellTerminal({
+      workItemId: WORK_ITEM_ID,
+      shell: shell.id,
+    });
+    if (!created.success) throw new Error(`no shell terminal: ${created.error.type}`);
+    try {
+      expect(announced).toHaveLength(1);
+      expect(runningWhenAnnounced).toEqual([[created.data.session.id]]);
+    } finally {
+      await agentSessionsController.markDone(created.data.session.id);
+    }
   });
 });

@@ -52,6 +52,7 @@ const { useWorkItemSessions } = await import('@renderer/features/work-list/use-w
 const { openCenterTab, selectOpenCenterTabs, useCenterTabsStore } = await import(
   '@renderer/features/work-list/center-tabs-store'
 );
+const { getFocusedPane } = await import('@renderer/features/work-list/center-layout');
 const { queryClient } = await import('@renderer/lib/query-client');
 
 wireAgentSessionsInvalidation();
@@ -85,12 +86,12 @@ function Reader({ workItemId, name }: { workItemId: string; name: string }) {
 
 /** The centre strip: its rows, its open tabs, and Close on each. */
 function Strip({ workItemId }: { workItemId: string }) {
-  const { sessions, error, closeSession } = useWorkItemSessions(workItemId);
+  const { sessions, unreadLabel, closeSession } = useWorkItemSessions(workItemId);
   const tabs = useCenterTabsStore((store) => selectOpenCenterTabs(store, workItemId));
   return (
     <>
       <p data-testid="strip">
-        {error ? `error: ${error.message}` : sessions.map((s) => `${s.id}:${s.status}`).join(' ')}
+        {unreadLabel ?? sessions.map((s) => `${s.id}:${s.status}`).join(' ')}
       </p>
       <p data-testid="tabs">
         {tabs?.map((tab) => (tab.kind === 'session' ? tab.sessionId : tab.kind)).join(' ')}
@@ -114,6 +115,9 @@ function close(view: HTMLElement, sessionId: string): void {
   if (!button) throw new Error(`no Close for ${sessionId}`);
   flushSync(() => button.click());
 }
+
+const activeTab = (workItemId: string) =>
+  getFocusedPane(useCenterTabsStore.getState().layouts[workItemId]).active;
 
 /** Long enough for an answered read to reach the page. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
@@ -196,7 +200,7 @@ describe('the rows follow what main announces', () => {
     );
 
     await vi.waitFor(() => expect(text(view, 'rail')).toMatch(/^error: ./));
-    expect(text(view, 'strip')).toMatch(/^error: ./);
+    expect(text(view, 'strip')).toMatch(/^Couldn't read this work item's sessions: ./);
   });
 
   it('loads the rows, and sends a close, while the machine is offline', async () => {
@@ -272,11 +276,14 @@ describe('closing a session', () => {
     };
     const view = mount(both, queryClient);
     await vi.waitFor(() => expect(text(view, 'rail')).toBe('s-1:suspended s-2:active'));
+    const inFront = activeTab('wi-1');
 
     close(view, 's-1');
     expect(text(view, 'tabs')).toBe('s-2');
 
     await vi.waitFor(() => expect(text(view, 'tabs')?.split(' ').sort()).toEqual(['s-1', 's-2']));
+    // The user has moved on: a terminal put in front would take what they type.
+    expect(activeTab('wi-1')).toEqual(inFront);
   });
 });
 
@@ -316,7 +323,7 @@ describe('the tabs that follow the rows', () => {
     };
 
     const view = mount(<Strip workItemId="wi-1" />, queryClient);
-    await vi.waitFor(() => expect(text(view, 'strip')).toBe('error: database is locked'));
+    await vi.waitFor(() => expect(text(view, 'strip')).toContain('database is locked'));
 
     await settle();
     expect(text(view, 'tabs')).toBe('s-1 s-2 s-3');
