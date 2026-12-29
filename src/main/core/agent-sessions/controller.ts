@@ -3,7 +3,7 @@ import { asc, eq } from 'drizzle-orm';
 import { isValidProviderId, type AgentProviderId } from '@shared/agent-provider-registry';
 import { createRPCController } from '@shared/ipc/rpc';
 import { err, ok } from '@shared/result';
-import { claudeConversationExists } from '@main/core/agent-sessions/claude-conversation-store';
+import { makeClaudeResumable } from '@main/core/agent-sessions/claude-conversation-store';
 import { forgetEndedSession } from '@main/core/agent-sessions/forget-ended-session';
 import { collectPendingInputSessions } from '@main/core/agent-sessions/pending-input-sessions';
 import { selectRunningWorkItemIds } from '@main/core/agent-sessions/running-work-items';
@@ -207,7 +207,7 @@ export const agentSessionsController = createRPCController(
       if (
         args.resumeExternalSessionId &&
         providerId === 'claude' &&
-        !claudeConversationExists(cwd, args.resumeExternalSessionId)
+        !makeClaudeResumable(cwd, args.resumeExternalSessionId)
       ) {
         return err({ type: 'conversation_not_found' as const });
       }

@@ -318,11 +318,19 @@ export async function deleteWorkItem(id: string): Promise<Result<void, DeleteWor
   const [row] = await db.select().from(workItems).where(eq(workItems.id, id)).limit(1);
 
   if (row) {
-    // No lane's companion half may hold what a removal would lose: checked first.
     const worktreeRows = await db
       .select()
       .from(workItemWorktrees)
       .where(eq(workItemWorktrees.workItemId, id));
+    // A lane never checked out holds the user's repository, itself maybe a linked worktree: never
+    // removed here. Compared before anything goes, because a folder that cannot be read throws.
+    const registered = (await db.select({ path: repos.path }).from(repos)).map((repo) =>
+      comparablePath(repo.path)
+    );
+    const holdRepository = new Set(
+      worktreeRows.filter((w) => registered.includes(comparablePath(w.path))).map((w) => w.id)
+    );
+    // No lane's companion half may hold what a removal would lose.
     const removable = await checkLanesRemovable(worktreeRows);
     if (!removable.success) return removable;
     const solo = await releaseWorkItemSoloForRemoval(id);
@@ -364,15 +372,8 @@ export async function deleteWorkItem(id: string): Promise<Result<void, DeleteWor
     await stopWorkItemSessions(id);
 
     const nonPrimaryFirst = [...worktreeRows].sort((a, b) => a.isPrimary - b.isPrimary);
-    // A lane whose checkout was never created still holds the repository's
-    // path (see createWorkItem). That folder is the user's, and it can itself
-    // be a linked worktree — so no registered repository is ever removed here.
-    const registeredRepos = new Set(
-      (await db.select({ path: repos.path }).from(repos)).map((repo) => comparablePath(repo.path))
-    );
-
     for (const worktreeRow of nonPrimaryFirst) {
-      if (registeredRepos.has(comparablePath(worktreeRow.path))) continue;
+      if (holdRepository.has(worktreeRow.id)) continue;
       try {
         // Before removing the checkout: on Windows, `git worktree remove`
         // fails while a lifecycle terminal or any other process still has
