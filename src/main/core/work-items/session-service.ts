@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { eq, sql } from 'drizzle-orm';
 import type { AgentProviderId } from '@shared/agent-provider-registry';
 import { agentSessionExitedChannel } from '@shared/events/agentEvents';
+import { withTimeout } from '@shared/result';
 import type { TerminalShell } from '@shared/terminal-shells';
 import { scheduleSessionCloudSync } from '@main/core/agent-sessions/session-cloud-sync';
 import { SessionSupervisor } from '@main/core/agent-sessions/session-supervisor';
@@ -17,7 +18,6 @@ import { capture } from '@main/lib/telemetry';
 import {
   getActiveSession,
   hasOtherChatSession,
-  listActiveSessions,
   registerActiveSession,
   unregisterActiveSession,
 } from './active-sessions';
@@ -37,6 +37,9 @@ import { teardownSession } from './session-teardown';
 const supervisor = new SessionSupervisor();
 
 const RESPAWN_DELAY_MS = 500;
+
+/** An agent that never answers, or an approval window left open, must not hold a stop for good. */
+const LAUNCH_WAIT_MS = 10_000;
 
 function suspendDbSession(sessionId: string): void {
   const now = Math.floor(Date.now() / 1000);
@@ -131,11 +134,28 @@ function handleSessionExit(
   }
 }
 
+/** Launches still running: a stop has no session to tear down until its launch ends. */
+const launchesInProgress = new Map<string, Promise<void>>();
+
 export async function startSession(
   sessionId: string,
   workItemId: string,
   opts: StartSessionOptions
 ): Promise<string> {
+  const stop = stopsInProgress.get(sessionId);
+  if (stop) {
+    const { requests } = stop;
+    await stop.ended;
+    if (stop.requests > requests) {
+      throw new Error('The agent was stopped again before it could start.');
+    }
+  }
+  if (launchesInProgress.has(sessionId) && !supervisor.isDesired(sessionId)) {
+    throw new Error(
+      'The agent you stopped is still starting. If its approval window is open, answer it; otherwise restart Chord.'
+    );
+  }
+
   const transport = resolveTransport(opts.providerId, opts.kind);
   // The event epoch orders the work item's chat turn stream; a terminal
   // starting must not reset it mid-stream — nor may a second chat session
@@ -177,13 +197,16 @@ export async function startSession(
   };
 
   try {
-    const session = await launchSessionTransport(transport, sessionId, workItemId, opts, callbacks);
-    registerActiveSession(session);
+    const launch = launchSessionTransport(transport, sessionId, workItemId, opts, callbacks)
+      .then(registerActiveSession)
+      .finally(() => launchesInProgress.delete(sessionId));
+    launchesInProgress.set(sessionId, launch);
+    await launch;
 
     if (!supervisor.acceptSpawn(sessionId, spawnToken)) {
       log.info('session-service: stop landed during spawn, tearing down', { sessionId });
-      await teardownSession(session, { isOrphaned: true });
-      removeSession(sessionId);
+      // Joined, not asked for again: a second request would cancel a waiting start.
+      await (stopsInProgress.get(sessionId)?.ended ?? stopSession(sessionId));
       return sessionId;
     }
 
@@ -269,15 +292,18 @@ export function sendInput(sessionId: string, content: string): boolean {
 }
 
 /** Stops still running, so everyone who stops a session waits for the same end of it. */
-const stopsInProgress = new Map<string, Promise<void>>();
+const stopsInProgress = new Map<string, { ended: Promise<void>; requests: number }>();
 
-/** Resolves once the session is gone and can be started again. */
+/** Resolves once the session is gone and can be started again (a launch is given LAUNCH_WAIT_MS). */
 export function stopSession(sessionId: string): Promise<void> {
   const running = stopsInProgress.get(sessionId);
-  if (running) return running;
-  const stop = endSession(sessionId).finally(() => stopsInProgress.delete(sessionId));
-  stopsInProgress.set(sessionId, stop);
-  return stop;
+  if (running) {
+    running.requests += 1;
+    return running.ended;
+  }
+  const ended = endSession(sessionId).finally(() => stopsInProgress.delete(sessionId));
+  stopsInProgress.set(sessionId, { ended, requests: 1 });
+  return ended;
 }
 
 async function endSession(sessionId: string): Promise<void> {
@@ -286,35 +312,27 @@ async function endSession(sessionId: string): Promise<void> {
   // explicit stop in that window must still clear the desired flag and
   // cancel the pending respawn — otherwise the session resurrects while the
   // UI shows it stopped.
-  supervisor.stop(sessionId);
+  const wasRunning = supervisor.stop(sessionId);
   cancelPendingRespawn(sessionId);
+
+  const launch = launchesInProgress.get(sessionId);
+  if (launch) {
+    // A failed launch is its starter's to report; one that outlasts the wait
+    // is stopped by its starter when it comes up.
+    await withTimeout(launch, LAUNCH_WAIT_MS).catch((error: unknown) => {
+      log.info('session-service: stop found no launched session', String(error));
+    });
+  }
 
   const session = getActiveSession(sessionId);
   if (!session) return;
 
   if (session.kind === 'chat') session.bridge?.flushPartialTurn(session.workItemId);
-  await teardownSession(session, { isOrphaned: false });
+  await teardownSession(session, { isOrphaned: !wasRunning });
   if (session.kind === 'chat' && !hasOtherChatSession(session.workItemId, sessionId)) {
     clearSessionEpoch(session.workItemId);
   }
   removeSession(sessionId);
-}
-
-/** Persist in-flight turns across every active chat session — called from
-    before-quit, where sessions die with the process and would otherwise
-    lose everything streamed since the turn began. */
-export function flushAllPartialTurns(): void {
-  for (const session of listActiveSessions()) {
-    if (session.kind !== 'chat' || !session.bridge) continue;
-    try {
-      session.bridge.flushPartialTurn(session.workItemId);
-    } catch (e) {
-      log.warn('session-service: failed to flush partial turn on quit', {
-        sessionId: session.sessionId,
-        error: String(e),
-      });
-    }
-  }
 }
 
 // Pending respawn timers by sessionId, so an explicit stop during the
