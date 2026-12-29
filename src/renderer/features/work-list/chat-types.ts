@@ -124,6 +124,11 @@ export interface SystemEventEntry {
   /** Set when the row's metadata could not be read; the row renders degraded instead of vanishing. */
   degraded?: boolean;
   /**
+   * Who wrote the message a degraded row stands in for, so a chat that leaves
+   * out readable agent rows leaves out the unreadable ones too.
+   */
+  sender?: ChatMessageEntry['sender'];
+  /**
    * A history event. `history_reset`: a Reset to an earlier turn; the turns
    * between `targetTurnId` and this row are no longer in the agent's memory.
    * `forked_from`: the head of a forked chat, naming the chat and the time of

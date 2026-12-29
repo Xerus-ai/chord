@@ -75,7 +75,7 @@ function readHistoryEvent(meta: Record<string, unknown>): SystemEventEntry['even
 }
 
 /** The visible stand-in for a row whose metadata could not be read. */
-function degradedEntry(id: string, createdAt: number, createdAtMs: number): ChatEntry {
+function degradedEntry(id: string, createdAt: number, createdAtMs: number): SystemEventEntry {
   return {
     kind: 'system-event',
     id,
@@ -246,9 +246,9 @@ function rowToChatEntry(row: ChatRowShape): ChatEntry {
 
   const meta = parseRowMetadata(metadata);
   const block = meta && rowToBlock(row, meta);
-  if (!block) return degradedEntry(row.id, row.createdAt, row.createdAtMs);
-
   const sender: 'human' | 'agent' = row.senderType === 'agent' ? 'agent' : 'human';
+  if (!block) return { ...degradedEntry(row.id, row.createdAt, row.createdAtMs), sender };
+
   const name = row.senderName ?? (sender === 'agent' ? 'Agent' : 'User');
 
   return {
