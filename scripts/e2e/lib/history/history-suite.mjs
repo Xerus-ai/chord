@@ -113,10 +113,10 @@ async function checkTwoTurns(ctx, chat, lanePath) {
   );
 }
 
-/** Whether the chat session is among the app's running sessions now. */
-async function isChatRunning(account, sessionId) {
-  const { sessions } = await account.call('agentSessions.listRunningSessions');
-  return sessions.some((session) => session.sessionId === sessionId);
+/** Whether a chat process of the work item is alive now, in a turn or idle. */
+async function isChatRunning(account, workItemId) {
+  const { workItemIds } = await account.call('agentSessions.listRunningWorkItemIds');
+  return workItemIds.includes(workItemId);
 }
 
 async function checkReset(ctx, chat, lanePath) {
@@ -146,7 +146,7 @@ async function checkReset(ctx, chat, lanePath) {
     .then(() => true)
     .catch(() => false);
   const suspendedShown = await ctx.page.getByText('suspended', { exact: true }).count();
-  const running = await isChatRunning(ctx.account, chat.sessionId);
+  const running = await isChatRunning(ctx.account, chat.workItemId);
   await ctx.page.screenshot({ path: ctx.r.shot('reset-ready') });
   ctx.r.check(
     'after the Reset, no agent runs and the rail calls the chat ready, not suspended',
