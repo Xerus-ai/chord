@@ -34,6 +34,7 @@ const { CLAUDE_SESSION_ID, seedClaudeTranscript } = await import('./_testing/see
 const { buildResetFixture, clearResetTables, SESSION_ID, WORK_ITEM_ID, WORKTREE_ID } = await import(
   './_testing/reset-fixture'
 );
+const { events } = await import('@main/lib/events');
 const { forkToNewTab } = await import('./fork-to-new-tab');
 
 let repo: string;
@@ -222,5 +223,22 @@ describe('forkToNewTab (real DB, git and Agent SDK fork)', () => {
     } finally {
       removeDirSync(companion);
     }
+  });
+
+  it('tells the renderer about the new chat only once its thread is copied, or could not be', async () => {
+    const emit = vi.spyOn(events, 'emit');
+    const announced = () =>
+      emit.mock.calls.filter(([channel]) => channel.name === 'agent:sessions-changed').length;
+    await forkTurn1();
+    expect(announced()).toBe(1);
+
+    // The turn's checkpoint commit is gone from the repository: its copy fails.
+    await db.update(checkpoints).set({ commitSha: '0123456789012345678901234567890123456789' });
+    await expect(forkTurn1()).rejects.toThrow();
+
+    // The chat's row stays, so it has to show.
+    expect(db.select().from(agentSessions).all()).toHaveLength(3);
+    expect(announced()).toBe(2);
+    emit.mockRestore();
   });
 });

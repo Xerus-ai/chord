@@ -85,11 +85,13 @@ function Reader({ workItemId, name }: { workItemId: string; name: string }) {
 
 /** The centre strip: its rows, its open tabs, and Close on each. */
 function Strip({ workItemId }: { workItemId: string }) {
-  const { sessions, closeSession } = useWorkItemSessions(workItemId);
+  const { sessions, error, closeSession } = useWorkItemSessions(workItemId);
   const tabs = useCenterTabsStore((store) => selectOpenCenterTabs(store, workItemId));
   return (
     <>
-      <p data-testid="strip">{sessions.map((s) => `${s.id}:${s.status}`).join(' ')}</p>
+      <p data-testid="strip">
+        {error ? `error: ${error.message}` : sessions.map((s) => `${s.id}:${s.status}`).join(' ')}
+      </p>
       <p data-testid="tabs">
         {tabs?.map((tab) => (tab.kind === 'session' ? tab.sessionId : tab.kind)).join(' ')}
       </p>
@@ -162,13 +164,39 @@ describe('the rows follow what main announces', () => {
     expect(reads).toEqual(['wi-1']);
   });
 
+  it('reads again when a change is announced during the first read', async () => {
+    let answer = () => {};
+    readAnswer = (workItemId) => {
+      const found = structuredClone(rows.get(workItemId));
+      readAnswer = null;
+      return new Promise((resolve) => {
+        answer = () => resolve({ success: true, data: { sessions: found } });
+      });
+    };
+    const view = mount(<Reader workItemId="wi-1" name="rail" />, queryClient);
+    await vi.waitFor(() => expect(reads).toEqual(['wi-1']));
+
+    rows.set('wi-1', [...(rows.get('wi-1') ?? []), row('s-3', 'wi-1')]);
+    announce('wi-1');
+    answer();
+
+    await vi.waitFor(() => expect(text(view, 'rail')).toBe('s-1:active s-2:active s-3:active'));
+  });
+
   it('reports a failed read instead of an empty work item', async () => {
     queryClient.setDefaultOptions({ queries: { retry: false } });
     readAnswer = async () => ({ success: false, error: { type: 'database_locked' } });
 
-    const view = mount(<Reader workItemId="wi-1" name="rail" />, queryClient);
+    const view = mount(
+      <>
+        <Strip workItemId="wi-1" />
+        <Reader workItemId="wi-1" name="rail" />
+      </>,
+      queryClient
+    );
 
     await vi.waitFor(() => expect(text(view, 'rail')).toMatch(/^error: ./));
+    expect(text(view, 'strip')).toMatch(/^error: ./);
   });
 
   it('loads the rows, and sends a close, while the machine is offline', async () => {
@@ -234,6 +262,22 @@ describe('closing a session', () => {
     await vi.waitFor(() => expect(text(view, 'rail')).toBe('s-1:active s-2:active'));
     await vi.waitFor(() => expect(text(view, 'tabs')?.split(' ').sort()).toEqual(['s-1', 's-2']));
   });
+
+  it('brings back the tab of an idle chat, which no row change would reopen', async () => {
+    rows.set('wi-1', [{ ...row('s-1', 'wi-1', 'suspended'), kind: 'chat' }, row('s-2', 'wi-1')]);
+    openCenterTab('wi-1', { kind: 'session', sessionId: 's-1' });
+    openCenterTab('wi-1', { kind: 'session', sessionId: 's-2' });
+    markDone = async () => {
+      throw new Error('the agent did not stop');
+    };
+    const view = mount(both, queryClient);
+    await vi.waitFor(() => expect(text(view, 'rail')).toBe('s-1:suspended s-2:active'));
+
+    close(view, 's-1');
+    expect(text(view, 'tabs')).toBe('s-2');
+
+    await vi.waitFor(() => expect(text(view, 'tabs')?.split(' ').sort()).toEqual(['s-1', 's-2']));
+  });
 });
 
 describe('the tabs that follow the rows', () => {
@@ -258,6 +302,23 @@ describe('the tabs that follow the rows', () => {
     answer();
     await settle();
     expect(text(view, 'strip')).toBe('s-1:active s-2:active s-3:active');
+    expect(text(view, 'tabs')).toBe('s-1 s-2 s-3');
+  });
+
+  it('keep it when that read fails, as the rows are then still the old ones', async () => {
+    const first = mount(<Strip workItemId="wi-1" />, queryClient);
+    await vi.waitFor(() => expect(text(first, 'tabs')).toBe('s-1 s-2'));
+    unmountAll();
+    openCenterTab('wi-1', { kind: 'session', sessionId: 's-3' });
+    queryClient.setDefaultOptions({ queries: { retry: false } });
+    readAnswer = async () => {
+      throw new Error('database is locked');
+    };
+
+    const view = mount(<Strip workItemId="wi-1" />, queryClient);
+    await vi.waitFor(() => expect(text(view, 'strip')).toBe('error: database is locked'));
+
+    await settle();
     expect(text(view, 'tabs')).toBe('s-1 s-2 s-3');
   });
 });

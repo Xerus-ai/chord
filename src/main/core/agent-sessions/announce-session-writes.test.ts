@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,6 +15,8 @@ import { removeDirSync } from '@main/lib/remove-dir-sync';
  * the renderer re-read the old rows. Only the window transport is replaced.
  */
 const announced: { workItemId: string; topic?: string; rows: unknown[] }[] = [];
+/** The work item's agent at each announcement: a start records its own there first. */
+const agentWhenAnnounced: (string | null)[] = [];
 
 vi.mock('electron', async () => {
   const { electronWithTestKeychain } = await import('@main/core/account/_testing/test-keychain');
@@ -31,6 +34,7 @@ vi.mock('@main/lib/events', () => ({
     emit: (channel: { name: string }, data: { workItemId: string }, topic?: string) => {
       if (channel.name !== 'agent:sessions-changed') return;
       announced.push({ workItemId: data.workItemId, topic, rows: readRows(data.workItemId) });
+      agentWhenAnnounced.push(readAgent(data.workItemId));
     },
     on: () => () => {},
   },
@@ -42,6 +46,7 @@ const { agentSessions, repos, workItems, workItemWorktrees } = await import(
 );
 const { AgentEventBridge } = await import('@main/core/chat-messages/agent-event-bridge');
 const { sendMessageToAgent } = await import('@main/core/chat-messages/send-to-agent');
+const { agentSessionsController } = await import('./controller');
 const { turnOffArtifactTools } = await import('@main/core/acp/_testing/acp-test-chat');
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'chord-announce-writes-')));
@@ -59,7 +64,13 @@ function readRows(workItemId: string) {
     .all();
 }
 
+function readAgent(workItemId: string): string | null {
+  const [item] = db.select().from(workItems).where(eq(workItems.id, workItemId)).all();
+  return item.agentProvider;
+}
+
 beforeAll(async () => {
+  execFileSync('git', ['init', '--quiet', root]);
   await turnOffArtifactTools();
   await db.insert(repos).values({ id: 'r', alias: 'repo', path: root });
 });
@@ -78,6 +89,7 @@ beforeEach(async () => {
     .insert(workItemWorktrees)
     .values({ id: 'lane', workItemId: WORK_ITEM_ID, path: root, isPrimary: 1 });
   announced.length = 0;
+  agentWhenAnnounced.length = 0;
 });
 
 afterEach(() => vi.unstubAllEnvs());
@@ -150,5 +162,23 @@ describe('writes of a session row reach the renderer', () => {
 
     expect(sent.success).toBe(false);
     expect(announced.at(-1)?.rows).toEqual(readRows(WORK_ITEM_ID));
+  });
+
+  // Its tab resumes a terminal that is not running, so a row shown before the
+  // start would start it a second time.
+  it('announces a terminal whose agent could not start, once that start has begun', async () => {
+    await db.update(workItems).set({ agentProvider: 'claude' });
+    withoutAgents();
+
+    await expect(
+      agentSessionsController.createTerminal({
+        workItemId: WORK_ITEM_ID,
+        agentProviderId: 'opencode',
+      })
+    ).rejects.toThrow();
+
+    expect(readRows(WORK_ITEM_ID)).toHaveLength(1);
+    expect(announced.at(-1)?.rows).toEqual(readRows(WORK_ITEM_ID));
+    expect(agentWhenAnnounced).toEqual(['opencode']);
   });
 });
