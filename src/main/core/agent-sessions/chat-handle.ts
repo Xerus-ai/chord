@@ -3,15 +3,20 @@ import type { AgentQuestionAnswers } from '@shared/agent-questions';
 
 /**
  * A live chat session Chord drives in-process over a structured protocol —
- * a Claude Agent SDK query or a Codex app-server thread. Session code talks
- * to this, never to a transport, so every such agent gets live model/mode
+ * a Claude Agent SDK query, a Codex app-server thread or an ACP agent. Session
+ * code talks to this, never to a transport, so every such agent gets live model/mode
  * switches, interrupts and permission answers through one path.
  */
 export interface ChatSessionHandle {
   /** Delivers a user message; one sent mid-turn is taken after the running turn. */
   sendMessage: (text: string) => void;
-  /** Applies a model/effort/fast pick from the next turn on, keeping the conversation. */
-  applySelection: (selection: CatalogSelection) => Promise<void>;
+  /**
+   * Applies a model/effort/fast pick from the next turn on, keeping the
+   * conversation, and returns what the session now runs. `resolve` narrows the
+   * pick to what the session's catalog offers at that moment, so an agent whose
+   * catalog changes with its model asks again after switching.
+   */
+  applySelection: (resolve: () => Promise<CatalogSelection>) => Promise<CatalogSelection>;
   /** Switches to a mode id from the session's catalog (already resolved, never null). */
   setPermissionMode: (mode: string) => Promise<void>;
   interrupt: () => Promise<void>;
@@ -32,5 +37,6 @@ export interface ChatSessionHandle {
     action: 'approve' | 'reject' | 'adjust',
     feedback?: string
   ) => boolean;
-  close: () => void;
+  /** Ends the agent; a transport whose process outlives the call resolves once it is gone. */
+  close: () => void | Promise<void>;
 }

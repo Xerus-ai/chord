@@ -1,8 +1,7 @@
 import type { CloudCommand, CloudPermissionOption } from '@chord/protocol';
 import { eq } from 'drizzle-orm';
-import { getAcpConnection } from '@main/core/acp/acp-session-store';
-import { respondToWorkItemPermission } from '@main/core/acp/respond-to-permission';
-import { respondToWorkItemPlan } from '@main/core/acp/respond-to-plan';
+import { respondToWorkItemPermission } from '@main/core/agent-sessions/respond-to-permission';
+import { respondToWorkItemPlan } from '@main/core/agent-sessions/respond-to-plan';
 import { buildThreadDigest } from '@main/core/chat-messages/thread-digest';
 import { validateTargetSession } from '@main/core/chat-messages/validate-target-session';
 import { getActiveSessions } from '@main/core/work-items/active-sessions';
@@ -48,6 +47,25 @@ function findAnsweredOption(
     options.find((o) => o.optionId === optionKind) ??
     (optionKind === 'reject_once' ? options.find((o) => o.kind === 'reject_always') : undefined)
   );
+}
+
+/**
+ * The option the agent is told. "Allow always" can store a rule on the
+ * owner's machine that outlives the work item and the teammate's access to
+ * it, while the policy lets a teammate answer this one request: theirs allows
+ * once. Applied before the answer reaches any transport.
+ */
+function permittedOption(
+  option: CloudPermissionOption,
+  options: CloudPermissionOption[],
+  command: CloudCommand
+): CloudPermissionOption {
+  if (option.kind !== 'allow_always' || command.issuer_id === command.work_item_creator_id) {
+    return option;
+  }
+  const once = options.find((o) => o.kind === 'allow_once');
+  if (!once) throw new CommandExecutionError('only the owner can always allow this request');
+  return once;
 }
 
 /**
@@ -173,6 +191,11 @@ export async function executePermissionResponse(command: CloudCommand): Promise<
   if (!published) {
     throw new CommandExecutionError('unknown permission request');
   }
+  // The policy checked above is this command's work item's, so it covers only
+  // that work item's requests.
+  if (published.workItemId !== command.work_item_id) {
+    throw new CommandExecutionError('request belongs to another work item');
+  }
   if (published.status !== 'pending') {
     throw new CommandExecutionError('already resolved');
   }
@@ -185,7 +208,7 @@ export async function executePermissionResponse(command: CloudCommand): Promise<
   const outcome = await respondToWorkItemPermission(
     command.work_item_id,
     requestId,
-    option.optionId,
+    permittedOption(option, published.options, command).optionId,
     command.issuer_id
   );
   if (!outcome.ok) {
@@ -246,9 +269,8 @@ export async function executePlanResponse(command: CloudCommand): Promise<void> 
 
 /**
  * The same targets the renderer's stop button reaches: every active chat
- * session on the work item — a structured session (Claude, Codex) handles
- * interrupt in-process, ACP cancels over the connection. No session at all is a FAILED delivery
- * (interrupt has nothing to park against, by design).
+ * session on the work item. No session at all is a FAILED delivery (interrupt
+ * has nothing to park against, by design).
  */
 export function executeInterrupt(command: CloudCommand): void {
   assertIssuerMayDriveAgent(command);
@@ -263,20 +285,11 @@ export function executeInterrupt(command: CloudCommand): void {
   let interrupted = 0;
 
   for (const session of chatSessions) {
-    if (session.chatHandle) {
-      void session.chatHandle.interrupt().catch((e: unknown) => {
-        log.warn(`[commands] interrupt of ${session.sessionId} failed:`, e);
-      });
-      interrupted += 1;
-    } else if (session.mode === 'acp') {
-      const connection = getAcpConnection(session.sessionId);
-      if (connection) {
-        void connection.cancel().catch((e: unknown) => {
-          log.warn(`[commands] cancel of ${session.sessionId} failed:`, e);
-        });
-        interrupted += 1;
-      }
-    }
+    if (!session.chatHandle) continue;
+    void session.chatHandle.interrupt().catch((e: unknown) => {
+      log.warn(`[commands] interrupt of ${session.sessionId} failed:`, e);
+    });
+    interrupted += 1;
   }
 
   if (interrupted === 0) {

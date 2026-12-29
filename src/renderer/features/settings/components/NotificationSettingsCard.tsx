@@ -26,7 +26,7 @@ const NotificationSettingsCard: React.FC = () => {
       <SettingRow
         title="Notifications"
         description="Get notified when agents need your attention."
-        control={
+        control={(labelling) => (
           <>
             <ResetToDefaultButton
               visible={isFieldOverridden('enabled')}
@@ -35,12 +35,13 @@ const NotificationSettingsCard: React.FC = () => {
               disabled={loading}
             />
             <Switch
+              {...labelling}
               checked={notifications?.enabled ?? true}
               disabled={loading}
               onCheckedChange={(next) => update({ enabled: next })}
             />
           </>
-        }
+        )}
       />
       <div
         className={cn('flex flex-col', !notifications?.enabled && 'pointer-events-none opacity-33')}
@@ -48,7 +49,7 @@ const NotificationSettingsCard: React.FC = () => {
         <SettingRow
           title="Sound"
           description="Play audio cues for agent events."
-          control={
+          control={(labelling) => (
             <>
               <ResetToDefaultButton
                 visible={isFieldOverridden('sound')}
@@ -57,18 +58,19 @@ const NotificationSettingsCard: React.FC = () => {
                 disabled={loading}
               />
               <Switch
+                {...labelling}
                 checked={notifications?.sound ?? true}
                 disabled={loading}
                 onCheckedChange={(next) => update({ sound: next })}
               />
             </>
-          }
+          )}
         />
 
         <SettingRow
           title="Sound timing"
           description="When to play sounds."
-          control={
+          control={(labelling) => (
             <>
               <ResetToDefaultButton
                 visible={isFieldOverridden('soundFocusMode')}
@@ -80,7 +82,10 @@ const NotificationSettingsCard: React.FC = () => {
                 value={notifications?.soundFocusMode ?? 'always'}
                 onValueChange={(next) => update({ soundFocusMode: next as 'always' | 'unfocused' })}
               >
-                <SelectTrigger className="w-auto shrink-0 gap-2 [&>span]:line-clamp-none">
+                <SelectTrigger
+                  {...labelling}
+                  className="w-auto shrink-0 gap-2 [&>span]:line-clamp-none"
+                >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent className="min-w-max">
@@ -89,13 +94,13 @@ const NotificationSettingsCard: React.FC = () => {
                 </SelectContent>
               </Select>
             </>
-          }
+          )}
         />
 
         <SettingRow
           title="OS notifications"
           description="Show system banners when agents need attention or finish (while Chord is unfocused)."
-          control={
+          control={(labelling) => (
             <>
               <ResetToDefaultButton
                 visible={isFieldOverridden('osNotifications')}
@@ -104,12 +109,13 @@ const NotificationSettingsCard: React.FC = () => {
                 disabled={loading}
               />
               <Switch
+                {...labelling}
                 checked={notifications?.osNotifications ?? true}
                 disabled={loading}
                 onCheckedChange={(next) => update({ osNotifications: next })}
               />
             </>
-          }
+          )}
         />
       </div>
     </div>

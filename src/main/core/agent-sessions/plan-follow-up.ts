@@ -13,9 +13,7 @@ export function findPlanOwner(
   ownerSessionId: string | null
 ): ActiveSession | undefined {
   if (ownerSessionId === null) return undefined;
-  return sessions.find(
-    (s) => s.sessionId === ownerSessionId && (s.mode === 'acp' || s.chatHandle !== undefined)
-  );
+  return sessions.find((s) => s.sessionId === ownerSessionId && s.chatHandle !== undefined);
 }
 
 /**

@@ -27,16 +27,17 @@ const DefaultAgentSettingsCard: React.FC = () => {
     <SettingRow
       title="Default agent"
       description="The agent that will be selected by default when creating a new task."
-      control={
+      control={(labelling) => (
         <div className="w-[183px] shrink-0">
           <AgentSelector
+            {...labelling}
             value={defaultAgent}
             onChange={handleChange}
             disabled={loading || saving}
             className="w-full"
           />
         </div>
-      }
+      )}
     />
   );
 };

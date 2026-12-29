@@ -65,11 +65,12 @@ export class AcpLiveControls {
    * the selection the session now runs.
    */
   async applySelection(
-    resolve: (catalog: AgentControlCatalog) => CatalogSelection
+    resolve: (catalog: AgentControlCatalog) => CatalogSelection | Promise<CatalogSelection>
   ): Promise<CatalogSelection> {
-    const model = acpModelTarget(this.controls, this.sessionCatalog, resolve(this.sessionCatalog));
+    const pick = await resolve(this.sessionCatalog);
+    const model = acpModelTarget(this.controls, this.sessionCatalog, pick);
     if (model !== null) await this.set('model', model);
-    const selection = resolve(this.sessionCatalog);
+    const selection = await resolve(this.sessionCatalog);
     const effort = acpEffortTarget(this.controls, this.sessionCatalog, selection);
     if (effort !== null) await this.set('effort', effort);
     return selection;

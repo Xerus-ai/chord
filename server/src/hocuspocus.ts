@@ -13,9 +13,11 @@ import {
   type VersionTrigger,
 } from './artifact-version-rows.js';
 import { isUpgradeVersionAccepted, updateRequiredRefusal } from './client-version.js';
+import { createCollabGate } from './collab-gate.js';
 import { db, hasDb } from './db/client.js';
 import { artifacts, artifactVersionSnapshots, yjsDocuments } from './db/schema-artifacts.js';
 import { DEV_MODE, verifyAccessToken, type AuthClaims } from './middleware/auth.js';
+import { createCollabAuthLimiter } from './middleware/rate-limit.js';
 
 export interface HocuspocusContext {
   user: AuthClaims;
@@ -284,14 +286,16 @@ export async function resolveDocumentAccess(
 }
 
 export function createHocuspocusServer(port: number) {
+  const mayAuthenticate = createCollabAuthLimiter();
   const server = new Server<HocuspocusContext>({
     port,
     quiet: true,
-
-    async onAuthenticate({ token, documentName, connectionConfig, requestParameters }) {
+    ...createCollabGate<HocuspocusContext>(async (signIn) => {
+      const { token, documentName, connectionConfig, requestParameters } = signIn;
       // A client below the minimum desktop version, or naming none, is refused before the token.
       if (!isUpgradeVersionAccepted(requestParameters)) throw updateRequiredRefusal();
       const claims = await verifyAccessToken(token);
+      if (!mayAuthenticate(claims.userId)) throw new Error('Too many document sign-ins');
       const role = await resolveDocumentAccess(claims, documentName);
       // 'view' still gets sync (read access to live content) but Hocuspocus
       // will reject any update the client tries to apply.
@@ -299,7 +303,7 @@ export function createHocuspocusServer(port: number) {
         connectionConfig.readOnly = true;
       }
       return { user: claims };
-    },
+    }),
 
     async onLoadDocument({ documentName }) {
       const update = await readDocumentState(documentName);

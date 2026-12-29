@@ -84,6 +84,7 @@ it('answers file requests with method-not-found and touches no file', async () =
     cwd: lane,
     onSessionUpdate: () => {},
     onPermissionRequest: () => {},
+    onPermissionWithdrawn: () => {},
     onError: (error) => {
       throw error;
     },

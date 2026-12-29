@@ -16,6 +16,7 @@ import {
 } from '@main/db/schema-work-items';
 import { log } from '@main/lib/logger';
 import {
+  ChatStoppingError,
   deliverToDefaultSession,
   deliverToLiveSession,
   deliverToTargetSession,
@@ -32,6 +33,7 @@ import { validateTargetSession } from './validate-target-session';
 
 type DeliveryError =
   | { type: 'worktree_archived'; message: string; messageId: string }
+  | { type: 'chat_stopping'; message: string; messageId: string }
   | { type: 'agent_start_failed'; message: string; messageId: string };
 
 async function loadSessionService(): Promise<SessionServiceModule> {
@@ -122,6 +124,9 @@ async function deliverMessage(args: {
         message: e.message,
         messageId: args.messageId,
       });
+    }
+    if (e instanceof ChatStoppingError) {
+      return err({ type: 'chat_stopping' as const, message: e.message, messageId: args.messageId });
     }
     const message = String((e as Error)?.message || e);
     log.error('sendToAgent: agent session failed to start (message saved)', {

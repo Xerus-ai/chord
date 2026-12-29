@@ -54,24 +54,26 @@ export function TeamSharingPolicyCard() {
       <SettingRow
         title="Allow public links"
         description="Members can share an artifact with anyone who has the link — read-only, in a browser, no sign-in. Turning this off stops every existing public link until it is turned on again."
-        control={
+        control={(labelling) => (
           <Switch
+            {...labelling}
             checked={policy.data?.allow_public_links ?? false}
             disabled={disabled}
             onCheckedChange={(allow) => void update({ allow_public_links: allow })}
           />
-        }
+        )}
       />
       <SettingRow
         title="Allow publishing to Confluence"
         description="Authors can publish artifacts to Confluence. A published page is a copy that Confluence's own permissions govern."
-        control={
+        control={(labelling) => (
           <Switch
+            {...labelling}
             checked={policy.data?.allow_confluence_publishing ?? false}
             disabled={disabled}
             onCheckedChange={(allow) => void update({ allow_confluence_publishing: allow })}
           />
-        }
+        )}
       />
       {!isOwner && orgs.data && (
         <p className="text-tiny tracking-tiny text-text-passive">
