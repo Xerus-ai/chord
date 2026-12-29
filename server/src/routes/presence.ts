@@ -1,26 +1,13 @@
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { Router } from 'express';
 import { requireWorkItemRole } from '../access/access-middleware.js';
+import { callerOrgIds, orgTeammateIds } from '../access/org-teammates.js';
 import { db } from '../db/client.js';
 import { presence } from '../db/schema-sharing.js';
-import { orgMemberships, users, workItems } from '../db/schema.js';
+import { users, workItems } from '../db/schema.js';
 import { DEV_MODE, type AuthenticatedRequest } from '../middleware/auth.js';
 
 export const presenceRouter = Router();
-
-function callerOrgIds(userId: string) {
-  return db
-    .select({ org_id: orgMemberships.org_id })
-    .from(orgMemberships)
-    .where(eq(orgMemberships.user_id, userId));
-}
-
-function orgTeammateIds(userId: string) {
-  return db
-    .select({ user_id: orgMemberships.user_id })
-    .from(orgMemberships)
-    .where(inArray(orgMemberships.org_id, callerOrgIds(userId)));
-}
 
 presenceRouter.get('/online-users', async (req, res) => {
   const { user } = req as AuthenticatedRequest;
