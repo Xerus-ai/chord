@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { db } from '@main/db/client';
 import { syncQueue, type SyncQueueRow } from '@main/db/schema-sync';
 import { log } from '@main/lib/logger';
@@ -46,10 +46,14 @@ export async function processSyncRow(
   // earlier, and a payload merged into it since (mergeOrInsert merges into
   // pending rows) must be what is sent — the row is deleted once it is
   // delivered (devstation-83y). From here a merge lands in a new row. A row
-  // purged since it was selected is simply gone.
+  // purged since it was selected is simply gone. The claim is where a row
+  // becomes attempted: whatever becomes of the answer, the server may act on it.
   const row = db
     .update(syncQueue)
-    .set({ status: 'processing' })
+    .set({
+      status: 'processing',
+      lastAttemptedAt: sql`coalesce(${syncQueue.lastAttemptedAt}, ${ATTEMPTED_NO_BACKOFF})`,
+    })
     .where(and(eq(syncQueue.id, selected.id), eq(syncQueue.status, 'pending')))
     .returning()
     .get();
@@ -86,12 +90,8 @@ export async function processSyncRow(
 
     // Transient network/timeout failure, or the version gate closed between the
     // claim and the send (cloudFetch refuses before any request): revert without
-    // consuming a retry and stop the cycle so the batch is retried later. The
-    // server may have acted on a request whose answer was lost.
-    db.update(syncQueue)
-      .set({ status: 'pending', lastAttemptedAt: row.lastAttemptedAt ?? ATTEMPTED_NO_BACKOFF })
-      .where(eq(syncQueue.id, row.id))
-      .run();
+    // consuming a retry and stop the cycle so the batch is retried later.
+    db.update(syncQueue).set({ status: 'pending' }).where(eq(syncQueue.id, row.id)).run();
     log.warn('[sync-queue] transient send failure, deferring batch', {
       id: row.id,
       operation: row.operation,

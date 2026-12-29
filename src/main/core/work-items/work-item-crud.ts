@@ -385,12 +385,7 @@ export async function deleteWorkItem(id: string): Promise<Result<void, DeleteWor
     }
   }
 
-  // Read as it goes: a create can be delivered, and cloud_id stamped, while the
-  // checkouts above are removed.
-  const [deleted] = await db
-    .delete(workItems)
-    .where(eq(workItems.id, id))
-    .returning({ ownerAccountId: workItems.ownerAccountId, cloudId: workItems.cloudId });
-  syncQueueService.enqueueDelete(id, deleted);
+  await db.delete(workItems).where(eq(workItems.id, id));
+  syncQueueService.enqueueDelete(id, row);
   return ok();
 }

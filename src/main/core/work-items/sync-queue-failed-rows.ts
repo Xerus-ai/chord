@@ -1,6 +1,6 @@
 import { and, eq, inArray, like, notExists, sql } from 'drizzle-orm';
 import { db } from '@main/db/client';
-import { syncQueue } from '@main/db/schema-sync';
+import { syncQueue, type SyncQueueRow } from '@main/db/schema-sync';
 import { workItems } from '@main/db/schema-work-items';
 import { REVIVED } from './sync-queue-entities';
 import { QUEUE_ROW_WORK_ITEM_ID_SQL } from './work-item-account-ownership';
@@ -17,29 +17,48 @@ const WRITES_OF_DELETED_WORK_ITEMS = and(
   )
 );
 
+const CONFLICT_ERROR_PREFIX = 'HTTP 409:';
+
+/** The server's answer to a create whose id another creator holds. */
+function isCreateRefusedAsAnotherAccounts(row: SyncQueueRow): boolean {
+  return row.operation === 'create' && !!row.errorMessage?.startsWith(CONFLICT_ERROR_PREFIX);
+}
+
 /**
  * Replaces the creates and updates builds before devstation-tv8n.28 left
  * queued for deleted work items: sent, a create brings its item back in the
  * cloud. "Retry all" in such a build may already have done that, so each item
- * keeps, or gets, a delete. Runs at startup, idempotent; returns the items.
+ * keeps, or gets, a delete; not one whose create was answered 409, which is
+ * another account's. Runs at startup, idempotent; returns the items.
  */
 export function replaceWritesOfDeletedWorkItems(): number {
   return db.transaction((tx) => {
-    const removed = tx
-      .delete(syncQueue)
-      .where(WRITES_OF_DELETED_WORK_ITEMS)
-      .returning({ workItemId: syncQueue.entityId })
+    const removed = tx.delete(syncQueue).where(WRITES_OF_DELETED_WORK_ITEMS).returning().all();
+    const workItemIds = new Set(removed.map((row) => row.entityId));
+    if (workItemIds.size === 0) return 0;
+
+    const deletes = tx
+      .select({ workItemId: syncQueue.entityId })
+      .from(syncQueue)
+      .where(
+        and(eq(syncQueue.entityType, 'work_item'), inArray(syncQueue.entityId, [...workItemIds]))
+      )
       .all();
-    const workItemIds = new Set(removed.map((row) => row.workItemId));
-    for (const entityId of workItemIds) {
-      const queued = tx
-        .select({ id: syncQueue.id })
-        .from(syncQueue)
-        .where(and(eq(syncQueue.entityType, 'work_item'), eq(syncQueue.entityId, entityId)))
-        .get();
-      if (queued) continue;
+    const settled = new Set([
+      ...deletes.map((row) => row.workItemId),
+      ...removed.filter(isCreateRefusedAsAnotherAccounts).map((row) => row.entityId),
+    ]);
+    const owed = [...workItemIds].filter((id) => !settled.has(id));
+    if (owed.length > 0) {
       tx.insert(syncQueue)
-        .values({ entityType: 'work_item', operation: 'delete', entityId, payload: '{}' })
+        .values(
+          owed.map((entityId) => ({
+            entityType: 'work_item',
+            operation: 'delete',
+            entityId,
+            payload: '{}',
+          }))
+        )
         .run();
     }
     return workItemIds.size;
@@ -106,7 +125,7 @@ export function reviveCreatesFailedOnConflict(): number {
           eq(syncQueue.entityType, 'work_item'),
           eq(syncQueue.operation, 'create'),
           eq(syncQueue.status, 'failed'),
-          like(syncQueue.errorMessage, 'HTTP 409:%')
+          like(syncQueue.errorMessage, `${CONFLICT_ERROR_PREFIX}%`)
         )
       )
       .all()

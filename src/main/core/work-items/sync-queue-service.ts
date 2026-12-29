@@ -301,6 +301,7 @@ export class SyncQueueService implements IInitializable, IDisposable {
   }
 
   private resetInterruptedOperations(): void {
+    // A row an older build claimed carries no record of the attempt.
     db.update(syncQueue)
       .set({
         status: 'pending',

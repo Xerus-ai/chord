@@ -143,12 +143,7 @@ export function mergeOrInsertQueueRow<E extends SyncEntityType>(
 
 /** A create no drain has claimed: the cloud cannot have the item from it. */
 function isUntriedCreate(row: SyncQueueRow): boolean {
-  return (
-    row.operation === 'create' &&
-    row.status === 'pending' &&
-    row.retryCount === 0 &&
-    row.lastAttemptedAt === null
-  );
+  return row.operation === 'create' && row.lastAttemptedAt === null;
 }
 
 /**

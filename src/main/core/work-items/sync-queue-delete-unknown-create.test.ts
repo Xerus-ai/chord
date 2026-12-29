@@ -25,6 +25,7 @@ vi.mock('@main/db/client', async () => {
 const { db } = await import('@main/db/client');
 const { syncQueue } = await import('@main/db/schema-sync');
 const { repos, workItems } = await import('@main/db/schema-work-items');
+const { serverTraffic } = await import('@main/core/app/server-traffic');
 const { signInTestAccount } = await import('@main/core/account/_testing/test-account');
 const { syncQueueService } = await import('./sync-queue-service');
 const { deleteWorkItem } = await import('./work-item-crud');
@@ -194,6 +195,25 @@ describe('deleting an item the cloud stored without this machine knowing', () =>
     });
     expect(cloud.has(ITEM)).toBe(false);
   });
+
+  it('deletes it there when it is deleted before the launch after that quit sends anything', async () => {
+    cloud.add(ITEM);
+    insertLeftover('create', 'processing');
+    // As at boot: nothing is sent until the version check answers.
+    serverTraffic.hold();
+    try {
+      syncQueueService.initialize();
+      await deleteWorkItem(ITEM);
+      expect(queue()).toEqual([{ operation: 'delete', status: 'pending' }]);
+    } finally {
+      syncQueueService.dispose();
+      serverTraffic.apply({ state: 'supported', current: '1.0.0', minimum: null });
+    }
+
+    await drain();
+    expect(requests).toEqual([`DELETE /work-items/${ITEM}`]);
+    expect(cloud.has(ITEM)).toBe(false);
+  });
 });
 
 describe('a create the retry put back to pending', () => {
@@ -225,6 +245,17 @@ describe("deleting another account's item", () => {
     await drain();
     expect(requests).toEqual([]);
   });
+
+  it('sends nothing when two deletes of it overlap', async () => {
+    db.update(workItems).set({ ownerAccountId: 'user-someone-else' }).run();
+    cloud.add(ITEM);
+
+    await Promise.all([deleteWorkItem(ITEM), deleteWorkItem(ITEM)]);
+
+    expect(queue()).toEqual([]);
+    await drain();
+    expect(cloud.has(ITEM)).toBe(true);
+  });
 });
 
 describe('startup with a create an older build left for a deleted item', () => {
@@ -240,5 +271,30 @@ describe('startup with a create an older build left for a deleted item', () => {
     await vi.waitFor(() => expect(queue()).toEqual([]));
     expect(creates()).toEqual([]);
     expect(cloud.has(ITEM)).toBe(false);
+  });
+
+  it("leaves the item in the cloud when the server had answered that it is another account's", async () => {
+    db.delete(workItems).run();
+    cloud.add(ITEM);
+    insertLeftover('update', 'failed');
+    db.insert(syncQueue)
+      .values({
+        entityType: 'work_item',
+        operation: 'create',
+        entityId: ITEM,
+        payload: '{}',
+        status: 'failed',
+        retryCount: 5,
+        errorMessage: 'HTTP 409: {"error":"Work item id already exists"}',
+      })
+      .run();
+
+    syncQueueService.initialize();
+    expect(queue()).toEqual([]);
+    syncQueueService.dispose();
+
+    await drain();
+    expect(requests).toEqual([]);
+    expect(cloud.has(ITEM)).toBe(true);
   });
 });
