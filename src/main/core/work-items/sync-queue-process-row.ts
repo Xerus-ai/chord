@@ -8,7 +8,7 @@ import {
   WORK_ITEM_CHILD_ENTITIES,
   type SyncEntityType,
 } from './sync-queue-entities';
-import { NonRetryableSyncError } from './sync-queue-send';
+import { isDeferredSendError, NonRetryableSyncError } from './sync-queue-errors';
 import { purgeChildOperations } from './sync-queue-writes';
 
 /**
@@ -36,7 +36,7 @@ function nowSeconds(): number {
  * Claims one selected row, sends it (`send`), and records the outcome:
  * delivered rows are deleted; a parent-missing 404 waits (bounded by wall
  * clock); everything else retries with a bounded count, or fails out.
- * `proceed: false` stops the drain cycle (a transient network failure).
+ * `proceed: false` stops the drain cycle (the server was not reached or asked).
  */
 export async function processSyncRow(
   selected: SyncQueueRow,
@@ -63,11 +63,9 @@ export async function processSyncRow(
   try {
     result = await send(row);
   } catch (error) {
-    // A row that can never succeed — an unsupported operation, or a payload
-    // this client serialized wrong so JSON.parse throws — must fail-out,
-    // bounded and surfaced, NOT revert to pending. A revert adds
-    // no backoff, so the row stays first-eligible and re-throws
-    // every cycle, wedging the whole queue behind it (head-of-line block).
+    // A row that can never succeed — an unsupported operation, a payload this
+    // client serialized wrong so JSON.parse throws, or a reply it cannot read —
+    // fails out at once.
     if (error instanceof NonRetryableSyncError || error instanceof SyntaxError) {
       db.update(syncQueue)
         .set({
@@ -88,17 +86,24 @@ export async function processSyncRow(
       return { proceed: true, delivered: false };
     }
 
-    // Transient network/timeout failure, or the version gate closed between the
-    // claim and the send (cloudFetch refuses before any request): revert without
-    // consuming a retry and stop the cycle so the batch is retried later.
-    db.update(syncQueue).set({ status: 'pending' }).where(eq(syncQueue.id, row.id)).run();
-    log.warn('[sync-queue] transient send failure, deferring batch', {
-      id: row.id,
-      operation: row.operation,
-      entityId: row.entityId,
-      error: String(error),
-    });
-    return { proceed: false, delivered: false };
+    // The server was not reached, or not asked (signed out, or the version gate
+    // closed between the claim and the send): every row would meet the same, so
+    // revert without consuming a retry and stop the cycle.
+    if (isDeferredSendError(error)) {
+      db.update(syncQueue).set({ status: 'pending' }).where(eq(syncQueue.id, row.id)).run();
+      log.warn('[sync-queue] transient send failure, deferring batch', {
+        id: row.id,
+        operation: row.operation,
+        entityId: row.entityId,
+        error: String(error),
+      });
+      return { proceed: false, delivered: false };
+    }
+
+    // Anything else is this row's until shown otherwise: it backs off out of
+    // the way of the rows behind it, and is shown as failed if it persists.
+    recordFailedAttempt(row, String(error));
+    return { proceed: true, delivered: false };
   }
 
   if (result.ok) {
@@ -180,34 +185,29 @@ export async function processSyncRow(
     return { proceed: true, delivered: false };
   }
 
-  const retryCount = row.retryCount + 1;
-  const errorMessage = `HTTP ${result.status}: ${result.body}`.slice(0, ERROR_MESSAGE_MAX_LENGTH);
-
-  if (retryCount >= MAX_RETRIES) {
-    db.update(syncQueue)
-      .set({ status: 'failed', retryCount, lastAttemptedAt: nowSeconds(), errorMessage })
-      .where(eq(syncQueue.id, row.id))
-      .run();
-    log.error('[sync-queue] operation permanently failed after max retries', {
-      id: row.id,
-      operation: row.operation,
-      entityId: row.entityId,
-      retryCount,
-      status: result.status,
-      body: result.body,
-    });
-  } else {
-    db.update(syncQueue)
-      .set({ status: 'pending', retryCount, lastAttemptedAt: nowSeconds(), errorMessage })
-      .where(eq(syncQueue.id, row.id))
-      .run();
-    log.warn('[sync-queue] operation failed, scheduled for retry', {
-      id: row.id,
-      operation: row.operation,
-      entityId: row.entityId,
-      retryCount,
-      status: result.status,
-    });
-  }
+  recordFailedAttempt(row, `HTTP ${result.status}: ${result.body}`);
   return { proceed: true, delivered: false };
+}
+
+/** Spends one of the row's retries: back to pending with backoff, or failed after MAX_RETRIES. */
+function recordFailedAttempt(row: SyncQueueRow, reason: string): void {
+  const retryCount = row.retryCount + 1;
+  const errorMessage = reason.slice(0, ERROR_MESSAGE_MAX_LENGTH);
+  const status = retryCount >= MAX_RETRIES ? 'failed' : 'pending';
+  db.update(syncQueue)
+    .set({ status, retryCount, lastAttemptedAt: nowSeconds(), errorMessage })
+    .where(eq(syncQueue.id, row.id))
+    .run();
+  const details = {
+    id: row.id,
+    operation: row.operation,
+    entityId: row.entityId,
+    retryCount,
+    error: errorMessage,
+  };
+  if (status === 'failed') {
+    log.error('[sync-queue] operation permanently failed after max retries', details);
+  } else {
+    log.warn('[sync-queue] operation failed, scheduled for retry', details);
+  }
 }
