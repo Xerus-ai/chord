@@ -3,7 +3,7 @@
  * (devstation-tv8n.215): its approval prompt reached the renderer but not main's own record, so
  * main's next snapshot said nobody was waiting and the needs-input dot went out.
  */
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import type { Pty } from '@main/core/pty/pty';
 
 vi.mock('electron', async () => {
@@ -29,7 +29,7 @@ const { wireAgentClassifier } = await import('./classifier-wiring');
 
 const REF = { sessionId: 's-gemini', workItemId: 'wi-gemini', worktreeId: 'wt-gemini' };
 
-beforeEach(async () => {
+beforeAll(async () => {
   await db.insert(repos).values({ id: 'r-gemini', alias: 'chord', path: '/tmp/chord' });
   await db
     .insert(workItems)
@@ -40,6 +40,9 @@ beforeEach(async () => {
   await db
     .insert(agentSessions)
     .values({ id: REF.sessionId, workItemId: REF.workItemId, kind: 'terminal', status: 'active' });
+});
+
+beforeEach(() => {
   vi.useFakeTimers();
 });
 
@@ -85,4 +88,30 @@ it('main reports a prompt read from the terminal until the agent moves on', () =
   terminal.print(`${'done '.repeat(120)}[INSERT]`);
   vi.advanceTimersByTime(3000);
   expect(waiting()).toEqual([]);
+});
+
+/**
+ * Seconds after an event the classifier holds back the next one. A prompt answered, or asked, in
+ * that time has no later output to correct the record, so holding it back left the dot wrong.
+ */
+it('a prompt answered or asked right after another event is not held back', () => {
+  const terminal = createTerminal();
+  wireAgentClassifier({
+    pty: terminal.pty,
+    providerId: 'gemini',
+    projectId: 'r-gemini',
+    taskId: REF.workItemId,
+    conversationId: REF.sessionId,
+  });
+  const settleAfter = (output: string) => {
+    terminal.print(output);
+    vi.advanceTimersByTime(3000);
+    return waiting();
+  };
+
+  expect(settleAfter('Action Required: run npm test?')).toEqual([REF]);
+  expect(settleAfter(`${'done '.repeat(120)}[INSERT]`)).toEqual([]);
+  expect(settleAfter('Action Required: run npm install?')).toEqual([REF]);
+  // Output that says nothing about the agent's state has still pushed the prompt away.
+  expect(settleAfter('building '.repeat(80))).toEqual([]);
 });
