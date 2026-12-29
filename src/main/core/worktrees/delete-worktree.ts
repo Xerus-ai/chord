@@ -11,6 +11,7 @@ import {
   type SoloRemovalRefusal,
 } from '@main/core/solo/solo-lane-removal';
 import { comparablePath } from '@main/core/utils/comparable-path';
+import { isMissingPath } from '@main/core/utils/real-path';
 import { stopWorktreeSessions } from '@main/core/work-items/stop-checkout-sessions';
 import {
   checkLaneRemovable,
@@ -34,11 +35,6 @@ export type DeleteWorktreeError =
   | LaneRemovalRefusal
   | { type: 'checkpoint_cleanup_failed'; message: string }
   | { type: 'checkout_remove_failed'; message: string };
-
-function isMissingPath(error: unknown): boolean {
-  const code = (error as NodeJS.ErrnoException).code;
-  return code === 'ENOENT' || code === 'ENOTDIR';
-}
 
 /**
  * A folder that belongs to the user, not to a lane: a registered repository

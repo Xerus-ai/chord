@@ -1,7 +1,16 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { dirname, join } from 'node:path';
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { shortNameOf } from '@main/core/utils/_testing/short-name-of';
 import { removeDirSync } from '@main/lib/remove-dir-sync';
 import {
   encodeClaudeProjectDir,
@@ -70,6 +79,106 @@ describe('resolveClaudeResumeId', () => {
   it('starts fresh when no resume was asked for, or there is no id', () => {
     expect(resolveClaudeResumeId(cwd, false, kept)).toBeUndefined();
     expect(resolveClaudeResumeId(cwd, true, undefined)).toBeUndefined();
+  });
+});
+
+describe('a lane reached by another spelling of its folder', () => {
+  const session = '44444444-4444-4444-8444-444444444444';
+  let root: string;
+  let lane: string;
+  let linked: string;
+
+  beforeEach(() => {
+    root = realpathSync.native(mkdtempSync(join(tmpdir(), 'claude-lane-')));
+    lane = join(root, 'lane');
+    linked = join(root, 'linked');
+    mkdirSync(lane);
+    symlinkSync(lane, linked, 'junction');
+  });
+
+  afterEach(() => removeDirSync(root));
+
+  /** Writes a transcript in the project directory named after `spelling`; returns its path. */
+  function keepUnder(spelling: string): string {
+    const dir = join(configDir, 'projects', spelling.replace(/[^A-Za-z0-9]/g, '-'));
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, `${session}.jsonl`);
+    writeFileSync(file, '{}\n');
+    return file;
+  }
+
+  it('finds the conversation kept under the real path, where Claude writes', () => {
+    const file = keepUnder(lane);
+    expect(resolveClaudeTranscriptPath(linked, session)).toBe(file);
+  });
+
+  // Claude Code keeps a Windows short name or a `subst` drive as spelled, and earlier forks were
+  // moved to the spelled path: missing one starts a fresh conversation, or retires the chat.
+  it('finds the conversation kept under the path as spelled', () => {
+    const file = keepUnder(linked);
+    expect(resolveClaudeTranscriptPath(linked, session)).toBe(file);
+  });
+
+  // An imported session, or a fork an earlier version wrote: `claude --resume` looks under its own
+  // name for the folder alone. Both names stay one file, so a `claude` run there keeps its history.
+  it('puts a conversation kept under another name where the CLI resumes it', () => {
+    const kept = keepUnder(linked);
+    expect(resolveClaudeResumeId(linked, true, session)).toBe(session);
+    const resumed = join(
+      configDir,
+      'projects',
+      lane.replace(/[^A-Za-z0-9]/g, '-'),
+      `${session}.jsonl`
+    );
+    appendFileSync(resumed, 'next turn\n');
+    expect(readFileSync(kept, 'utf8')).toBe('{}\nnext turn\n');
+    expect(resolveClaudeResumeId(linked, true, session)).toBe(session);
+  });
+
+  // "No conversation" starts a fresh one, or retires the chat: not an answer to a failed read.
+  it('fails on a folder it cannot read', () => {
+    const loop = join(root, 'loop');
+    symlinkSync(loop, loop, 'junction');
+    expect(() => resolveClaudeResumeId(loop, true, session)).toThrow(/ELOOP/);
+  });
+
+  it('names the directory Claude runs from: the link followed', () => {
+    expect(encodeClaudeProjectDir(linked)).toBe(lane.replace(/[^A-Za-z0-9]/g, '-'));
+  });
+
+  // macOS keeps a decomposed name as it was made (`e` and a combining accent, two characters), and
+  // the CLI composes the path before naming its directory: one character, one dash.
+  it.each([
+    ['darwin', 'caf-'],
+    ['linux', 'cafe-'],
+  ])('names an accented folder on %s as the CLI does there', (platform, name) => {
+    const accented = join(root, 'cafe\u0301');
+    mkdirSync(accented);
+    const original = Object.getOwnPropertyDescriptor(process, 'platform');
+    if (!original) throw new Error('process.platform has no descriptor');
+    Object.defineProperty(process, 'platform', { ...original, value: platform });
+    try {
+      expect(encodeClaudeProjectDir(accented)).toBe(
+        `${root.replace(/[^A-Za-z0-9]/g, '-')}-${name}`
+      );
+    } finally {
+      Object.defineProperty(process, 'platform', original);
+    }
+  });
+
+  it.runIf(process.platform === 'win32')('finds both spellings of a Windows short name', () => {
+    const folder = join(root, 'a lane with a long name');
+    mkdirSync(folder);
+    const short = shortNameOf(folder);
+    expect(short).toContain('~');
+    const spelled = keepUnder(short);
+    expect(resolveClaudeTranscriptPath(short, session)).toBe(spelled);
+    expect(encodeClaudeProjectDir(short)).toBe(short.replace(/[^A-Za-z0-9]/g, '-'));
+    removeDirSync(dirname(spelled));
+    const long = keepUnder(realpathSync.native(short));
+    expect(resolveClaudeTranscriptPath(short, session)).toBe(long);
+    expect(resolveClaudeResumeId(short, true, session)).toBe(session);
+    expect(resolveClaudeTranscriptPath(short, session)).toBe(spelled);
   });
 });
 
