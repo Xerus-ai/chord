@@ -23,7 +23,7 @@ vi.mock('@main/db/client', async () => {
   return { db: createMigratedTestDb() };
 });
 
-const root = realpathSync(mkdtempSync(join(tmpdir(), 'chord-import-session-')));
+const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'chord-import-session-')));
 const configDir = join(root, 'claude-config');
 mkdirSync(configDir, { recursive: true });
 const previousConfigDir = process.env.CLAUDE_CONFIG_DIR;

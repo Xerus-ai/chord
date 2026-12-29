@@ -67,7 +67,7 @@ describe('listBranchPicks', () => {
   let teammateRepo: string;
 
   beforeEach(async () => {
-    root = fs.mkdtempSync(path.join(os.tmpdir(), 'create-from-branches-'));
+    root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'create-from-branches-')));
     remoteDir = path.join(root, 'remote.git');
     repoDir = path.join(root, 'repo');
     teammateRepo = path.join(root, 'teammate');
