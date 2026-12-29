@@ -1,16 +1,4 @@
-import {
-  and,
-  desc,
-  eq,
-  exists,
-  inArray,
-  isNotNull,
-  isNull,
-  ne,
-  or,
-  sql,
-  type SQL,
-} from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { db } from '../db/client.js';
 import { artifacts } from '../db/schema-artifacts.js';
@@ -96,25 +84,23 @@ function computeWorkItemAccess(row: WorkItemAccessRow, userId: string): WorkItem
 /**
  * computeWorkItemAccess as a condition on `work_items`, for a query that lists
  * them: true for the items the user reaches. An item reached only through its
- * artifacts is not one. Change the two together.
+ * artifacts is not one. Change the two together. The subqueries do not refer
+ * to the outer row, so Postgres reads each once instead of once per item.
  */
 export function workItemReachableBy(userId: string): SQL {
-  const memberRow = db
-    .select({ id: resourceMembers.id })
+  const sharedWithUser = db
+    .select({ work_item_id: resourceMembers.work_item_id })
     .from(resourceMembers)
-    .where(
-      and(
-        eq(resourceMembers.work_item_id, workItems.id),
-        isNull(resourceMembers.artifact_id),
-        eq(resourceMembers.user_id, userId)
-      )
-    );
-  const teamMembership = db
-    .select({ user_id: orgMemberships.user_id })
+    .where(and(isNull(resourceMembers.artifact_id), eq(resourceMembers.user_id, userId)));
+  const orgsOfUser = db
+    .select({ org_id: orgMemberships.org_id })
     .from(orgMemberships)
-    .where(and(eq(orgMemberships.org_id, workItems.org_id), eq(orgMemberships.user_id, userId)));
-  const openToTeam = and(eq(workItems.general_access, 'team'), exists(teamMembership));
-  return sql`(${eq(workItems.creator_id, userId)} or ${exists(memberRow)} or ${openToTeam})`;
+    .where(eq(orgMemberships.user_id, userId));
+  const openToTeam = and(
+    eq(workItems.general_access, 'team'),
+    inArray(workItems.org_id, orgsOfUser)
+  );
+  return sql`(${eq(workItems.creator_id, userId)} or ${inArray(workItems.id, sharedWithUser)} or ${openToTeam})`;
 }
 
 const workItemMember = alias(resourceMembers, 'work_item_member');
