@@ -196,7 +196,7 @@ describe('a send that got no reply', () => {
     await syncQueueService.processQueue();
 
     expect(queueRow(A)).toMatchObject(UNTOUCHED);
-    expect(queueRow(B)).toMatchObject({ ...UNTOUCHED, lastAttemptedAt: null });
+    expect(queueRow(B)).toMatchObject(UNTOUCHED);
   });
 
   it.each<[string, Reply]>([
@@ -273,6 +273,6 @@ describe('a sign-out in the middle of a cycle', () => {
 
     expect(sent).toEqual([`POST ${A}`]);
     expect(queueRow(A)).toBeUndefined();
-    expect(queueRow(B)).toMatchObject({ ...UNTOUCHED, lastAttemptedAt: null });
+    expect(queueRow(B)).toMatchObject(UNTOUCHED);
   });
 });
