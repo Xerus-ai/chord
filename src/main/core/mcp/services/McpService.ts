@@ -15,6 +15,19 @@ import { readServers, updateServers } from '../utils/config-io';
 import { getAgentMcpMeta, getAllMcpAgentIds } from '../utils/config-paths';
 import { mcpServerToRaw, rawEntryToMcpFields, rawToMcpServer } from '../utils/conversion';
 
+/** Some agents' configs could not be updated; `errors` holds each one's own error. */
+export class McpUpdateError extends AggregateError {
+  constructor(
+    errors: Error[],
+    message: string,
+    /** The agents whose config was changed all the same. */
+    readonly updated: string[]
+  ) {
+    super(errors, message);
+    this.name = 'McpUpdateError';
+  }
+}
+
 export class McpService {
   constructor(private readonly homeDir: string) {}
 
@@ -133,18 +146,25 @@ export class McpService {
   /**
    * Apply a change to every agent's config. An agent whose file cannot be read, parsed or
    * written is reported with the reason; the others are still updated. The rejection is an
-   * AggregateError holding each agent's own error.
+   * McpUpdateError, which names the agents that were.
    */
   private async updateEachAgent(
     change: (meta: AgentMcpMeta, servers: ServerMap) => ServerMap | null
   ): Promise<void> {
     const errors: Error[] = [];
     const failures: string[] = [];
+    const updated: string[] = [];
     for (const agentId of getAllMcpAgentIds()) {
       const meta = getAgentMcpMeta(agentId, this.homeDir);
       if (!meta) continue;
       try {
-        await updateServers(meta, (servers) => change(meta, servers));
+        let changes = false;
+        await updateServers(meta, (servers) => {
+          const next = change(meta, servers);
+          changes = next !== null;
+          return next;
+        });
+        if (changes) updated.push(agentId);
       } catch (err: unknown) {
         log.error(`Failed to update MCP config for ${agentId}:`, err);
         const error = err instanceof Error ? err : new Error(String(err));
@@ -153,7 +173,11 @@ export class McpService {
       }
     }
     if (errors.length) {
-      throw new AggregateError(errors, `Failed to update MCP config for ${failures.join('; ')}`);
+      throw new McpUpdateError(
+        errors,
+        `Failed to update MCP config for ${failures.join('; ')}`,
+        updated
+      );
     }
   }
 }

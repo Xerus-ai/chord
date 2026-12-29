@@ -16,13 +16,14 @@ import { mount, unmountAll } from './mount';
 
 let answers: Record<string, () => unknown> = {};
 let saves: unknown[][] = [];
+let saveAnswer: unknown = { success: true };
 
 Object.assign(window, {
   electronAPI: {
     invoke: async (channel: string, ...args: unknown[]) => {
       if (channel === 'mcp.saveServer') {
         saves.push(args);
-        return { success: true };
+        return saveAnswer;
       }
       const answer = answers[channel];
       if (!answer) throw new Error(`the MCP view asked the main process for ${channel}`);
@@ -98,18 +99,31 @@ async function openServer(): Promise<void> {
   await expect.poll(() => dialogButton(/^Save/)() !== undefined).toBe(true);
 }
 
-const toggle = (name: string) => click(dialogButton(new RegExp(`^${name}$`)));
+/** An agent's button; its logo may carry a title before the name. */
+const toggle = (name: string) => click(dialogButton(new RegExp(`${name}$`)));
+
+async function chooseTransport(name: string): Promise<void> {
+  await click(
+    () => document.body.querySelector<HTMLElement>('[role="dialog"] [role="combobox"]') ?? undefined
+  );
+  await click(() =>
+    [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(
+      (option) => option.textContent?.trim() === name
+    )
+  );
+}
 
 /** Saves the open form; returns the agents it was saved to and the ones it named deselected. */
 async function save(): Promise<{ providers: string[]; deselected: unknown }> {
   await click(dialogButton(/^Save/));
   await expect.poll(() => saves.length).toBe(1);
-  const [server, deselected] = saves[0];
+  const [server, deselected] = saves.shift()!;
   return { providers: (server as McpServer).providers, deselected };
 }
 
 beforeEach(() => {
   saves = [];
+  saveAnswer = { success: true };
 });
 
 afterEach(() => {
@@ -134,5 +148,43 @@ describe('saving an edited MCP server', () => {
     await toggle('Cursor');
 
     expect(await save()).toEqual({ providers: ['claude'], deselected: [] });
+  });
+
+  it('names no agent when the transport went to http and back', async () => {
+    renderView(['claude', 'codex']);
+    await openServer();
+    await chooseTransport('http');
+    await chooseTransport('stdio');
+
+    expect(await save()).toEqual({ providers: ['claude', 'codex'], deselected: [] });
+  });
+
+  it('names an agent that cannot hold the http server it became', async () => {
+    renderView(['claude', 'codex']);
+    await openServer();
+    await chooseTransport('http');
+    const url = () => document.body.querySelector('[placeholder="https://mcp.example.com"]');
+    await expect.poll(() => url() !== null).toBe(true);
+    await userEvent.fill(url()!, 'https://example.com/mcp');
+
+    expect(await save()).toEqual({ providers: ['claude'], deselected: ['codex'] });
+  });
+
+  it('names an agent a failed save wrote, once it is deselected, and no agent it did not', async () => {
+    renderView(['claude']);
+    await openServer();
+    await toggle('Cursor');
+    await toggle('Codex');
+    saveAnswer = { success: false, error: 'codex: broken', updated: ['claude', 'cursor'] };
+    expect(await save()).toEqual({ providers: ['claude', 'cursor', 'codex'], deselected: [] });
+    await expect
+      .poll(() => document.body.querySelector('[role="dialog"]')?.textContent)
+      .toContain('codex: broken');
+
+    await toggle('Cursor');
+    await toggle('Codex');
+    saveAnswer = { success: true };
+
+    expect(await save()).toEqual({ providers: ['claude'], deselected: ['cursor'] });
   });
 });

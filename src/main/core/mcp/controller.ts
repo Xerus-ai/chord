@@ -1,10 +1,11 @@
 import { AGENT_PROVIDERS } from '@shared/agent-providers';
 import type { DependencyId } from '@shared/dependencies';
 import { createRPCController } from '@shared/ipc/rpc';
-import type { McpProvidersResponse, McpServer } from '@shared/mcp/types';
+import type { McpProvidersResponse } from '@shared/mcp/types';
 import { localDependencyManager } from '@main/core/dependencies/dependency-manager';
 import { log } from '@main/lib/logger';
 import { mcpArgSchemas } from './controller-args';
+import { createMcpServerHandlers } from './server-handlers';
 import { mcpService } from './services/McpService';
 import { agentSupportsHttp, getAllMcpAgentIds } from './utils/config-paths';
 
@@ -22,35 +23,7 @@ function mapProviders(agentIds: string[]): McpProvidersResponse[] {
 }
 
 const handlers = {
-  loadAll: async () => {
-    try {
-      const data = await mcpService.loadAll();
-      return { success: true, data };
-    } catch (error) {
-      log.error('Failed to load MCP servers:', error);
-      return { success: false, error: error instanceof Error ? error.message : String(error) };
-    }
-  },
-
-  saveServer: async (server: McpServer, deselected?: string[]) => {
-    try {
-      await mcpService.saveServer(server, deselected);
-      return { success: true };
-    } catch (error) {
-      log.error('Failed to save MCP server:', error);
-      return { success: false, error: error instanceof Error ? error.message : String(error) };
-    }
-  },
-
-  removeServer: async (serverName: string) => {
-    try {
-      await mcpService.removeServer(serverName);
-      return { success: true };
-    } catch (error) {
-      log.error('Failed to remove MCP server:', error);
-      return { success: false, error: error instanceof Error ? error.message : String(error) };
-    }
-  },
+  ...createMcpServerHandlers(mcpService),
 
   getProviders: async () => {
     try {

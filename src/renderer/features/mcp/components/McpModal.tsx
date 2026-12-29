@@ -22,9 +22,11 @@ import {
 } from '@renderer/lib/ui/select';
 import { KeyValueSection, type KVEntry } from './KeyValueSection';
 import {
+  agentsForTransport,
   findMissingCredentials,
   getCatalogEntry,
   getInitialState,
+  McpSaveError,
   type McpModalMode,
 } from './mcp-modal-state';
 import { ProviderSelect } from './ProviderSelect';
@@ -32,7 +34,7 @@ import { ProviderSelect } from './ProviderSelect';
 interface McpModalProps extends BaseModalProps {
   mode: McpModalMode;
   providers: McpProvidersResponse[];
-  /** `deselected`: the agents the form opened with that the user took off the server. */
+  /** `deselected`: the agents that have the server, as far as the form knows, and lose it. */
   onSave: (server: McpServer, deselected: string[]) => Promise<void>;
   onRemove?: (serverName: string) => void;
 }
@@ -61,6 +63,8 @@ export const McpModal: React.FC<McpModalProps> = ({
     catalogEntry?.credentialKeys.filter((c) => c.required).map((c) => c.key) ?? [];
 
   const initial = getInitialState(mode);
+  // The agents that have the server: those the form opened with and those a failed save wrote.
+  const agentsWithServer = useRef(new Set(initial.providers));
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
@@ -85,6 +89,7 @@ export const McpModal: React.FC<McpModalProps> = ({
       const v = form.state.values;
       const filledHeaders = v.headerEntries.filter((e) => e.key && e.value);
       const filledEnv = v.envEntries.filter((e) => e.key && e.value);
+      const saveTo = agentsForTransport(v.selectedProviders, v.transport, initial, providers);
       const server: McpServer = {
         name: v.name,
         transport: v.transport,
@@ -100,12 +105,15 @@ export const McpModal: React.FC<McpModalProps> = ({
         env: filledEnv.length
           ? Object.fromEntries(filledEnv.map((e) => [e.key, e.value]))
           : undefined,
-        providers: v.selectedProviders,
+        providers: saveTo,
       };
-      const deselected = initial.providers.filter((id) => !v.selectedProviders.includes(id));
+      const deselected = [...agentsWithServer.current].filter((id) => !saveTo.includes(id));
       await onSave(server, deselected);
       onSuccess(server);
     } catch (e) {
+      if (e instanceof McpSaveError) {
+        for (const id of e.updated) agentsWithServer.current.add(id);
+      }
       setSaveError(e instanceof Error ? e.message : String(e));
     } finally {
       setSaving(false);
@@ -152,18 +160,7 @@ export const McpModal: React.FC<McpModalProps> = ({
                   <FieldLabel>Transport</FieldLabel>
                   <Select
                     value={field.state.value}
-                    onValueChange={(v) => {
-                      const next = v as 'stdio' | 'http';
-                      field.handleChange(next);
-                      if (next === 'http') {
-                        form.setFieldValue('selectedProviders', (prev) => {
-                          return prev.filter((id) => {
-                            const provider = providers.find((p) => p.id === id);
-                            return provider?.supportsHttp ?? true;
-                          });
-                        });
-                      }
-                    }}
+                    onValueChange={(v) => field.handleChange(v as 'stdio' | 'http')}
                   >
                     <SelectTrigger>
                       <SelectValue />
@@ -275,7 +272,12 @@ export const McpModal: React.FC<McpModalProps> = ({
                 {(transport) => (
                   <ProviderSelect
                     providers={providers}
-                    selectedProviders={field.state.value}
+                    selectedProviders={agentsForTransport(
+                      field.state.value,
+                      transport,
+                      initial,
+                      providers
+                    )}
                     transport={transport}
                     onToggle={(id) => {
                       field.handleChange(
@@ -321,7 +323,8 @@ export const McpModal: React.FC<McpModalProps> = ({
             const canSave =
               !!values.name.trim() &&
               !saving &&
-              values.selectedProviders.length > 0 &&
+              agentsForTransport(values.selectedProviders, values.transport, initial, providers)
+                .length > 0 &&
               missingCredentials.length === 0 &&
               !!(values.transport === 'http' ? values.url.trim() : values.command.trim());
             return (
