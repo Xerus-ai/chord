@@ -152,6 +152,13 @@ describe('fetchAnthropicCatalog', () => {
     });
   });
 
+  // Offline, the request reports its error as an event: unheard, the library would load forever.
+  it('fails when GitHub cannot be reached', async () => {
+    https.globalAgent.createConnection = () => net.connect(1, '127.0.0.1');
+
+    await expect(fetchAnthropicCatalog()).rejects.toThrow(/ECONNREFUSED/);
+  });
+
   it('fails when the list itself cannot be read', async () => {
     await expect(fetchAnthropicCatalog()).rejects.toThrow(/HTTP 404/);
   });
