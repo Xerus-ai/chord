@@ -7,7 +7,7 @@ import {
   type OpenInAppConfig,
   type OpenInAppId,
   type PlatformKey,
-} from '@shared/openInApps';
+} from '@shared/open-in-apps';
 import { useAppSettingsKey } from '@renderer/features/settings/use-app-settings-key';
 import { rpc } from '@renderer/lib/ipc';
 

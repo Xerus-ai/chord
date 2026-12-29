@@ -358,6 +358,19 @@ describe('test:mutation break (2dgv.115)', () => {
     expect(r.stdout).not.toMatch(/^error /m);
   }, 840_000);
 
+  // devstation-tv8n: a suite that points HOME at its own folder sees it in os.homedir(), as in the
+  // test run. In a worker thread process.env is a copy, and the suites that guard the user's real
+  // home refuse to run.
+  it('runs suites in a process, so a changed HOME reaches os.homedir()', () => {
+    const dir = toy(STRONG);
+    put(dir, {
+      'src/home.test.ts':
+        "import { homedir } from 'node:os';\nimport { expect, it } from 'vitest';\nimport { isSmall } from './calc';\n\nit('reads the home a suite set', () => {\n  process.env.HOME = process.env.USERPROFILE = import.meta.dirname;\n  expect(homedir()).toBe(import.meta.dirname);\n  expect(isSmall(1)).toBe(true);\n});\n",
+    });
+    const r = run(dir, '--changed', 'HEAD', '--break', '50');
+    expect(r.status, r.stdout + r.stderr).toBe(0);
+  }, 420_000);
+
   // PR #53 review: a change no test reaches is untested code, not a crash: its mutants are listed
   // as not covered and the score is 0.
   it('lists the mutants of a change no test reaches as not covered', () => {

@@ -1,5 +1,5 @@
 import type { AgentProviderId } from '@shared/agent-provider-registry';
-import type { OpenInAppId } from '@shared/openInApps';
+import type { OpenInAppId } from '@shared/open-in-apps';
 import type { TaskLifecycleStatus } from '@shared/tasks';
 
 type EmptyProps = Record<string, never>;
