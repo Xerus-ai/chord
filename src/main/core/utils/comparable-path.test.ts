@@ -3,8 +3,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { removeDirSync } from '@main/lib/remove-dir-sync';
+import { CAN_DENY_FOLDER, denyFolder } from '@main/utils/_testing/deny-folder';
 import { shortNameOf } from './_testing/short-name-of';
-import { comparablePath, expandShortNames } from './comparable-path';
+import { comparablePath, comparableRealPath, expandShortNames } from './comparable-path';
 
 describe('expandShortNames', () => {
   // The deletion guards compare what this returns: a folder it could not read, passed off as
@@ -55,5 +56,25 @@ describe('comparablePath', () => {
 
   it('keeps a Windows path recorded elsewhere as it is spelled', () => {
     expect(comparablePath('Q:\\None\\LANE~1\\App', 'win32')).toBe('q:\\none\\lane~1\\app');
+  });
+});
+
+describe('comparableRealPath', () => {
+  // The deletion guard compares lanes with registered repositories by this: a repository behind a
+  // folder it cannot read, passed off as spelled, would not match a link to it, and would go.
+  it.runIf(CAN_DENY_FOLDER)('fails on a folder it cannot read, not on one that is gone', () => {
+    const root = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'comparable-real-path-')));
+    const locked = path.join(root, 'locked');
+    mkdirSync(path.join(locked, 'repo'), { recursive: true });
+    const restore = denyFolder(locked);
+    try {
+      expect(() => comparableRealPath(path.join(locked, 'repo'))).toThrow(/EPERM|EACCES/);
+      expect(comparableRealPath(path.join(root, 'gone'))).toBe(
+        comparablePath(path.join(root, 'gone'))
+      );
+    } finally {
+      restore();
+      removeDirSync(root);
+    }
   });
 });

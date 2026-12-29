@@ -2,6 +2,7 @@ import path from 'node:path';
 import { LocalExecutionContext } from '@main/core/execution-context/local-execution-context';
 import { comparableRealPath } from '@main/core/utils/comparable-path';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
+import { realPathOrNull } from '@main/core/utils/real-path';
 import { createKeyedQueue } from './keyed-queue';
 
 /**
@@ -16,18 +17,29 @@ import { createKeyedQueue } from './keyed-queue';
  */
 const queue = createKeyedQueue();
 
-/** The repository's shared git folder, or the folder itself when git finds no repository there. */
+/** git's message in English (`LC_ALL=C`): its exit code, 128, covers every fatal error. */
+function saysNoRepository(error: unknown): boolean {
+  return /not a git repository/.test((error as { stderr?: string }).stderr ?? '');
+}
+
+/**
+ * The repository's shared git folder, or the folder itself when it is missing or holds no
+ * repository: `run` meets the same folder and reports it in its own terms. Any other failure
+ * throws, because a key the repository's other checkouts do not share would lock nothing.
+ */
 async function repositoryKey(checkoutPath: string): Promise<string> {
+  if (realPathOrNull(checkoutPath) === null) return comparableRealPath(checkoutPath);
   try {
     const { stdout } = await new LocalExecutionContext({ root: checkoutPath }).exec(
       GIT_EXECUTABLE,
-      ['rev-parse', '--git-common-dir']
+      ['rev-parse', '--git-common-dir'],
+      { env: { LC_ALL: 'C' } }
     );
     // Relative for a main checkout, absolute for a linked worktree.
     return comparableRealPath(path.resolve(checkoutPath, stdout.trim()));
-  } catch {
-    // Missing, or not a repository: `run` meets the same folder and reports it in its own terms.
-    return comparableRealPath(checkoutPath);
+  } catch (error) {
+    if (saysNoRepository(error)) return comparableRealPath(checkoutPath);
+    throw error;
   }
 }
 

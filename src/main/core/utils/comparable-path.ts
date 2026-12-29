@@ -1,4 +1,3 @@
-import { existsSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { foldPathCase } from '@main/utils/path-containment';
 import { realPathOrNull } from './real-path';
@@ -36,7 +35,10 @@ export function comparablePath(
   return foldPathCase(onThisDisk ? expandShortNames(resolved) : resolved, platform);
 }
 
-/** `comparablePath` of the folder itself, whichever link or spelling names it; as given when it is gone. */
+/**
+ * `comparablePath` of the folder itself, whichever link or spelling names it; as given when it is
+ * gone. A folder that cannot be read throws, as in `expandShortNames`.
+ */
 export function comparableRealPath(folder: string): string {
-  return comparablePath(existsSync(folder) ? realpathSync.native(folder) : folder);
+  return comparablePath(realPathOrNull(folder) ?? folder);
 }
