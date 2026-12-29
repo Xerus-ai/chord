@@ -4,8 +4,8 @@ import { entryTransport } from './adapters';
 export interface AgentServers {
   meta: AgentMcpMeta;
   /**
-   * What the agent's file held when the form was filled: by the time of a save, or of its retry,
-   * the file may be broken or already changed by the save itself. `null` when it was not read.
+   * What the agent's file holds; what it last held when it cannot be read; or, for the retry of a
+   * failed save, what it held before that save. `null` when it was never read.
    */
   servers: ServerMap | null;
   /** Whether the file can be read now. */
@@ -34,7 +34,7 @@ export function createTransportPicker(
   const deciding = sameUrl.length ? sameUrl : stated;
   const shared =
     deciding.length && deciding.every(({ transport }) => transport === 'sse') ? 'sse' : 'http';
-  const unreadable = stated.filter(({ readable }) => !readable).map(({ agentId }) => agentId);
+  const unreadable = deciding.filter(({ readable }) => !readable).map(({ agentId }) => agentId);
 
   return (meta, servers) => {
     const own = heldTransport(meta, servers, server.name);

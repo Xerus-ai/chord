@@ -229,6 +229,88 @@ describe('McpService.saveServer with an SSE server', () => {
     expect(await readDocs('copilot')).toEqual({ type: 'http', url: HTTP_URL, tools: ['*'] });
   });
 
+  it('adds a removed server anew as HTTP though the remove failed for another agent', async () => {
+    await writeServers('claude', { docs: { type: 'sse', url: SSE_URL } });
+    await loadDocs();
+    await fs.mkdir(path.join(home, '.cursor'));
+    await fs.writeFile(path.join(home, ...FILES.cursor), '{"mcpServers": {');
+    await expect(service.removeServer('docs')).rejects.toThrow(/cursor/);
+
+    const save = service.saveServer({
+      name: 'docs',
+      transport: 'http',
+      url: HTTP_URL,
+      providers: ['claude'],
+    });
+
+    await expect(save).rejects.toThrow(/cursor/);
+    expect(await readDocs('claude')).toEqual({ type: 'http', url: HTTP_URL });
+  });
+
+  it('goes by a type that was changed in the file since the load', async () => {
+    await writeServers('claude', { docs: { type: 'sse', url: SSE_URL } });
+    const docs = await loadDocs();
+    await writeServers('claude', { docs: { type: 'http', url: SSE_URL } });
+
+    await service.saveServer({ ...docs, providers: ['claude', 'copilot'] });
+
+    expect(await readDocs('copilot')).toEqual({ type: 'http', url: SSE_URL, tools: ['*'] });
+  });
+
+  it('goes by a changed type too after a save that failed only for an unselected agent', async () => {
+    await writeServers('claude', { docs: { type: 'sse', url: SSE_URL } });
+    const docs = await loadDocs();
+    await fs.mkdir(path.join(home, '.cursor'));
+    await fs.writeFile(path.join(home, ...FILES.cursor), '{"mcpServers": {');
+    await expect(service.saveServer(docs)).rejects.toThrow(/cursor/);
+    await writeServers('claude', { docs: { type: 'http', url: SSE_URL } });
+
+    const save = service.saveServer({ ...docs, providers: ['claude', 'copilot'] });
+
+    await expect(save).rejects.toThrow(/cursor/);
+    expect(await readDocs('copilot')).toEqual({ type: 'http', url: SSE_URL, tools: ['*'] });
+  });
+
+  it('keeps it when the servers are loaded again between a failed move and its retry', async () => {
+    const copilotJson = path.join(home, ...FILES.copilot);
+    await writeServers('claude', { docs: { type: 'sse', url: SSE_URL } });
+    await fs.mkdir(path.dirname(copilotJson));
+    await fs.writeFile(copilotJson, '{"mcpServers": {');
+    const moved = { ...(await loadDocs()), providers: ['copilot'] };
+    await expect(service.saveServer(moved)).rejects.toThrow(/copilot/);
+    await fs.writeFile(copilotJson, '{"mcpServers": {}}');
+    await service.loadAll();
+
+    await service.saveServer(moved);
+
+    expect(await readDocs('copilot')).toEqual({ type: 'sse', url: SSE_URL, tools: ['*'] });
+  });
+
+  it('knows an SSE entry of a broken config from before a load that could not read it', async () => {
+    await writeServers('claude', { docs: { type: 'sse', url: SSE_URL } });
+    await writeServers('cursor', { docs: { url: SSE_URL } });
+    await loadDocs();
+    await fs.writeFile(path.join(home, '.claude.json'), '{"mcpServers": {');
+    const docs = await loadDocs();
+
+    const save = service.saveServer({ ...docs, providers: ['cursor', 'gemini'] });
+
+    await expect(save).rejects.toThrow(/gemini: .*claude/);
+    await expect(fs.stat(path.join(home, '.gemini'))).rejects.toThrow('ENOENT');
+  });
+
+  it('does not wait for a broken config whose entry is for another URL than the saved one', async () => {
+    await writeServers('claude', { docs: { type: 'http', url: HTTP_URL } });
+    await writeServers('qwen', { docs: { url: SSE_URL } });
+    const docs = await loadDocs();
+    await fs.writeFile(path.join(home, ...FILES.qwen), '{"mcpServers": {');
+
+    const save = service.saveServer({ ...docs, providers: ['claude', 'copilot', 'qwen'] });
+
+    await expect(save).rejects.toThrow(/qwen/);
+    expect(await readDocs('copilot')).toEqual({ type: 'http', url: HTTP_URL, tools: ['*'] });
+  });
+
   it('writes a server no agent holds yet as HTTP', async () => {
     await service.saveServer({
       name: 'docs',

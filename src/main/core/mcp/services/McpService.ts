@@ -21,8 +21,14 @@ export class McpService {
 
   private _writeLock = Promise.resolve();
 
-  /** Per agent, the servers last read for the form; dropped once a change reached every file. */
-  private readonly loaded = new Map<string, ServerMap>();
+  /** Per agent, the servers its file held when it could last be read. */
+  private readonly lastRead = new Map<string, ServerMap>();
+
+  /**
+   * Per server name, what a save that failed for an agent it was meant for started from. That save
+   * changed the other files, so only this still tells its retry what the server was.
+   */
+  private readonly unfinished = new Map<string, AgentServers[]>();
 
   private async withWriteLock<T>(fn: () => Promise<T>): Promise<T> {
     const prev = this._writeLock;
@@ -45,7 +51,6 @@ export class McpService {
       for (const { meta, servers: rawServers } of await this.readEachAgent()) {
         if (!rawServers) continue;
         const { agentId } = meta;
-        this.loaded.set(agentId, rawServers);
         const canonical = adaptReverse(meta.adapter, rawServers);
 
         for (const [name, raw] of Object.entries(canonical)) {
@@ -95,8 +100,15 @@ export class McpService {
     return this.withWriteLock(async () => {
       const selectedProviders = new Set(server.providers);
       const raw = mcpServerToRaw(server);
+      const agents = await this.agentsBeforeSave(server.name);
       const transportFor =
-        server.transport === 'http' ? createTransportPicker(server, await this.formAgents()) : null;
+        server.transport === 'http' ? createTransportPicker(server, agents) : null;
+      this.unfinished.delete(server.name);
+      const onFailure = (failed: string[]) => {
+        if (failed.some((agentId) => selectedProviders.has(agentId))) {
+          this.unfinished.set(server.name, agents);
+        }
+      };
       return this.updateEachAgent((meta, servers) => {
         if (!selectedProviders.has(meta.agentId)) return removeEntry(servers, server.name);
         const wanted = transportFor ? { ...raw, type: transportFor(meta, servers) } : raw;
@@ -111,21 +123,25 @@ export class McpService {
           );
         }
         return { ...servers, [server.name]: adaptedEntry };
-      });
+      }, onFailure);
     });
   }
 
   async removeServer(serverName: string): Promise<void> {
-    return this.withWriteLock(() =>
-      this.updateEachAgent((_meta, servers) => removeEntry(servers, serverName))
-    );
+    return this.withWriteLock(() => {
+      this.unfinished.delete(serverName);
+      return this.updateEachAgent((_meta, servers) => removeEntry(servers, serverName));
+    });
   }
 
-  /** Every agent with the servers the form was filled from. */
-  private async formAgents(): Promise<AgentServers[]> {
+  /** Every agent with its servers from before the save of that name, or before the one it retries. */
+  private async agentsBeforeSave(name: string): Promise<AgentServers[]> {
+    const before = new Map(
+      this.unfinished.get(name)?.map(({ meta, servers }) => [meta.agentId, servers])
+    );
     return (await this.readEachAgent()).map(({ meta, servers }) => ({
       meta,
-      servers: this.loaded.get(meta.agentId) ?? servers,
+      servers: before.get(meta.agentId) ?? servers ?? this.lastRead.get(meta.agentId) ?? null,
       readable: servers !== null,
     }));
   }
@@ -137,7 +153,9 @@ export class McpService {
       const meta = getAgentMcpMeta(agentId, this.homeDir);
       if (!meta) continue;
       try {
-        agents.push({ meta, servers: await readServers(meta) });
+        const servers = await readServers(meta);
+        this.lastRead.set(agentId, servers);
+        agents.push({ meta, servers });
       } catch (err) {
         log.warn(`Failed to read MCP config for ${agentId}:`, err);
         agents.push({ meta, servers: null });
@@ -149,11 +167,13 @@ export class McpService {
   /**
    * Apply a change to every agent's config. An agent whose file cannot be read, parsed or
    * written is reported with the reason; the others are still updated. The rejection is an
-   * AggregateError holding each agent's own error.
+   * AggregateError holding each agent's own error; `onFailure` gets those agents' ids first.
    */
   private async updateEachAgent(
-    change: (meta: AgentMcpMeta, servers: ServerMap) => ServerMap | null
+    change: (meta: AgentMcpMeta, servers: ServerMap) => ServerMap | null,
+    onFailure?: (agentIds: string[]) => void
   ): Promise<void> {
+    const failed: string[] = [];
     const errors: Error[] = [];
     const failures: string[] = [];
     for (const agentId of getAllMcpAgentIds()) {
@@ -164,14 +184,15 @@ export class McpService {
       } catch (err: unknown) {
         log.error(`Failed to update MCP config for ${agentId}:`, err);
         const error = err instanceof Error ? err : new Error(String(err));
+        failed.push(agentId);
         errors.push(error);
         failures.push(`${agentId}: ${error.message}`);
       }
     }
     if (errors.length) {
+      onFailure?.(failed);
       throw new AggregateError(errors, `Failed to update MCP config for ${failures.join('; ')}`);
     }
-    this.loaded.clear();
   }
 }
 
