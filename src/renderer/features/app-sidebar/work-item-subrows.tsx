@@ -6,6 +6,7 @@ import { cn } from '@renderer/utils/utils';
 import { ArchivedLanesSection } from './archived-lanes-section';
 import { LaneActionsButton, LaneLabel, LaneRowMenu, type LaneRowHandlers } from './lane-row';
 import { labelLaneSessions } from './lane-session-labels';
+import { SessionRowTitle } from './session-row-title';
 import type { AgentSessionMode } from './sidebar-options-model';
 import { CompareCueText } from './work-item-row-parts';
 
@@ -116,18 +117,15 @@ export function WorkItemSubrows({
                 <div key={session.sessionId}>
                   <button
                     type="button"
-                    // The row may show the title shortened; its name is the whole one.
-                    aria-label={label}
                     onClick={() => onFocusSession(session.sessionId)}
                     className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left outline-none transition-colors hover:bg-surface-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-selected-border"
                   >
                     <CircleDot className="h-2.5 w-2.5 shrink-0 text-text-passive" />
-                    <span
-                      className="min-w-0 flex-1 truncate text-list-meta text-text-muted"
-                      title={label}
-                    >
-                      {shownLabel}
-                    </span>
+                    <SessionRowTitle
+                      label={label}
+                      shownLabel={shownLabel}
+                      className="text-list-meta text-text-muted"
+                    />
                     <RelativeTime
                       value={session.lastActiveAt * 1000}
                       compact

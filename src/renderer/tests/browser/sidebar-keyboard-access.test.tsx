@@ -7,8 +7,9 @@
  * Only the preload bridge is supplied: every call the rail's queries make is answered as main
  * answers for a repository with no Solo and no archived lanes, on the dark theme.
  */
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { userEvent } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import '@renderer/index.css';
 import type { SidebarLiveSessionSummary } from '@shared/sidebar-summaries';
 import {
@@ -47,32 +48,42 @@ const record = (name: string) => (id: string) => void calls.push(`${name}:${id}`
 const FIRST = makeItem({ id: 'wi-1', name: 'Fix the login form', unread: true });
 const SECOND = makeItem({ id: 'wi-2', name: 'Rename the parser', worktreeCount: 2 });
 
-function makeSession(sessionId: string, title: string): SidebarLiveSessionSummary {
+function makeSession(
+  sessionId: string,
+  title: string,
+  providerId = 'claude'
+): SidebarLiveSessionSummary {
   return {
     sessionId,
     kind: 'chat',
     title,
-    providerId: 'claude',
+    providerId,
     lastActiveAt: Math.floor(Date.now() / 1000) - 300,
     subagents: [],
   };
 }
 
-function renderRail({
-  items = [FIRST, SECOND],
-  layout = 'compact',
-  width = 260,
-  sessions = [],
-  activeId = 'wi-1',
-}: {
+interface RailProps {
   items?: SidebarItem[];
   layout?: RowLayout;
   width?: number;
   /** Live in SECOND's primary lane, which is then expanded. */
   sessions?: SidebarLiveSessionSummary[];
   activeId?: string;
-} = {}): HTMLElement {
-  return mount(
+  /** Opening a session also opens its item, as the app does. */
+  opensItem?: boolean;
+}
+
+function Rail({
+  items = [FIRST, SECOND],
+  layout = 'compact',
+  width = 260,
+  sessions = [],
+  activeId: firstActiveId = 'wi-1',
+  opensItem = false,
+}: RailProps) {
+  const [activeId, setActiveId] = useState(firstActiveId);
+  return (
     <ThemeProvider>
       <ModalProvider>
         <div data-scroller style={{ width, overflowY: 'auto' }}>
@@ -124,8 +135,10 @@ function renderRail({
               shareAvailability: () => ({ kind: 'available' }),
               onDelete: record('delete'),
               onToggleExpanded: record('expand'),
-              onFocusSession: (itemId, sessionId) =>
-                void calls.push(`session:${itemId}/${sessionId}`),
+              onFocusSession: (itemId, sessionId) => {
+                calls.push(`session:${itemId}/${sessionId}`);
+                if (opensItem) setActiveId(itemId);
+              },
               onOpenArtifact: () => {},
               onOpenLane: () => {},
               onPromoteLane: () => {},
@@ -140,6 +153,8 @@ function renderRail({
     </ThemeProvider>
   );
 }
+
+const renderRail = (props: RailProps = {}): HTMLElement => mount(<Rail {...props} />);
 
 /** What a screen reader would call the focused control: its aria-label, else its text. */
 function focusedName(): string {
@@ -164,6 +179,22 @@ async function tabTo(name: string): Promise<HTMLElement> {
   }
   throw new Error(`Tab never reached "${name}"; it reached: ${passed.join(' | ')}`);
 }
+
+/** A session's row by its whole accessible name; under an expanded row it shows no agent. */
+const sessionRow = (title: string) =>
+  page.getByRole('button', { name: new RegExp(`^(Claude Code )?${title} 5m$`) }).element();
+
+async function tabToSession(title: string): Promise<HTMLElement> {
+  const row = sessionRow(title) as HTMLElement;
+  for (let step = 0; step < 15 && document.activeElement !== row; step += 1) {
+    await userEvent.keyboard('{Tab}');
+  }
+  expect(document.activeElement).toBe(row);
+  return row;
+}
+
+/** The work item's preview, which hovering or focusing its row brings up after a delay. */
+const preview = () => document.querySelector('[data-slot="hover-card-content"]');
 
 function menuItem(name: string): HTMLElement | undefined {
   return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
@@ -286,7 +317,7 @@ describe('the left rail by keyboard', () => {
     describe(`live sessions ${where}`, () => {
       it('opens the focused session, and nothing else, with Enter and with Space', async () => {
         renderRail({ sessions: [makeSession('s-1', 'Write the parser tests')], activeId });
-        const row = await tabTo('Write the parser tests');
+        const row = await tabToSession('Write the parser tests');
         expect(row.getAttribute('role') ?? row.tagName).toMatch(/^button$/i);
 
         await userEvent.keyboard('{Enter}');
@@ -295,9 +326,19 @@ describe('the left rail by keyboard', () => {
         expect(calls).toEqual(['session:wi-2/s-1', 'session:wi-2/s-1']);
       });
 
+      it('keeps focus on the session once its item is open, with no preview over it', async () => {
+        const sessions = [makeSession('s-1', 'Write the parser tests')];
+        renderRail({ sessions, activeId, opensItem: true });
+        await tabToSession('Write the parser tests');
+        await userEvent.keyboard('{Enter}');
+        expect(document.activeElement).toBe(sessionRow('Write the parser tests'));
+        await new Promise((resolve) => setTimeout(resolve, 600)); // twice the preview's delay
+        expect(preview()).toBeNull();
+      });
+
       it('marks the focused session', async () => {
         renderRail({ sessions: [makeSession('s-1', 'Write the parser tests')], activeId });
-        const row = await tabTo('Write the parser tests');
+        const row = await tabToSession('Write the parser tests');
         const focused = getComputedStyle(row).boxShadow;
         row.blur();
         expect(focused).not.toBe(getComputedStyle(row).boxShadow);
@@ -312,8 +353,8 @@ describe('the left rail by keyboard', () => {
           activeId,
         });
         expect(rail.textContent).toContain('…BRAVO');
-        await tabTo('Remember the codeword ALPHA');
-        await tabTo('Remember the codeword BRAVO');
+        await tabToSession('Remember the codeword ALPHA');
+        await tabToSession('Remember the codeword BRAVO');
         await userEvent.keyboard('{Enter}');
         expect(calls).toEqual(['session:wi-2/s-2']);
       });
@@ -328,9 +369,31 @@ describe('the left rail by keyboard', () => {
         const y = title.getBoundingClientRect().top + title.getBoundingClientRect().height / 2;
         const atEdge = document.elementFromPoint(lane.right - 4, y);
         if (!(atEdge instanceof HTMLElement)) throw new Error('nothing at the row’s far edge');
-        await userEvent.click(atEdge);
+        const box = atEdge.getBoundingClientRect();
+        const position = { x: lane.right - 4 - box.left, y: y - box.top };
+        await userEvent.click(atEdge, { position });
         expect(calls).toEqual(['session:wi-2/s-1']);
       });
     });
   }
+
+  it('closes the open item’s preview when a session in its card is opened', async () => {
+    renderRail({ sessions: [makeSession('s-1', 'Write the parser tests')], activeId: 'wi-2' });
+    await tabTo('Rename the parser');
+    await vi.waitFor(() => expect(preview()).not.toBeNull());
+    await tabToSession('Write the parser tests');
+    await userEvent.keyboard('{Enter}');
+    await vi.waitFor(() => expect(preview()).toBeNull());
+  });
+
+  it('names a session in the open card by its agent, its title and when it was last active', () => {
+    renderRail({
+      sessions: [makeSession('s-1', 'Fix it'), makeSession('s-2', 'Fix it', 'codex')],
+      activeId: 'wi-2',
+    });
+    for (const agent of ['Claude Code', 'Codex']) {
+      const row = page.getByRole('button', { name: new RegExp(`^${agent} Fix it 5m$`) });
+      expect(row.elements()).toHaveLength(1);
+    }
+  });
 });
