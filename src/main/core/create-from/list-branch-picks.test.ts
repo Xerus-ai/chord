@@ -193,7 +193,7 @@ describe('listBranchPicks', () => {
 
     const picks = await listPicks();
 
-    // Same answer the create preflight gives (it prunes too): the branch is free.
+    // Same answer the create preflight gives (it reads the same list): the branch is free.
     expect(picks.find((pick) => pick.name === 'feat/gone')?.holder).toBeNull();
   });
 

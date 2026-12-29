@@ -12,8 +12,8 @@ import { createKeyedQueue } from './keyed-queue';
  * therefore takes turns, per repository and not per checkout: linked worktrees
  * share one list of worktrees and one set of branches.
  *
- * A single `git worktree prune` needs no turn: git locks a worktree it is
- * still adding against it.
+ * That includes `git worktree prune`: it can delete the record of a worktree
+ * another git is just adding, in the moment before that git locks it.
  */
 const queue = createKeyedQueue();
 
