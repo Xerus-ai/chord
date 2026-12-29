@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { extractSection } from './changelog.ts';
 import { meetsMinimum, readMinDesktopVersion } from './min-desktop.ts';
+import { NOTES_DIR, parseReleaseNotes } from './release-notes.ts';
 import { parseReleaseTag } from './release-plan.ts';
 
 /**
@@ -132,6 +133,33 @@ function assertReleaseCommit(cwd: string, range: string, tag: string): void {
 }
 
 /**
+ * Throws unless `head` has the website's notes for `version`, readable and with their picture. All
+ * notes at the release commit are published, so one for a version without a tag is refused too.
+ */
+function assertReleaseNotes(cwd: string, head: string, version: string): void {
+  const paths = git(cwd, ['ls-tree', '-r', '--name-only', head, '--', `${NOTES_DIR}/`]).split('\n');
+  const versions = paths.flatMap((p) => /^release-notes\/([^/]+)\.json$/.exec(p)?.[1] ?? []);
+  if (!versions.includes(version)) {
+    throw new Error(
+      `the website has no notes for v${version}: write ${NOTES_DIR}/${version}.json (/release, step 1)`
+    );
+  }
+  for (const v of versions) {
+    if (v !== version && tagCommit(cwd, `v${v}`) === null) {
+      throw new Error(`${NOTES_DIR}/${v}.json: v${v} was never released, and would be published`);
+    }
+    // As the publish job reads it: showFile trims, which would hide a byte order mark.
+    const args = ['show', `${head}:${NOTES_DIR}/${v}.json`];
+    const { media } = parseReleaseNotes(execFileSync('git', args, { cwd, encoding: 'utf8' }), v);
+    if (media && !paths.includes(`${NOTES_DIR}/media/${media.file}`)) {
+      throw new Error(
+        `${NOTES_DIR}/${v}.json names ${NOTES_DIR}/media/${media.file}: no such file`
+      );
+    }
+  }
+}
+
+/**
  * Whether previous..head changes the server or the protocol. Every release commit moves
  * server/package.json's version, which alone changes nothing the server runs.
  */
@@ -242,6 +270,7 @@ export async function readReleaseDecision(
   }
   extractSection(showFile(cwd, head, 'CHANGELOG.md'), tag);
   assertReleaseCommit(cwd, range, tag);
+  assertReleaseNotes(cwd, head, version);
   const deployed = await readDeployed();
   if (deployed !== null) assertDeployedIn(cwd, deployed, head);
   const server = deployed === null || touchesServer(cwd, deployed, head);

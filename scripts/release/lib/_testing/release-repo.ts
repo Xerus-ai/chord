@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 
 /**
  * Real repositories for the release decision's tests (release-preflight.test.ts,
- * release-preflight-deployed.test.ts): version files, release commits, tags and merge commits
+ * release-preflight-deployed.test.ts, release-preflight-notes.test.ts): version files, release commits, tags and merge commits
  * the way GitHub makes them.
  */
 export const temps: string[] = [];
@@ -20,6 +20,20 @@ export const pkg = (version: string) => `${JSON.stringify({ name: 'chord', versi
 export const minDesktop = (min: string) => `export const MIN_DESKTOP_VERSION = '${min}';\n`;
 export const changelog = (...versions: string[]) =>
   `# Changelog\n\n${versions.map((v) => `## ${v} (2026-11-18)\n\n### Fixes\n\n- a fix (t-1)\n`).join('\n')}`;
+
+/** A release's notes for the website (lib/release-notes.ts), as they merge: a commit of their own. */
+export const notesFile = (version: string, extra: object = {}): Files => ({
+  [`release-notes/${version}.json`]: JSON.stringify({
+    version,
+    date: '2026-11-18',
+    title: `Release ${version}`,
+    summary: 'What changed.',
+    highlights: [],
+    improvements: [],
+    fixes: ['A fix.'],
+    ...extra,
+  }),
+});
 
 /** The version files of a release: both package.json files and the CHANGELOG section. */
 export const releaseFiles = (version: string, sections: string[] = [`v${version}`]): Files => ({
@@ -45,9 +59,15 @@ export function createRepo(initial: Files) {
     git('commit', '-q', '-m', subject);
     return git('rev-parse', 'HEAD');
   };
-  /** A PR: `branch` off main with these commits, merged with a merge commit as GitHub does. */
-  const mergePr = (branch: string, commits: [string, Files][]) => {
+  /**
+   * A PR: `branch` off main with these commits, merged with a merge commit as GitHub does. A
+   * release/v<version> branch starts with the release's notes, as /release writes them, or `notes`.
+   */
+  const mergePr = (branch: string, commits: [string, Files][], notes?: Files) => {
     git('checkout', '-q', '-b', branch);
+    const version = /^release\/v(.+)$/.exec(branch)?.[1];
+    const first = notes ?? (version ? notesFile(version) : {});
+    if (Object.keys(first).length > 0) commit('docs(release): the notes (t-8)', first);
     for (const [subject, files] of commits) commit(subject, files);
     git('checkout', '-q', 'main');
     git('merge', '-q', '--no-ff', '-m', `Merge pull request from ${branch}`, branch);
