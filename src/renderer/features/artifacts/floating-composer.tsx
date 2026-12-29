@@ -46,14 +46,14 @@ export function FloatingComposer({
   const [canSubmit, setCanSubmit] = useState(false);
   // The anchor is the selection the user asked to comment on. A click in the
   // document moves the selection but leaves the composer, and its text, there;
-  // only asking again moves it (adjusted while rendering, as page-pick.tsx does),
-  // and not under a comment being posted.
-  const [held, setHeld] = useState(() => ({ request, anchor: anchorAtSelection(editor) }));
-  const [posting, setPosting] = useState(false);
-  if (held.request !== request && !posting) {
-    setHeld({ request, anchor: anchorAtSelection(editor) ?? held.anchor });
+  // only asking again moves it (adjusted while rendering, as page-pick.tsx does).
+  const [asked, setAsked] = useState(() => ({ request, anchor: anchorAtSelection(editor) }));
+  if (asked.request !== request) {
+    setAsked({ request, anchor: anchorAtSelection(editor) ?? asked.anchor });
   }
-  const { anchor } = held;
+  // A comment being posted stays on its own passage until the answer.
+  const [postingOn, setPostingOn] = useState<ComposerAnchor | null>(null);
+  const anchor = postingOn ?? asked.anchor;
 
   const latestRequest = useRef(request);
   useEffect(() => {
@@ -65,22 +65,22 @@ export function FloatingComposer({
   const { from, selectedText, top, left } = anchor;
 
   const handleSubmit = async (body: string, mentionedUserIds: string[]) => {
-    setPosting(true);
+    setPostingOn(anchor);
     const stored = await onSubmit({
       body,
       anchor_key: String(from),
       anchor_text: selectedText || null,
       mentioned_user_ids: mentionedUserIds,
     });
-    setPosting(false);
+    setPostingOn(null);
     // A refused comment stays on what it was written about.
-    if (!stored) setHeld({ request: latestRequest.current, anchor });
+    if (!stored) setAsked({ request: latestRequest.current, anchor });
     return stored;
   };
 
   // Asked for again while the comment was posted: it now opens on that selection.
   const handlePosted = () => {
-    if (latestRequest.current === held.request) onClose();
+    if (latestRequest.current === asked.request) onClose();
   };
 
   return (

@@ -81,6 +81,9 @@ describe('Comment on another selection while a document comment is posted', () =
     await settled();
     expect(view.textContent).toContain('Referenced: “Payments”');
 
+    // The selection asked about is gone by the time the answer comes.
+    await userEvent.click(view.querySelector('.ProseMirror p')!, { position: { x: 600, y: 5 } });
+    expect(window.getSelection()!.isCollapsed).toBe(true);
     answer(outcome === 'stored');
     await vi.waitFor(() => expect(field(view).readOnly).toBe(false));
     await settled();
