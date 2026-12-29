@@ -84,6 +84,9 @@ export class AgentEventBridge {
   handleAcpUpdate(workItemId: string, update: AcpSessionUpdate): void {
     const event = convertSessionUpdate(update);
     if (!event) return;
+    // A background task reports on after its turn ended: there is no card left
+    // to update, and nothing would end a turn opened for it.
+    if (event.type === 'tool_call_update' && !this.turnStarted) return;
 
     this.ensureTurnStarted(workItemId);
 

@@ -2,6 +2,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { useCallback, useEffect, useState } from 'react';
 import { Workspace } from './app/workspace';
 import { AppSidebar } from './features/app-sidebar/app-sidebar';
+import { LiveAgentStatusHost } from './features/app-sidebar/live-agent-status-host';
 import { AuthGate } from './features/auth/auth-gate';
 import { useDeepLinkNavigation } from './features/deep-links/use-deep-link-navigation';
 import { IntegrationsProvider } from './features/integrations/integrations-provider';
@@ -63,6 +64,7 @@ function AppShell() {
   // Full-bleed panes split by hairlines, no gutters or rounded cards.
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-surface">
+      <LiveAgentStatusHost />
       <Workspace
         commandPaletteOpen={commandPaletteOpen}
         onCommandPaletteOpenChange={setCommandPaletteOpen}
