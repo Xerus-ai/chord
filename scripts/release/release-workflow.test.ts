@@ -141,6 +141,14 @@ describe('release.yml order (F10)', () => {
     expect(r2).toBeGreaterThan(draft);
     expect(undraft).toBeGreaterThan(r2);
   });
+
+  it('the website changelog is published last, once the release it announces is public', () => {
+    const script = runs(jobs.publish);
+
+    expect(script.indexOf('scripts/release/publish-changelog.ts')).toBeGreaterThan(
+      script.indexOf('--draft=false')
+    );
+  });
 });
 
 describe('release.yml data and secrets', () => {
