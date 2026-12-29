@@ -216,6 +216,19 @@ export function ensureSessionTabsInLayout(
 }
 
 /**
+ * Puts back the tab of a session whose close failed, behind the tab the user
+ * moved on to; a pane left with none shows it, as it would be blank otherwise.
+ */
+export function restoreSessionTabInLayout(
+  layout: CenterLayoutState,
+  sessionId: string
+): CenterLayoutState {
+  const restored = ensureSessionTabsInLayout(layout, [sessionId]);
+  if (getFocusedPane(restored).active !== null) return restored;
+  return activateTabInLayout(restored, { kind: 'session', sessionId });
+}
+
+/**
  * The owner's session policy across panes. A done session keeps a tab it
  * already has (shared-items step 5, decision 5: the teammate's rule, so an
  * ended chat reopened from `+` or by a notification stays open until closed);

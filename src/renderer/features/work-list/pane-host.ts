@@ -27,6 +27,12 @@ export function offersDocumentTo(
   };
 }
 
+/** Why sessions may be missing, and the way out when their read failed. */
+export interface UnreadSessions {
+  label: string;
+  onRetry?: () => void;
+}
+
 /** Session tabs and the launcher: the owner's agents and terminals, or a teammate's view of the chats. */
 export interface PaneSessions {
   byId: ReadonlyMap<string, SessionTabModel>;
@@ -36,8 +42,8 @@ export interface PaneSessions {
   renderLauncher: (focusedWorktreeId: string | null) => ReactNode;
   /** What a pane with no tabs says, pointing at the `+`. */
   emptyLabel: string;
-  /** While the sessions are not read: why, in place of `emptyLabel` or of a tab's missing body. */
-  unreadLabel?: string;
+  /** The owner's rows are not read: shown in place of `emptyLabel` or of a tab's missing body. */
+  unread?: UnreadSessions;
 }
 
 export interface DocumentBodyContext {

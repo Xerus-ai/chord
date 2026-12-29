@@ -5,8 +5,9 @@ import {
   useAgentSessions,
   useCloseAgentSession,
 } from '@renderer/lib/hooks/use-agent-sessions';
-import { ensureSessionTabsInLayout } from './center-layout';
+import { restoreSessionTabInLayout } from './center-layout';
 import { closeCenterTab, updateCenterLayout, useCenterTabs } from './center-tabs-store';
+import type { UnreadSessions } from './pane-host';
 import { keepSessionsOnLiveLanes } from './sessions-on-live-lanes';
 import { useWorkItemWorktrees } from './use-work-item-worktrees';
 
@@ -19,7 +20,7 @@ const NO_SESSIONS: AgentSessionRow[] = [];
  * ended chat keeps a tab it was reopened in (`syncSessionTabsInLayout`).
  */
 export function useWorkItemSessions(workItemId: string) {
-  const { data: rows, error, isSuccess, isFetching } = useAgentSessions(workItemId);
+  const { data: rows, error, isSuccess, isFetching, refetch } = useAgentSessions(workItemId);
   const { mutateAsync: endSession } = useCloseAgentSession(workItemId);
   const { syncSessions } = useCenterTabs(workItemId);
   const sessions = rows ?? NO_SESSIONS;
@@ -36,7 +37,7 @@ export function useWorkItemSessions(workItemId: string) {
       closeCenterTab(workItemId, { kind: 'session', sessionId });
       if (session.status === 'done') return;
       endSession(sessionId).catch(() =>
-        updateCenterLayout(workItemId, (layout) => ensureSessionTabsInLayout(layout, [sessionId]))
+        updateCenterLayout(workItemId, (layout) => restoreSessionTabInLayout(layout, sessionId))
       );
     },
     [workItemId, sessions, endSession]
@@ -61,11 +62,13 @@ export function useWorkItemSessions(workItemId: string) {
   }, [sessions, rowsAreCurrent, liveWorktreeIds]);
 
   /** Why a session may be missing from `sessions`; undefined once they are read. */
-  const unreadLabel = error
-    ? describeSessionsReadError(error)
-    : rows === undefined
-      ? 'Loading conversations…'
-      : undefined;
+  const isLoading = rows === undefined;
+  const unread = useMemo<UnreadSessions | undefined>(() => {
+    if (error) {
+      return { label: describeSessionsReadError(error), onRetry: () => void refetch() };
+    }
+    return isLoading ? { label: 'Loading conversations…' } : undefined;
+  }, [error, isLoading, refetch]);
 
-  return { sessions, unreadLabel, closeSession };
+  return { sessions, unread, closeSession };
 }

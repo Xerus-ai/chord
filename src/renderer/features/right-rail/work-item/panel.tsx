@@ -210,7 +210,10 @@ export function WorkItemPanel({ workItem }: { workItem: WorkItemRow }) {
           ))
         )}
         {sessionsQuery.error && (
-          <RailError message={describeSessionsReadError(sessionsQuery.error)} />
+          <RailError
+            message={describeSessionsReadError(sessionsQuery.error)}
+            onRetry={() => void sessionsQuery.refetch()}
+          />
         )}
         {foundQuery.error instanceof Error && (
           <RailError message={`Couldn't look for sessions: ${foundQuery.error.message}`} />
