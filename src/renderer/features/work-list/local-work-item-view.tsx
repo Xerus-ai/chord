@@ -58,7 +58,7 @@ export function LocalWorkItemView({
 }) {
   const tabs = useCenterTabs(item.id);
   const openTabs = useOpenCenterTabs(item.id);
-  const { sessions, closeSession } = useWorkItemSessions(item.id);
+  const { sessions, error: sessionsError, closeSession } = useWorkItemSessions(item.id);
   const [fileFinderOpen, setFileFinderOpen] = useState(false);
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const { files: repoFiles, fileSet: repoFileSet } = useRepoFiles(item.id);
@@ -146,7 +146,7 @@ export function LocalWorkItemView({
             focusedWorktreeId={focusedWorktreeId}
             endedChats={endedChats}
             // Same path as every other "show this session" request: the owner view
-            // opens the tab in the focused pane and reloads its session rows.
+            // opens the tab in the focused pane.
             onOpenSession={(sessionId) =>
               window.dispatchEvent(
                 new CustomEvent('chord:switch-tab', { detail: { kind: 'session', sessionId } })
@@ -155,14 +155,14 @@ export function LocalWorkItemView({
             onOpenFile={() => setFileFinderOpen(true)}
           />
         ),
-        emptyLabel: 'No conversations. Start one from +',
+        emptyLabel: sessionsError?.message ?? 'No conversations. Start one from +',
       },
       renderDocument: (tab, context) => (
         <OwnerDocumentBody workItemId={item.id} tab={tab} context={context} />
       ),
       missingArtifactIds,
     }),
-    [item.id, sessionsById, endedChats, closeSession, missingArtifactIds]
+    [item.id, sessionsById, sessionsError, endedChats, closeSession, missingArtifactIds]
   );
 
   const sessionBodies = useMemo(

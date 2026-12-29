@@ -28,11 +28,21 @@ export function agentSessionsQueryOptions(workItemId: string) {
   });
 }
 
-/** Re-reads a work item's session rows the moment main says they changed. */
+/**
+ * Re-reads a work item's session rows the moment main says they changed. An
+ * invalidation restarts a re-read but only joins a first read, which may have
+ * passed the change already, so that one is followed by another.
+ */
+async function rereadAgentSessions(workItemId: string): Promise<void> {
+  const queryKey = agentSessionsQueryKey(workItemId);
+  const state = queryClient.getQueryState(queryKey);
+  const joinsFirstRead = state?.fetchStatus === 'fetching' && state.data === undefined;
+  await queryClient.invalidateQueries({ queryKey });
+  if (joinsFirstRead) await queryClient.invalidateQueries({ queryKey });
+}
+
 export function wireAgentSessionsInvalidation(): void {
-  events.on(agentSessionsChangedChannel, ({ workItemId }) => {
-    void queryClient.invalidateQueries({ queryKey: agentSessionsQueryKey(workItemId) });
-  });
+  events.on(agentSessionsChangedChannel, ({ workItemId }) => void rereadAgentSessions(workItemId));
 }
 
 /**
