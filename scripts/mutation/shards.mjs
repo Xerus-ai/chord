@@ -8,8 +8,8 @@ import { join } from 'node:path';
 
 export class Refusal extends Error {}
 
-// PR #58's 1,817 changed lines hold 1,276 mutants, about 145 minutes one after another on CI: 19
-// shards of 8 minutes, plus about 4 of setup and the first test run.
+// PR #58's 1,817 changed lines hold 1,276 mutants: 19 shards of 67 or 68. Shards 1 and 10, run on
+// their own in a cloud container, took 4 minutes each with the first test run and without setup.
 const LINES_PER_SHARD = 100;
 // The most jobs GitHub takes in one matrix. A larger change gets longer shards, not lost ones.
 const MAX_SHARDS = 256;

@@ -10,6 +10,8 @@
 //   disable  auto-merge is on and something blocks: a failed check, a failed verdict, a critical
 //            tier
 //   none     nothing to do now, with why (a check still runs, a status is missing, already on)
+// GitHub lists a job that needs others only once they ended, so the listed checks can all be green
+// before ci.yml's mutation score exists: a listed plan without a score waits (devstation-zb8y.1).
 // Three tiers (devstation-2dgv.114, the user's decision 2026-12-26): only a critical PR waits for
 // the user, who merges it; low and high merge themselves. The tier is the strictest of two: every
 // `risk-tier` status the harness posts (`low`, `high: <why>` or `critical: <why>`), and the one
@@ -36,6 +38,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 
 const PASSED = new Set(['success', 'neutral', 'skipped']);
+// ci.yml's job names: the plan is listed from the start of a PR's run, the score after the shards.
+const MUTATION_PLAN = 'mutation plan (Linux)';
+const MUTATION_SCORE = 'mutation (Linux)';
 
 function fail(message) {
   process.stderr.write(`auto-merge: ${message}\n`);
@@ -179,6 +184,9 @@ function judge(pr, statuses, tierPosts, runs, computed, opts) {
   if (latest.length === 0) return { wait: 'no check run on the head yet' };
   const running = latest.find((r) => r.status !== 'completed');
   if (running) return { wait: `check ${running.name} is ${running.status}` };
+  const listed = (name) => latest.some((r) => r.name === name);
+  if (listed(MUTATION_PLAN) && !listed(MUTATION_SCORE))
+    return { wait: `no check ${MUTATION_SCORE} on the head yet` };
   const posted = { critical: new Set(), high: new Set() };
   for (const post of tierPosts) {
     const text = String(post.description);
