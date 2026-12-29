@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { join } from 'node:path';
 import * as toml from 'smol-toml';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { isPathInside } from '@main/utils/path-containment';
 import { createHookTestRepo, type HookTestRepo } from './_testing/hook-test-repo';
 import { makeClaudeHookCommand, makeCodexNotifyCommand } from './agent-notify-command';
 import { prepareAgentHookLaunch } from './hook-config';
@@ -15,11 +16,6 @@ import { prepareAgentHookLaunch } from './hook-config';
  */
 
 let t: HookTestRepo;
-
-function isInside(dir: string, file: string): boolean {
-  const rel = relative(resolve(dir), resolve(file));
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
-}
 
 function launch(
   providerId: Parameters<typeof prepareAgentHookLaunch>[0]['providerId'],
@@ -51,8 +47,8 @@ describe('prepareAgentHookLaunch — Claude Code', () => {
     expect(result.args).toHaveLength(2);
     expect(result.args[0]).toBe('--settings');
     const settingsPath = result.args[1]!;
-    expect(isInside(t.launchDir, settingsPath)).toBe(true);
-    expect(isInside(t.repo, settingsPath)).toBe(false);
+    expect(isPathInside(t.launchDir, settingsPath)).toBe(true);
+    expect(isPathInside(t.repo, settingsPath)).toBe(false);
 
     const settings = JSON.parse(readFileSync(settingsPath, 'utf-8'));
     // The rest of Chord's flag settings ride in the same file: with two

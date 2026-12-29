@@ -170,31 +170,6 @@ export const filesController = createRPCController({
     }
   },
 
-  saveAttachment: async (
-    projectId: string,
-    workspaceId: string,
-    srcPath: string,
-    subdir?: string
-  ) => {
-    const env = resolveWorkspace(projectId, workspaceId);
-    if (!env)
-      return err({ type: 'not_found' as const, entity: 'filesystem' as const, detail: undefined });
-
-    if (!env.fs.saveAttachment) {
-      return err({
-        type: 'fs_error' as const,
-        message: 'saveAttachment not supported by this filesystem',
-      });
-    }
-
-    try {
-      const result = await env.fs.saveAttachment(srcPath, subdir);
-      return ok(result);
-    } catch (e) {
-      return err({ type: 'fs_error' as const, message: String(e) });
-    }
-  },
-
   watchSetPaths: async (
     projectId: string,
     workspaceId: string,

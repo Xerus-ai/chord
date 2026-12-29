@@ -1,7 +1,8 @@
 import { realpathSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import type * as esbuild from 'esbuild';
-import { isPathInside, realRoots } from './path-containment';
+import { isPathInside } from '@main/utils/path-containment';
+import { realRoots } from './real-roots';
 
 export interface BundleInputsCollector {
   plugin: esbuild.Plugin;

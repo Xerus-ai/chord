@@ -1,7 +1,7 @@
 import { readFileSync, statSync } from 'node:fs';
 import { dirname, join, normalize, relative } from 'node:path';
+import { isPathInside, isRealPathInside } from '@main/utils/path-containment';
 import { contentTypeForPath } from './page-response-headers';
-import { isPathInside, isRealPathInside } from './path-containment';
 
 /**
  * Local assets of a web page, read for its self-contained view under the same

@@ -1,4 +1,5 @@
-import { isAbsolute, relative, sep } from 'node:path';
+import { sep } from 'node:path';
+import { relativeInside } from '@main/utils/path-containment';
 
 /**
  * A file's path relative to the repo checkout, spelled with forward slashes as
@@ -11,7 +12,6 @@ export function toRepoRelativePath(
   repoPath: string | null
 ): string | null {
   if (!filePath || !repoPath) return null;
-  const rel = relative(repoPath, filePath);
-  if (rel === '' || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return null;
-  return rel.split(sep).join('/');
+  const rel = relativeInside(repoPath, filePath);
+  return rel ? rel.split(sep).join('/') : null;
 }

@@ -25,6 +25,14 @@ describe('expandShortNames', () => {
 });
 
 describe('comparablePath', () => {
+  it.each<[NodeJS.Platform, string, string, boolean]>([
+    ['darwin', '/Users/ana/Repo', '/users/ana/repo/', true],
+    ['win32', String.raw`C:\Repo`, 'c:/repo', true],
+    ['linux', '/home/ana/Repo', '/home/ana/repo', false],
+  ])('on %s, %s and %s are one folder: %s', (platform, left, right, same) => {
+    expect(comparablePath(left, platform) === comparablePath(right, platform)).toBe(same);
+  });
+
   // git prints a worktree's long path whatever spelling it was added under. A registered
   // repository that did not match its own long path would lose the guard that keeps Chord from
   // deleting it (work-item-crud.ts, delete-worktree.ts).

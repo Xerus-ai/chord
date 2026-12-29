@@ -226,6 +226,14 @@ describe('resolveClaudeTranscriptPath', () => {
     );
   });
 
+  it('refuses an id that names a file elsewhere', () => {
+    mkdirSync(join(configDir, 'projects', 'other'), { recursive: true });
+    writeFileSync(join(configDir, 'projects', 'other', `${kept}.jsonl`), '{}\n');
+    for (const id of [`../other/${kept}`, `..\\other\\${kept}`, join(configDir, kept), '..', '']) {
+      expect(() => resolveClaudeTranscriptPath(cwd, id)).toThrow(/not a Claude session id/);
+    }
+  });
+
   it('is null when the conversation is gone', () => {
     expect(resolveClaudeTranscriptPath(cwd, pruned)).toBeNull();
   });

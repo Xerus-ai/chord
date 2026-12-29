@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BrowserWindow, dialog, shell } from 'electron';
+import { z } from 'zod';
 import { createRPCController } from '@shared/ipc/rpc';
 import { err, ok } from '@shared/result';
 import { resolveWorkItemCheckout } from '@main/core/work-items/work-item-checkout';
@@ -23,6 +24,29 @@ type FileTarget =
   | { source: 'local'; artifactId: string; versionId?: string }
   | { source: 'repo'; workItemId: string; filePath: string; worktreeId?: string }
   | { source: 'cloud'; workItemId: string; artifactId: string; name: string; versionId?: string };
+
+const fileTargetArgs = z.tuple([
+  z.discriminatedUnion('source', [
+    z.strictObject({
+      source: z.literal('local'),
+      artifactId: z.string(),
+      versionId: z.string().optional(),
+    }),
+    z.strictObject({
+      source: z.literal('repo'),
+      workItemId: z.string(),
+      filePath: z.string(),
+      worktreeId: z.string().optional(),
+    }),
+    z.strictObject({
+      source: z.literal('cloud'),
+      workItemId: z.string(),
+      artifactId: z.string(),
+      name: z.string(),
+      versionId: z.string().optional(),
+    }),
+  ]),
+]);
 
 /** A repo file's checkout; the repo target names a work item and worktree, not an artifact. */
 async function repoCheckout(target: { workItemId: string; worktreeId?: string }): Promise<string> {
@@ -61,52 +85,55 @@ async function withNoFile<T>(run: () => Promise<T>) {
  * the file itself; a stored version or a teammate's copy is written to a
  * per-version temp directory first.
  */
-export const artifactFilesController = createRPCController({
-  prepare: (target: FileTarget) =>
-    withNoFile(async () =>
-      target.source === 'repo'
-        ? prepareRepoFileAt({
-            workItemId: target.workItemId,
-            checkoutPath: await repoCheckout(target),
-            filePath: target.filePath,
-          })
-        : target.source === 'local'
-          ? prepareLocalArtifactFile(target)
-          : prepareCloudArtifactFile(target)
-    ),
+export const artifactFilesController = createRPCController(
+  {
+    prepare: (target: FileTarget) =>
+      withNoFile(async () =>
+        target.source === 'repo'
+          ? prepareRepoFileAt({
+              workItemId: target.workItemId,
+              checkoutPath: await repoCheckout(target),
+              filePath: target.filePath,
+            })
+          : target.source === 'local'
+            ? prepareLocalArtifactFile(target)
+            : prepareCloudArtifactFile(target)
+      ),
 
-  open: (target: FileTarget) =>
-    withNoFile(async () => {
-      const file = await loadFile(target);
-      if (file.diskPath) {
-        const failure = await shell.openPath(file.diskPath);
+    open: (target: FileTarget) =>
+      withNoFile(async () => {
+        const file = await loadFile(target);
+        if (file.diskPath) {
+          const failure = await shell.openPath(file.diskPath);
+          if (failure) throw new Error(`Opening ${file.fileName} failed: ${failure}`);
+          return { path: file.diskPath };
+        }
+        const dir = join(
+          tmpdir(),
+          'chord-files',
+          tempKeyFor(target),
+          file.versionId ?? `copy-${Date.now()}`
+        );
+        mkdirSync(dir, { recursive: true });
+        const path = join(dir, file.fileName);
+        writeFileSync(path, file.bytes);
+        const failure = await shell.openPath(path);
         if (failure) throw new Error(`Opening ${file.fileName} failed: ${failure}`);
-        return { path: file.diskPath };
-      }
-      const dir = join(
-        tmpdir(),
-        'chord-files',
-        tempKeyFor(target),
-        file.versionId ?? `copy-${Date.now()}`
-      );
-      mkdirSync(dir, { recursive: true });
-      const path = join(dir, file.fileName);
-      writeFileSync(path, file.bytes);
-      const failure = await shell.openPath(path);
-      if (failure) throw new Error(`Opening ${file.fileName} failed: ${failure}`);
-      return { path };
-    }),
+        return { path };
+      }),
 
-  saveCopy: (target: FileTarget) =>
-    withNoFile(async () => {
-      const file = await loadFile(target);
-      const window = BrowserWindow.getFocusedWindow();
-      const options = { defaultPath: file.fileName };
-      const choice = window
-        ? await dialog.showSaveDialog(window, options)
-        : await dialog.showSaveDialog(options);
-      if (choice.canceled || !choice.filePath) return { path: null };
-      writeFileSync(choice.filePath, file.bytes);
-      return { path: choice.filePath };
-    }),
-});
+    saveCopy: (target: FileTarget) =>
+      withNoFile(async () => {
+        const file = await loadFile(target);
+        const window = BrowserWindow.getFocusedWindow();
+        const options = { defaultPath: file.fileName };
+        const choice = window
+          ? await dialog.showSaveDialog(window, options)
+          : await dialog.showSaveDialog(options);
+        if (choice.canceled || !choice.filePath) return { path: null };
+        writeFileSync(choice.filePath, file.bytes);
+        return { path: choice.filePath };
+      }),
+  },
+  { prepare: fileTargetArgs, open: fileTargetArgs, saveCopy: fileTargetArgs }
+);

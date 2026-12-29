@@ -7,6 +7,7 @@ import { findWorktreeRow } from '@main/core/worktrees/worktree-lookup';
 import { db } from '@main/db/client';
 import { workItems } from '@main/db/schema-work-items';
 import { commitAndPushWorkItem, pushWorkItemBranch } from './commit-and-push';
+import { workItemsArgSchemas } from './controller-args';
 import { readDashboardLinks } from './dashboard-links';
 import { discardWorkItemFileChanges, revertWorkItemFile, stageWorkItemFile } from './file-revert';
 import { previewWorkItemBranch } from './preview-work-item-branch';
@@ -34,7 +35,7 @@ function gitError(error: unknown) {
   return { type: 'git_error' as const, message: String(error) };
 }
 
-export const workItemsController = createRPCController({
+const handlers = {
   getAll: async () => {
     const rows = await db.select().from(workItems).orderBy(desc(workItems.createdAt));
     return ok({ items: rows });
@@ -240,4 +241,6 @@ export const workItemsController = createRPCController({
       return err(gitError(error));
     }
   },
-});
+};
+
+export const workItemsController = createRPCController(handlers, workItemsArgSchemas);

@@ -234,24 +234,6 @@ export interface FileSystemProvider {
     error?: string;
   }>;
 
-  /**
-   * Copy a local file into the project's .chord attachments directory.
-   * Only supported on local filesystems (srcPath is an absolute local path).
-   * @param srcPath - Absolute local path of the source file
-   * @param subdir - Subdirectory inside .chord/ (defaults to "attachments")
-   * @returns Promise resolving to the saved file paths
-   */
-  saveAttachment?(
-    srcPath: string,
-    subdir?: string
-  ): Promise<{
-    success: boolean;
-    absPath?: string;
-    relPath?: string;
-    fileName?: string;
-    error?: string;
-  }>;
-
   mkdir(diPath: string, options?: { recursive?: boolean }): Promise<void>;
 
   /**

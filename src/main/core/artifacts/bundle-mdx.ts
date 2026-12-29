@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
 import { createBundleInputsPlugin } from '@main/core/artifact-pages/bundle-inputs-plugin';
-import { isPathInside } from '@main/core/artifact-pages/path-containment';
 import { realPathOrNull } from '@main/core/utils/real-path';
+import { isPathInside } from '@main/utils/path-containment';
 
 const RECHARTS_EXPORTS = [
   'LineChart',

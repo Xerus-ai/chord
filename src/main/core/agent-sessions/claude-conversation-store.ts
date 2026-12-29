@@ -79,8 +79,14 @@ function projectDirsNamed(exact: string): string[] {
   return dirs;
 }
 
-/** The transcript of `externalSessionId` for `cwd`, or null when Claude Code has none. */
+/**
+ * The transcript of `externalSessionId` for `cwd`, or null when Claude Code has
+ * none. The id names one file in that folder, so an id that is a path throws.
+ */
 export function resolveClaudeTranscriptPath(cwd: string, externalSessionId: string): string | null {
+  if (!/^[\w-]+$/.test(externalSessionId)) {
+    throw new Error(`"${externalSessionId}" is not a Claude session id`);
+  }
   for (const dir of candidateProjectDirs(cwd)) {
     const file = join(dir, `${externalSessionId}.jsonl`);
     if (existsSync(file)) return file;

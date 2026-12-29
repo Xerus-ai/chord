@@ -69,6 +69,14 @@ describe('file-revert', () => {
       expect(fs.existsSync(path.join(repo, 'c.txt'))).toBe(false);
     });
 
+    it('reverts a file whose name starts with two dots', async () => {
+      write(repo, '..notes.md', 'scratch');
+
+      await revertWorkItemFile(repo, '..notes.md');
+
+      expect(fs.existsSync(path.join(repo, '..notes.md'))).toBe(false);
+    });
+
     it('rejects a file with staged changes and leaves it untouched', async () => {
       write(repo, 'a.txt', 'staged edit');
       git(repo, 'add', 'a.txt');
@@ -148,6 +156,22 @@ describe('file-revert', () => {
       await discardWorkItemFileChanges(repo, 'a.txt');
 
       expect(fs.readFileSync(path.join(repo, 'a.txt'), 'utf8')).toBe('a-head');
+    });
+
+    it('discards a link as itself and nothing that lies beyond it', async () => {
+      const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'file-revert-outside-'));
+      try {
+        fs.writeFileSync(path.join(outside, 'kept.txt'), 'outside');
+        fs.symlinkSync(outside, path.join(repo, 'docs'), 'junction');
+
+        await expect(discardWorkItemFileChanges(repo, 'docs/kept.txt')).rejects.toThrow(/outside/);
+        await discardWorkItemFileChanges(repo, 'docs');
+
+        expect(fs.existsSync(path.join(repo, 'docs'))).toBe(false);
+        expect(fs.readFileSync(path.join(outside, 'kept.txt'), 'utf8')).toBe('outside');
+      } finally {
+        removeDirSync(outside);
+      }
     });
 
     it('rejects paths escaping the repo root', async () => {
