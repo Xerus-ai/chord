@@ -65,6 +65,7 @@ describe('parseReleaseNotes', () => {
       /media\.file/,
     ],
     ['a picture without a size', { media: { ...media, width: 0 } }, /media\.width/],
+    ['a character no feed may hold', { summary: 'a\u0008b' }, /summary/],
     ['nothing to say', { fixes: [] }, /nothing/],
   ])('refuses %s, naming it', (_what, extra, message) => {
     expect(() => parseReleaseNotes(text(extra), '1.0.0')).toThrow(message);
@@ -151,6 +152,12 @@ describe('the published changelog', () => {
 
 describe("this repository's own notes", () => {
   const dir = join(import.meta.dirname, '..', '..', '..', 'release-notes');
+
+  it('cover the version package.json names, so a release PR without notes fails its own CI', () => {
+    // After the merge it is too late: that version could then never be released.
+    const { version } = JSON.parse(readFileSync(join(dir, '..', 'package.json'), 'utf8'));
+    expect(readAllNotes(dir).map((n) => n.version)).toContain(version);
+  });
 
   it('are readable, and their pictures are here', () => {
     const all = readAllNotes(dir);

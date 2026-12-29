@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { SITE_URL } from './config.ts';
 import { info } from './log.ts';
+import { meetsMinimum } from './min-desktop.ts';
 import { parseReleaseTag } from './release-plan.ts';
 import type { ReleaseStore } from './upload-order.ts';
 
@@ -53,8 +54,13 @@ function fieldsOf(value: unknown, where: string, known: string[]) {
   const object = value as Record<string, unknown>;
   const unknown = Object.keys(object).filter((key) => !known.includes(key));
   if (unknown.length > 0) refuse(` has no field ${unknown.join(', ')}`);
-  const text = (key: string, v: unknown = object[key]): string =>
-    typeof v === 'string' && v.trim() !== '' ? v : refuse(`.${key} is not a text`);
+  const text = (key: string, v: unknown = object[key]): string => {
+    if (typeof v !== 'string' || v.trim() === '') return refuse(`.${key} is not a text`);
+    // Not allowed in XML 1.0, escaped or not: one would break the whole feed.
+    return /[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(v)
+      ? refuse(`.${key} holds a control character`)
+      : v;
+  };
   const list = (key: string): unknown[] => {
     const v = object[key];
     return Array.isArray(v) ? v : refuse(`.${key} is not a list`);
@@ -126,13 +132,7 @@ export function parseReleaseNotes(text: string, version: string): ReleaseNotes {
 
 function byNewest(a: ReleaseNotes, b: ReleaseNotes): number {
   if (a.date !== b.date) return a.date < b.date ? 1 : -1;
-  const rank = ({ version }: ReleaseNotes) => {
-    const { major, minor, patch, canary } = parseReleaseTag(`v${version}`);
-    return [major, minor, patch, canary ?? Number.MAX_SAFE_INTEGER];
-  };
-  const [x, y] = [rank(a), rank(b)];
-  const i = x.findIndex((v, k) => v !== y[k]);
-  return i === -1 ? 0 : y[i] - x[i];
+  return meetsMinimum(a.version, b.version) ? -1 : 1;
 }
 
 /** Every release's notes, newest first. */

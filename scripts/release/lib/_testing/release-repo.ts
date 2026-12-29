@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 
 /**
  * Real repositories for the release decision's tests (release-preflight.test.ts,
- * release-preflight-deployed.test.ts): version files, release commits, tags and merge commits
+ * release-preflight-deployed.test.ts, release-preflight-notes.test.ts): version files, release commits, tags and merge commits
  * the way GitHub makes them.
  */
 export const temps: string[] = [];

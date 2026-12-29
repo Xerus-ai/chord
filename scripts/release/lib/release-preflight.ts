@@ -148,7 +148,9 @@ function assertReleaseNotes(cwd: string, head: string, version: string): void {
     if (v !== version && tagCommit(cwd, `v${v}`) === null) {
       throw new Error(`${NOTES_DIR}/${v}.json: v${v} was never released, and would be published`);
     }
-    const { media } = parseReleaseNotes(showFile(cwd, head, `${NOTES_DIR}/${v}.json`), v);
+    // As the publish job reads it: showFile trims, which would hide a byte order mark.
+    const args = ['show', `${head}:${NOTES_DIR}/${v}.json`];
+    const { media } = parseReleaseNotes(execFileSync('git', args, { cwd, encoding: 'utf8' }), v);
     if (media && !paths.includes(`${NOTES_DIR}/media/${media.file}`)) {
       throw new Error(
         `${NOTES_DIR}/${v}.json names ${NOTES_DIR}/media/${media.file}: no such file`

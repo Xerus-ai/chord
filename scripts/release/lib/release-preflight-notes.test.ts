@@ -38,6 +38,11 @@ describe('readReleaseDecision: the release has notes for the website', () => {
     await expect(release(notesFile('1.1.0', { title: '' }))).rejects.toThrow(/1\.1\.0.*title/);
   });
 
+  it('refuses a file the publish step could not parse: one with a byte order mark', async () => {
+    const [[path, text]] = Object.entries(notesFile('1.1.0'));
+    await expect(release({ [path]: `\uFEFF${text}` })).rejects.toThrow(/JSON/);
+  });
+
   it('refuses a picture that is not in the repository', async () => {
     await expect(release(notesFile('1.1.0', { media }))).rejects.toThrow(
       'release-notes/media/app.jpg'
