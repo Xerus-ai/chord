@@ -16,7 +16,7 @@ vi.mock('@main/db/client', async () => {
 });
 
 const { db } = await import('@main/db/client');
-const { repos, workItems } = await import('@main/db/schema-work-items');
+const { chatMessages, repos, workItems } = await import('@main/db/schema-work-items');
 const { AgentEventBridge } = await import('@main/core/chat-messages/agent-event-bridge');
 const { bridgeSDKEvent } = await import('./bridge-sdk-events');
 const { createSDKMessageTranslator } = await import('./sdk-message-translator');
@@ -40,6 +40,20 @@ it('a failed result ends the turn', async () => {
   });
   expect(bridge.hasTurnInFlight()).toBe(true);
 
-  receive({ type: 'result', subtype: 'error_during_execution', errors: [] });
+  receive({
+    type: 'result',
+    subtype: 'error_during_execution',
+    errors: [],
+    usage: { input_tokens: 10, output_tokens: 20 },
+    total_cost_usd: 0.01,
+  });
   expect(bridge.hasTurnInFlight()).toBe(false);
+
+  // Its own usage: without it the turn was saved with the previous turn's.
+  const [saved] = await db.select().from(chatMessages);
+  expect(JSON.parse(saved.metadata!).usage).toEqual({
+    inputTokens: 10,
+    outputTokens: 20,
+    totalCostUsd: 0.01,
+  });
 });

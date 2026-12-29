@@ -4,6 +4,7 @@
  * main's next snapshot said nobody was waiting and the needs-input dot went out.
  */
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { agentEventChannel, type AgentEventEnvelope } from '@shared/events/agentEvents';
 import type { Pty } from '@main/core/pty/pty';
 
 vi.mock('electron', async () => {
@@ -26,6 +27,9 @@ const { agentSessions, repos, workItems, workItemWorktrees } = await import(
 );
 const { collectLiveSessionStatus } = await import('@main/core/agent-sessions/live-session-status');
 const { wireAgentClassifier } = await import('./classifier-wiring');
+const { events } = await import('@main/lib/events');
+
+const emit = vi.spyOn(events, 'emit');
 
 const REF = { sessionId: 's-gemini', workItemId: 'wi-gemini', worktreeId: 'wt-gemini' };
 
@@ -64,6 +68,13 @@ function createTerminal() {
   };
   return { pty, print: (data: string) => print(data) };
 }
+
+const idleNotices = () =>
+  emit.mock.calls.filter(
+    ([channel, data]) =>
+      channel === agentEventChannel &&
+      (data as AgentEventEnvelope).event.payload.notificationType === 'idle_prompt'
+  ).length;
 
 const waiting = () =>
   collectLiveSessionStatus([{ ...REF, providerId: 'gemini', kind: 'terminal', mode: 'pty' }])
@@ -114,4 +125,27 @@ it('a prompt answered or asked right after another event is not held back', () =
   expect(settleAfter('Action Required: run npm install?')).toEqual([REF]);
   // Output that says nothing about the agent's state has still pushed the prompt away.
   expect(settleAfter('building '.repeat(80))).toEqual([]);
+});
+
+/** The bug: noticing that the prompt was answered held back the agent's finish, its last output. */
+it('an agent that finishes right after its prompt was answered still reports it', () => {
+  const terminal = createTerminal();
+  wireAgentClassifier({
+    pty: terminal.pty,
+    providerId: 'gemini',
+    projectId: 'r-gemini',
+    taskId: REF.workItemId,
+    conversationId: REF.sessionId,
+  });
+
+  terminal.print('Action Required: run npm test?');
+  vi.advanceTimersByTime(30_000);
+  terminal.print('building '.repeat(80));
+  vi.advanceTimersByTime(3000);
+  expect(waiting()).toEqual([]);
+
+  const before = idleNotices();
+  terminal.print('[INSERT]');
+  vi.advanceTimersByTime(60_000);
+  expect(idleNotices() - before).toBe(1);
 });
