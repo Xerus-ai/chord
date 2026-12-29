@@ -116,10 +116,14 @@ export function useSidebarSummaries(workItemIds: string[]) {
       cleanups.push(events.on(agentEventChannel, handleAgentEvent, wid));
       // Chat sessions surface permission and plan requests only as turn-stream items.
       cleanups.push(events.on(turnStreamChannel, handleTurnStreamEvent, wid));
-      cleanups.push(events.on(agentSessionsChangedChannel, handleSessionsChanged, wid));
     }
     return () => cleanups.forEach((fn) => fn());
-  }, [ids, handleAgentEvent, handleTurnStreamEvent, handleSessionsChanged]);
+  }, [ids, handleAgentEvent, handleTurnStreamEvent]);
+
+  useEffect(
+    () => events.on(agentSessionsChangedChannel, handleSessionsChanged),
+    [handleSessionsChanged]
+  );
 
   const summaryMap = useMemo(() => {
     const map = new Map<string, SidebarSummary>();

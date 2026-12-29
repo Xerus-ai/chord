@@ -7,6 +7,7 @@ import { filePathTab } from '@renderer/features/work-list/center-tab';
 import { openCenterTab } from '@renderer/features/work-list/center-tabs-store';
 import { describeRpcFailure } from '@renderer/features/work-list/describe-action-failure';
 import { useWorkItemViewers } from '@renderer/features/work-list/use-viewing-presence';
+import { useAgentSessions } from '@renderer/lib/hooks/use-agent-sessions';
 import { rpc } from '@renderer/lib/ipc';
 import { pickLaneSession, switchToSession } from '../focus-lane';
 import { useRailScope } from '../rail-context';
@@ -55,11 +56,7 @@ export function SourceControlPanel() {
   const { status, error: statusError } = useWorktreeStatus(projectId, worktreeId);
   const log = useWorktreeLog(projectId, worktreeId);
   const viewers = useWorkItemViewers(workItemId);
-  const sessionsByWorktree = useQuery({
-    queryKey: ['agentSessions', workItemId],
-    queryFn: async () => (await rpc.agentSessions.getAll(workItemId)).data.sessions,
-    refetchInterval: 5000,
-  });
+  const sessionsByWorktree = useAgentSessions(workItemId);
   const actions = useWorktreeGitActions(projectId, worktreeId, workItemId);
   const queryClient = useQueryClient();
 

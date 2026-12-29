@@ -226,6 +226,8 @@ export const agentSessionsController = createRPCController(
         lastActiveAt: now,
       });
 
+      // Before the start, which can be slow or fail.
+      announceSessionsChanged(args.workItemId);
       await startSession(id, args.workItemId, {
         cwd,
         providerId,

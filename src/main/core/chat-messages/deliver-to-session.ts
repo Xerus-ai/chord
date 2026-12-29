@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm';
 import type { AgentProviderId } from '@shared/agent-provider-registry';
 import { isPublishToolAvailable } from '@main/core/agent-artifact-tools/artifact-tool-availability';
 import { getAgentControlCatalog } from '@main/core/agent-catalog/catalog-service';
+import { announceSessionsChanged } from '@main/core/agent-sessions/announce-sessions-changed';
 import { claudeConversationExists } from '@main/core/agent-sessions/claude-conversation-store';
 import { forgetEndedSession } from '@main/core/agent-sessions/forget-ended-session';
 import {
@@ -169,6 +170,8 @@ export async function deliverToTargetSession(
       .update(agentSessions)
       .set({ status: 'active', lastActiveAt: now })
       .where(eq(agentSessions.id, targetRow.id));
+    // Before the start, which can be slow or fail.
+    announceSessionsChanged(item.id);
 
     await sessionService.startSession(targetRow.id, item.id, {
       cwd,
@@ -295,6 +298,8 @@ export async function deliverToDefaultSession(
         lastActiveAt: now,
       });
     }
+    // Before the start, which can be slow or fail.
+    announceSessionsChanged(workItemId);
 
     await sessionService.startSession(dbSessionId, workItemId, {
       cwd,

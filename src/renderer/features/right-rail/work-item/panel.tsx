@@ -11,6 +11,7 @@ import { artifactPathTab } from '@renderer/features/work-list/center-tab';
 import { openCenterTab } from '@renderer/features/work-list/center-tabs-store';
 import { useLanePullRequests } from '@renderer/features/work-list/use-lane-pull-requests';
 import { ListRow } from '@renderer/lib/components/list-row';
+import { useAgentSessions } from '@renderer/lib/hooks/use-agent-sessions';
 import { rpc } from '@renderer/lib/ipc';
 import { useShowModal } from '@renderer/lib/modal/modal-provider';
 import { pickLaneSession } from '../focus-lane';
@@ -59,11 +60,7 @@ export function WorkItemPanel({ workItem }: { workItem: WorkItemRow }) {
   const artifactsQuery = useWorkItemArtifacts(workItemId);
   const railSummary = useArtifactRailSummary(workItemId);
 
-  const sessionsQuery = useQuery({
-    queryKey: ['agentSessions', workItemId],
-    queryFn: async () => (await rpc.agentSessions.getAll(workItemId)).data.sessions,
-    refetchInterval: 5000,
-  });
+  const sessionsQuery = useAgentSessions(workItemId);
 
   // One call for every session row's count and preview — the per-row
   // alternative is an N+1 against chat_messages on a five-second poll.
@@ -209,6 +206,7 @@ export function WorkItemPanel({ workItem }: { workItem: WorkItemRow }) {
             </WorktreeGroup>
           ))
         )}
+        {sessionsQuery.error && <RailError message={sessionsQuery.error.message} />}
         {foundQuery.error instanceof Error && (
           <RailError message={`Couldn't look for sessions: ${foundQuery.error.message}`} />
         )}

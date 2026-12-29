@@ -58,7 +58,7 @@ export function LocalWorkItemView({
 }) {
   const tabs = useCenterTabs(item.id);
   const openTabs = useOpenCenterTabs(item.id);
-  const { sessions, loadSessions, closeSession } = useWorkItemSessions(item.id);
+  const { sessions, closeSession } = useWorkItemSessions(item.id);
   const [fileFinderOpen, setFileFinderOpen] = useState(false);
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const { files: repoFiles, fileSet: repoFileSet } = useRepoFiles(item.id);
@@ -102,7 +102,6 @@ export function LocalWorkItemView({
   useOwnerPaletteListeners({
     item,
     sessions,
-    loadSessions,
     enabled: OWNER_CAPABILITIES.paletteActions,
   });
 
