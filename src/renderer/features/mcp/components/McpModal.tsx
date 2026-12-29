@@ -64,7 +64,7 @@ export const McpModal: React.FC<McpModalProps> = ({
 
   const initial = getInitialState(mode);
   // The agents that have the server: those the form opened with and those a failed save wrote.
-  const agentsWithServer = useRef(new Set(initial.providers));
+  const [agentsWithServer, setAgentsWithServer] = useState(initial.providers);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
@@ -107,12 +107,13 @@ export const McpModal: React.FC<McpModalProps> = ({
           : undefined,
         providers: saveTo,
       };
-      const deselected = [...agentsWithServer.current].filter((id) => !saveTo.includes(id));
+      const deselected = agentsWithServer.filter((id) => !saveTo.includes(id));
       await onSave(server, deselected);
       onSuccess(server);
     } catch (e) {
       if (e instanceof McpSaveError) {
-        for (const id of e.updated) agentsWithServer.current.add(id);
+        const { updated } = e;
+        setAgentsWithServer((prev) => [...new Set([...prev, ...updated])]);
       }
       setSaveError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -145,7 +146,8 @@ export const McpModal: React.FC<McpModalProps> = ({
                 <Input
                   value={field.state.value}
                   onChange={(e) => field.handleChange(e.target.value)}
-                  disabled={isCatalog || isEdit}
+                  // An agent already has the server under this name.
+                  disabled={isCatalog || isEdit || agentsWithServer.length > 0}
                   placeholder="my-server"
                 />
               </Field>

@@ -188,3 +188,36 @@ describe('saving an edited MCP server', () => {
     expect(await save()).toEqual({ providers: ['claude'], deselected: ['cursor'] });
   });
 });
+
+describe('adding a custom MCP server', () => {
+  // Renamed, the retry would remove another server of the new name from the agents already
+  // written, and leave the first name in them.
+  it('fixes the name once a failed save wrote it to an agent', async () => {
+    const field = (placeholder: string) =>
+      document.body.querySelector<HTMLInputElement>(
+        `[role="dialog"] [placeholder="${placeholder}"]`
+      );
+    renderView(['claude']);
+    await click(() =>
+      [...document.body.querySelectorAll<HTMLElement>('button')].find((button) =>
+        button.textContent?.includes('Custom MCP')
+      )
+    );
+    await expect.poll(() => field('my-server') !== null).toBe(true);
+    await userEvent.fill(field('my-server')!, 'notes');
+    await userEvent.fill(field('npx')!, 'npx');
+    await toggle('Cursor');
+    await toggle('Codex');
+
+    saveAnswer = { success: false, error: 'codex: broken', updated: [] };
+    await click(dialogButton(/^Add/));
+    await expect.poll(() => saves.length).toBe(1);
+    await expect.poll(() => dialogButton(/^Add$|^Add[^i]/)()?.hasAttribute('disabled')).toBe(false);
+    expect(field('my-server')!.disabled).toBe(false);
+
+    saveAnswer = { success: false, error: 'codex: broken', updated: ['cursor'] };
+    await click(dialogButton(/^Add/));
+    await expect.poll(() => field('my-server')!.disabled).toBe(true);
+    expect(field('my-server')!.value).toBe('notes');
+  });
+});
