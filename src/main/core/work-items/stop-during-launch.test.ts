@@ -56,6 +56,9 @@ afterAll(() => {
   removeDirSync(root);
 });
 
+/** A real agent takes a while to launch on a loaded machine; its teardown is short. */
+const LAUNCH_WAIT = { interval: 5, timeout: 10_000 };
+
 function addChat(sessionId: string, failOn?: AcpTestAgentFailure): Promise<AcpTestChat> {
   added.push(sessionId);
   return addAcpTestChat(root, { sessionId, workItemId: WORK_ITEM_ID, failOn });
@@ -99,7 +102,7 @@ describe('a stop that lands while the agent launches', () => {
     // Has to be killed, so its teardown lasts long enough to stop again in.
     const launching = start(ACP_TEST_PROMPTS.outliveClose);
     const first = stopSession('second');
-    await vi.waitFor(() => expect(getActiveSession('second')).toBeDefined(), { interval: 5 });
+    await vi.waitFor(() => expect(getActiveSession('second')).toBeDefined(), LAUNCH_WAIT);
 
     await stopSession('second');
 
@@ -112,7 +115,7 @@ describe('a stop that lands while the agent launches', () => {
     const { agent, start } = await addChat('again');
     const launching = start(ACP_TEST_PROMPTS.outliveClose);
     const stopped = stopSession('again');
-    await vi.waitFor(() => expect(getActiveSession('again')).toBeDefined(), { interval: 5 });
+    await vi.waitFor(() => expect(getActiveSession('again')).toBeDefined(), LAUNCH_WAIT);
     const interrupted = readAcpTestAgentPids(agent).agent;
 
     await start('hello');
@@ -170,6 +173,15 @@ describe('a stop that lands while the agent launches', () => {
     await launching;
     expectLaunchedAndGone(agent);
     expect(getActiveSession('hangs')).toBeUndefined();
+  });
+
+  it('leaves a second start during a launch nobody stopped to the first', async () => {
+    const { agent, start } = await addChat('twice');
+
+    await Promise.all([start('hello'), start('hello')]);
+
+    await vi.waitFor(() => expect(receivedPrompts(agent)).toEqual(['hello']));
+    expect(sendInput('twice', 'still there?')).toBe(true);
   });
 
   it('resolves when the launch fails, and the start says why it failed', async () => {
