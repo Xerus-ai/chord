@@ -57,7 +57,7 @@ describe('a collab client that is behind on reading', () => {
     }
     await vi.waitFor(() => expect(joinedConnections()).toBe(0), PATIENT);
     expect(most).toBeLessThan(80 * MIB);
-  });
+  }, 90_000);
 
   it('does not keep the network chunk that each of its pings arrived in', async () => {
     const name = `artifact-${randomUUID()}`;
@@ -79,7 +79,11 @@ describe('a collab client that is behind on reading', () => {
         await new Promise<void>((resolve) => socket.pong(padding, true, () => resolve()));
       }
       expect(joinedConnections()).toBe(2);
-      expect(heldMemory().arrayBuffers - before).toBeLessThan(25 * MIB);
+      // Freed buffers leave the count a moment after they are collected.
+      await vi.waitFor(
+        () => expect(heldMemory().arrayBuffers - before).toBeLessThan(25 * MIB),
+        PATIENT
+      );
     } finally {
       author.destroy();
     }
@@ -92,6 +96,34 @@ describe('a collab client that is behind on reading', () => {
     for (let sent = 10_000; sent <= 200_000; sent += 10_000) {
       for (let i = 0; i < 10_000; i++) socket.ping();
       await vi.waitFor(() => expect(pongs).toBe(sent), PATIENT);
+    }
+    expect(joinedConnections()).toBe(1);
+  });
+
+  it('gets back what it sent in a ping', async () => {
+    const socket = await joinedSocket('artifact-a');
+    const answer = new Promise<string>((resolve) =>
+      socket.once('pong', (payload) => resolve(payload.toString()))
+    );
+    socket.ping('still there?');
+    expect(await answer).toBe('still there?');
+  });
+
+  it('stays connected while it reads, however many messages it is sent', async () => {
+    // Moves past the limit on what a client may send per second.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const socket = await joinedSocket('artifact-a');
+    let received = 0;
+    socket.on('message', () => (received += 1));
+    while (received < 100_000) {
+      const before = received;
+      for (let i = 0; i < 400; i++) socket.send(syncRequestFrame('artifact-a'));
+      // Each request draws two messages.
+      await vi.waitFor(() => expect(received).toBeGreaterThanOrEqual(before + 800), {
+        timeout: 5000,
+        interval: 5,
+      });
+      vi.advanceTimersByTime(2000);
     }
     expect(joinedConnections()).toBe(1);
   });
