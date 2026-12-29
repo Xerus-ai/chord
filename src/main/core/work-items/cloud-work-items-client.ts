@@ -112,6 +112,7 @@ export function toCloudWorkItemPatchBody(updates: {
 export function cloudApiBase(): string {
   const base = process.env.CHORD_CLOUD_API_URL?.trim();
   if (!base) throw new RequestNotSentError('CHORD_CLOUD_API_URL is not configured');
+  if (!URL.canParse(base)) throw new RequestNotSentError('CHORD_CLOUD_API_URL is not a URL');
   return base;
 }
 

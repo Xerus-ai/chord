@@ -16,12 +16,26 @@ export class NonRetryableSyncError extends Error {}
 
 /**
  * No request was made, for a reason that is not the row's: signed out, the
- * stored session unreadable, no server address, no organization yet.
+ * stored session unreadable, no usable server address, no organization yet.
  */
 export class RequestNotSentError extends Error {}
 
 /** What fetch throws, as a TypeError, for a connection lost before the reply or during its body. */
 const LOST_CONNECTION_MESSAGES = new Set(['fetch failed', 'terminated']);
+
+/** The codes Node's decoders give a body they cannot read: gzip and deflate, brotli, zstd. */
+const UNDECODABLE_BODY_CODE = /^(Z_|ERR__|ZSTD_)/;
+
+/**
+ * True when fetch blames the reply, not the connection, in the same words: a
+ * body it could not decompress, or a redirect loop. Only the cause tells.
+ */
+function isUnusableReply(cause: unknown): boolean {
+  if (!(cause instanceof Error)) return false;
+  if (cause.message === 'redirect count exceeded') return true;
+  const { code } = cause as NodeJS.ErrnoException;
+  return code !== undefined && UNDECODABLE_BODY_CODE.test(code);
+}
 
 /**
  * True when the whole cycle must wait and the row keeps its retries: the server
@@ -33,5 +47,9 @@ export function isDeferredSendError(error: unknown): boolean {
   }
   if (!(error instanceof Error)) return false;
   if (error.name === 'AbortError' || error.name === 'TimeoutError') return true;
-  return error instanceof TypeError && LOST_CONNECTION_MESSAGES.has(error.message);
+  return (
+    error instanceof TypeError &&
+    LOST_CONNECTION_MESSAGES.has(error.message) &&
+    !isUnusableReply(error.cause)
+  );
 }
