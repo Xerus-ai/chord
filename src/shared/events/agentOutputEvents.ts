@@ -84,6 +84,7 @@ export type AgentOutputEvent =
   | { type: 'rate_limit'; windows: UsageWindow[] };
 
 export interface UsageInfo {
+  /** All input the turn sent, what a prompt cache wrote or served included. */
   inputTokens?: number;
   outputTokens?: number;
   totalCostUsd?: number;
