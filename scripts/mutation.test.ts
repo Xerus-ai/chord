@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
+import { shortNameOf } from '../src/main/core/utils/_testing/short-name-of';
 import { decide, judge } from './mutation/run.mjs';
 
 /**
@@ -171,6 +172,21 @@ describe('test:mutation ranges (2dgv.115)', () => {
     expect(decide({ ...judged, errors: [] }, 50).code).toBe(0);
   });
 
+  // The runner breaking down says nothing about the tests: counted as caught, a machine short of
+  // memory would pass any change. Only a test file that could not load is the defect's doing.
+  it.each([
+    ['a dead worker', 'An error occurred outside of a test run: Error: Worker exited unexpectedly'],
+    ['a failed runner', 'Test runner crashed. Tried twice to restart it without any luck.'],
+  ])('does not count %s as caught', (_name, statusReason) => {
+    const mutant = { status: 'RuntimeError', statusReason, mutatorName: 'A', replacement: 'x' };
+    const report = {
+      files: { 'src/a.ts': { mutants: [{ ...mutant, location: { start: { line: 2 } } }] } },
+    };
+    const judged = judge(report, ['src/a.ts:1-3']);
+    expect(judged.killed).toBe(0);
+    expect(decide(judged, 50).code).toBe(2);
+  });
+
   // PR #55 review: a mutant outside this run's ranges is not this change's: it takes no part.
   it('leaves a mutant outside the ranges out of the score', () => {
     const at = (line: number, status: string) => ({
@@ -241,6 +257,47 @@ describe('test:mutation break (2dgv.115)', () => {
     expect(r.stdout).toMatch(/^mutation: score 100% \((\d+) of \1 killed\), break 50%$/m);
     expect(r.stdout).not.toMatch(/^survived/m);
   }, 420_000);
+
+  // As zod does with a discriminated union whose option lost its key: the module throws while it
+  // loads, before any test of it can start.
+  const TABLE =
+    "const OPTIONS = [{ kind: 'a' }, { kind: 'b' }];\nfor (const option of OPTIONS) if (!option.kind) throw new Error('an option without a kind');\nexport const kinds = OPTIONS.map((option) => option.kind).join();\n";
+  const TABLE_TEST =
+    "import { expect, it } from 'vitest';\nimport { kinds } from './table';\n\nit('lists the kinds', () => {\n  expect(kinds).toBe('a,b');\n});\n";
+
+  it('counts a mutant that stops its module from loading as killed, and names it', () => {
+    const dir = toy(STRONG);
+    put(dir, { 'src/calc.ts': CLAMP, 'src/table.ts': TABLE, 'src/table.test.ts': TABLE_TEST });
+    const r = run(dir, '--changed', 'HEAD', '--break', '50');
+    expect(r.status, r.stdout + r.stderr).toBe(0);
+    expect(r.stdout).toMatch(/^killed \(a test file could not load\) src\/table\.ts:1 /m);
+  }, 420_000);
+
+  it('exits 2 for a suite that cannot load without any mutant', () => {
+    const dir = toy(STRONG);
+    put(dir, {
+      'src/calc.ts': CLAMP,
+      'src/table.ts': TABLE.replace("'b'", "''"),
+      'src/table.test.ts': TABLE_TEST,
+    });
+    const r = run(dir, '--changed', 'HEAD', '--break', '50');
+    expect(r.status, r.stdout + r.stderr).toBe(2);
+    expect(r.stdout).not.toMatch(/score/);
+  }, 420_000);
+
+  // GitHub's Windows machines keep their temp folder under C:\\Users\\RUNNER~1. Stryker names a file
+  // as its folder is spelled and vitest by its long path: tests that do kill would score 0.
+  it.runIf(process.platform === 'win32')(
+    'finds the tests of a folder opened by its short name',
+    () => {
+      const short = shortNameOf(toy(STRONG));
+      expect(short).toContain('~');
+      const r = run(short, '--changed', 'HEAD', '--break', '50');
+      expect(r.status, r.stdout + r.stderr).toBe(0);
+      expect(r.stdout).toMatch(/^mutation: score 100% /m);
+    },
+    420_000
+  );
 
   // PR #53 review: a second run in one repo must score this run's lines only. isSmall lands, then
   // only clamp changes, which the strong test never calls: its mutants survive and nothing of
