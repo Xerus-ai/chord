@@ -1,5 +1,5 @@
 # Cuts a release from a merged release PR (devstation-pqub).
-# /release merges a PR: the website's notes, then `chore(release): vX.Y.Z (<bead>)`. When CI passes
+# /release merges a PR whose one commit is `chore(release): vX.Y.Z (<bead>)`. When CI passes
 # on that merge, this workflow runs: preflight decides from the commit whether it is a release
 # (release-preflight.ts), the tag is created with the release app's token (the only bypass of
 # the v* ruleset), the server deploys if the range touched it, three platforms build, and
@@ -306,33 +306,6 @@ jobs:
           kind=--latest
           if [ "$CHANNEL" = canary ]; then kind=--prerelease; fi
           gh release edit "$TAG" --draft=false "$kind" --notes-file "release-notes/$TAG.md"
-
-  # The website's changelog and its feed, from release-notes/ (devstation-i3y5.15). After publish: the
-  # page must not announce a release that is not public. A job nothing waits for: the probe and the
-  # late server deploy must not stop on a website file, and it can be rerun alone.
-  changelog:
-    name: website changelog
-    needs: [preflight, publish]
-    if: "!cancelled() && needs.publish.result == 'success'"
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          ref: ${{ github.event.workflow_run.head_sha }}
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: The pictures, changelog.xml and changelog.json to R2
-        env:
-          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET }}
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-        run: node --experimental-strip-types scripts/release/publish-changelog.ts
 
   probe:
     name: probe
