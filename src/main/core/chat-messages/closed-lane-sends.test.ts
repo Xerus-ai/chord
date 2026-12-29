@@ -25,6 +25,12 @@ vi.mock('@main/db/client', async () => {
   return { db, sqlite: client };
 });
 
+// The user's answer to the approval question; the real one is an Electron window.
+const prompt = vi.hoisted(() => ({ show: (): Promise<null> => Promise.resolve(null) }));
+vi.mock('@main/core/workspaces/trust-prompt-window', () => ({
+  showTrustPromptWindow: () => prompt.show(),
+}));
+
 const { db } = await import('@main/db/client');
 const { agentSessions, repos, workItems, workItemWorktrees } = await import(
   '@main/db/schema-work-items'
@@ -155,6 +161,24 @@ describe('a message for no chat in particular', () => {
   });
 });
 
+describe('a message for a chat in a closed lane whose setup never finished', () => {
+  it.each(['failed', 'running'])(
+    'is refused, not kept until a Restore runs setup again (setup %s)',
+    async (setupStatus) => {
+      db.update(workItemWorktrees).set({ setupStatus }).where(eq(workItemWorktrees.id, LANE)).run();
+      const send = () =>
+        sendMessageToAgent({ workItemId: ITEM, sessionId: CHAT, content: 'go on' });
+      const refused = { success: false, error: { type: 'worktree_archived' } };
+
+      await whileRemovingLanes([LANE], async () => {
+        expect(await send()).toMatchObject(refused);
+      });
+      expect((await archiveWorktree(LANE)).success).toBe(true);
+      expect(await send()).toMatchObject(refused);
+    }
+  );
+});
+
 describe('a launch under way when its lane closes', () => {
   /** Closes the lane for as long as `during` runs. */
   const whileClosed = (during: () => Promise<void>) => whileRemovingLanes([LANE], during);
@@ -195,4 +219,41 @@ describe('a launch under way when its lane closes', () => {
       await expect(starting).rejects.toBeInstanceOf(LaneClosedError);
     });
   });
+
+  // Windows runs no shellSetup, so a terminal asks nothing there.
+  it.runIf(process.platform !== 'win32')(
+    'leaves its session stopped, not running, when it was waiting for that answer',
+    async () => {
+      writeFileSync(
+        path.join(repo.repoDir, '.chord.json'),
+        JSON.stringify({ shellSetup: 'source .envrc' })
+      );
+      await git(['add', '.chord.json'], repo.repoDir);
+      await git(['commit', '-m', 'shell setup'], repo.repoDir);
+      let close: () => void = () => {};
+      const shown = new Promise<void>((resolve) => {
+        prompt.show = () => {
+          resolve();
+          return new Promise((closed) => {
+            close = () => closed(null);
+          });
+        };
+      });
+      const starting = startSession(CHAT, ITEM, {
+        cwd: lane,
+        providerId: 'opencode',
+        kind: 'terminal',
+        taskEnvVars: {},
+      });
+      await Promise.race([shown, starting]);
+
+      await whileClosed(async () => {
+        close();
+        await expect(starting).rejects.toBeInstanceOf(LaneClosedError);
+      });
+
+      const [row] = db.select().from(agentSessions).where(eq(agentSessions.id, CHAT)).all();
+      expect(row.status).toBe('suspended');
+    }
+  );
 });

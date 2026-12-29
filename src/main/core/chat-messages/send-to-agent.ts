@@ -3,8 +3,9 @@ import type { AgentProviderId } from '@shared/agent-provider-registry';
 import { err, ok, type Result } from '@shared/result';
 import { readJustMeSettings } from '@main/core/repo-config/resolve-repo-config';
 import { LaneWaitCancelledError, waitForLane } from '@main/core/worktrees/lane-readiness';
-import { LaneClosedError } from '@main/core/worktrees/lane-removal';
+import { isLaneClosed, LaneClosedError } from '@main/core/worktrees/lane-removal';
 import {
+  findWorktreeRow,
   getPrimaryWorktreeRow,
   resolveSessionWorktreeRow,
 } from '@main/core/worktrees/worktree-lookup';
@@ -251,6 +252,12 @@ export async function sendMessageToAgent(args: {
   };
 
   if (readiness.kind === 'wait') {
+    // Nothing gets a closed lane ready but a Restore, long after this send.
+    const current = findWorktreeRow(lane.id);
+    if (!current || isLaneClosed(current)) {
+      const { message } = new LaneClosedError();
+      return err({ type: 'worktree_archived' as const, message, messageId: id });
+    }
     waitForLane(lane.id, readiness.until)
       .then(async () => {
         // Re-read: the item's path moved to the checkout while we waited.
