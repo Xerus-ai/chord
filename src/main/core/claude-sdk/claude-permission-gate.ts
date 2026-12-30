@@ -109,6 +109,7 @@ export function createClaudePermissionGate(onEvent: (event: AgentOutputEvent) =>
           planFilePath:
             typeof toolInput.planFilePath === 'string' ? toolInput.planFilePath : undefined,
           entries: parsePlanText(planText),
+          parked: true,
         });
       });
     }

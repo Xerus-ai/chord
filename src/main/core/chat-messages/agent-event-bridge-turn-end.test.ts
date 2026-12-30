@@ -17,6 +17,8 @@ const { agentSessions, chatMessages, repos, workItems } = await import(
   '@main/db/schema-work-items'
 );
 const { AgentEventBridge } = await import('./agent-event-bridge');
+const { createClaudePermissionGate } = await import('@main/core/claude-sdk/claude-permission-gate');
+const { bridgeSDKEvent } = await import('@main/core/claude-sdk/bridge-sdk-events');
 
 const WORK_ITEM_ID = 'wi-turn-end';
 const SESSION_ID = 'session-turn-end';
@@ -94,6 +96,7 @@ describe('a turn that ends early', () => {
       requestId: 'plan-1',
       plan: '1. Look',
       entries: [{ text: 'Look', status: 'pending' }],
+      parked: true,
     });
     const turnId = bridge.getLiveTurnSnapshot()?.turnId;
     if (!turnId) throw new Error('turn did not start');
@@ -102,5 +105,42 @@ describe('a turn that ends early', () => {
 
     expect(metadata(turnId).items.find((i) => i.kind === 'plan_approval')?.status).toBe('expired');
     expect(modes.at(-1)).toBe('inactive');
+  });
+
+  it('keeps a plan answered by a follow-up prompt answerable', () => {
+    const bridge = newBridge();
+    const modes: PlanMode[] = [];
+    bridge.setOnPlanModeChange((mode) => modes.push(mode));
+    // Codex ends its turn on the plan; the approval arrives as the next prompt.
+    bridge.handlePlanRequest(WORK_ITEM_ID, {
+      type: 'plan_request',
+      requestId: 'codex-item-1',
+      plan: '1. Look',
+      entries: [{ text: 'Look', status: 'pending' }],
+    });
+    const turnId = bridge.getLiveTurnSnapshot()?.turnId;
+    if (!turnId) throw new Error('turn did not start');
+
+    bridge.completeTurn(WORK_ITEM_ID);
+
+    expect(metadata(turnId).items.find((i) => i.kind === 'plan_approval')?.status).toBe('pending');
+    expect(modes.at(-1)).toBe('awaiting_approval');
+  });
+
+  it('expires the plan the Claude gate parked', () => {
+    const bridge = newBridge();
+    const gate = createClaudePermissionGate((event) => bridgeSDKEvent(bridge, WORK_ITEM_ID, event));
+    void gate.requestToolPermission(
+      'ExitPlanMode',
+      { plan: '1. Look' },
+      { signal: new AbortController().signal, toolUseID: 'tool-1', requestId: 'req-plan' }
+    );
+    // The gate reports a parked plan before it hands back its promise.
+    const turnId = bridge.getLiveTurnSnapshot()!.turnId;
+
+    bridge.completeTurn(WORK_ITEM_ID);
+
+    expect(metadata(turnId).items.find((i) => i.kind === 'plan_approval')?.status).toBe('expired');
+    gate.close();
   });
 });

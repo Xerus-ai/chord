@@ -21,6 +21,7 @@ const isPlanApproval = (item: StreamItem): item is PlanApprovalItem =>
   item.kind === 'plan_approval';
 
 interface PlanDraft {
+  parked?: boolean;
   title: string;
   overview: string;
   entries: Array<{ text: string; completed: boolean }>;
@@ -37,6 +38,8 @@ interface PlanDraft {
  */
 export class PlanApprovalTracker {
   private mode: PlanMode = 'inactive';
+  /** Cards whose agent waits inside its turn (`plan_request.parked`). */
+  private readonly parked = new Set<string>();
   /** Armed when a parked ExitPlanMode is approved: its tool RESULT echoes the
       same plan back and must not render a second copy. Cleared on turn end. */
   private suppressNextPlanEcho = false;
@@ -80,6 +83,7 @@ export class PlanApprovalTracker {
       entries,
       planMarkdown: event.plan,
       sessionRequestId: event.requestId,
+      parked: event.parked,
       artifactContent: event.plan,
       artifactType: 'markdown',
     });
@@ -188,7 +192,7 @@ export class PlanApprovalTracker {
    */
   expireParkedApprovals(workItemId: string): void {
     for (const item of this.stream.listItems()) {
-      if (!isPlanApproval(item) || item.status !== 'pending' || !item.sessionRequestId) continue;
+      if (!isPlanApproval(item) || item.status !== 'pending' || !this.parked.has(item.id)) continue;
       item.status = 'expired';
       this.stream.update(workItemId, item);
       planPublicationService.expireRequest(item.id, workItemId);
@@ -215,6 +219,7 @@ export class PlanApprovalTracker {
       if (plan.planMarkdown) existing.planMarkdown = plan.planMarkdown;
       if (plan.sessionRequestId) existing.sessionRequestId = plan.sessionRequestId;
       if (artifactId) existing.artifactId = artifactId;
+      if (plan.parked) this.parked.add(existing.id);
       this.stream.update(workItemId, existing);
       return;
     }
@@ -230,6 +235,7 @@ export class PlanApprovalTracker {
       planMarkdown: plan.planMarkdown,
       sessionRequestId: plan.sessionRequestId,
     };
+    if (plan.parked) this.parked.add(item.id);
     this.stream.add(workItemId, item);
 
     planPublicationService.publish({

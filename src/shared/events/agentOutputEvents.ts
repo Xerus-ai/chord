@@ -54,6 +54,11 @@ export type AgentOutputEvent =
       /** The agent's own draft file (e.g. ~/.claude/plans/*.md) — never an artifact. */
       planFilePath?: string;
       entries: { text: string; status: string }[];
+      /**
+       * The agent waits inside its turn for the answer (claude-sdk). Absent
+       * where the turn ends on the plan and a later prompt answers (Codex).
+       */
+      parked?: boolean;
     }
   | {
       /**
