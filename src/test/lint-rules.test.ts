@@ -157,10 +157,12 @@ describe('chord/no-silent-catch', () => {
 });
 
 describe('the bans the two rules sit beside', () => {
+  // Spelled in two parts: the bans read this file too.
+  const rawSize = ['text', 'sm'].join('-');
   const code = [
     'export const A = () => <div className="bg-[#161718]" />;',
     'export const B = () => <div className={`p-2 ${"text-[#abcdef]"}`} />;',
-    'export const C = () => <div className="text-sm" />;',
+    `export const C = () => <div className="${rawSize}" />;`,
     'export const D = () => <div className="text-list-row" />;',
     'export const E = () => <div className="bg-surface-raised text-body" />;',
   ].join('\n');

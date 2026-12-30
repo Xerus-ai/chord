@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ROOT, WITHOUT_TYPES } from './_testing/lint-config';
 
 /**
@@ -15,8 +15,11 @@ const FILE = 'src/renderer/lib/lanes.tsx';
 const SUPPRESSIONS = 'eslint-suppressions.json';
 const BOUNDARY = "import '@main/rpc';";
 const SILENT = 'void load().catch(() => {});';
+// Spelled in two parts: the ban on it reads this file too.
+const RAW_SIZE = ['text', 'sm'].join('-');
 
 let project: string;
+let records: string;
 
 const write = (...lines: string[]) =>
   writeFileSync(path.join(project, FILE), `${lines.join('\n')}\n`);
@@ -32,7 +35,8 @@ function eslint(...args: string[]) {
 const recorded = () => JSON.parse(readFileSync(path.join(project, SUPPRESSIONS), 'utf8'));
 
 describe('recorded lint violations', () => {
-  beforeEach(() => {
+  // Recorded once: each start of ESLint takes seconds.
+  beforeAll(() => {
     project = mkdtempSync(path.join(tmpdir(), 'chord-lint-'));
     mkdirSync(path.join(project, path.dirname(FILE)), { recursive: true });
     const config = path.join(ROOT, 'eslint.config.ts').replaceAll('\\', '/');
@@ -48,9 +52,15 @@ describe('recorded lint violations', () => {
       'chord/no-silent-catch'
     );
     expect(record).toEqual({ status: 0, output: '' });
+    records = readFileSync(path.join(project, SUPPRESSIONS), 'utf8');
   });
 
-  afterEach(() => rmSync(project, { recursive: true, force: true }));
+  beforeEach(() => {
+    write(BOUNDARY, SILENT);
+    writeFileSync(path.join(project, SUPPRESSIONS), records);
+  });
+
+  afterAll(() => rmSync(project, { recursive: true, force: true }));
 
   it('pass while the file has no more than were recorded, on every system', () => {
     // Forward slashes: a record written on Windows is read on Linux.
@@ -62,7 +72,7 @@ describe('recorded lint violations', () => {
     ['import of main', "import type { Lane } from '@main/lanes';\nexport type L = Lane;"],
     ['silent catch', 'void save().catch(() => null);'],
     ['inline hex', 'export const A = () => <div className="bg-[#161718]" />;'],
-    ['raw text size', 'export const A = () => <div className="text-sm" />;'],
+    ['raw text size', `export const A = () => <div className="${RAW_SIZE}" />;`],
   ])('do not cover a new %s in the same file', (_what, line) => {
     write(BOUNDARY, SILENT, line);
     expect(eslint().status).toBe(1);
