@@ -1,5 +1,6 @@
 import { AlertTriangle, Check, Clock } from 'lucide-react';
 import type { ReactNode } from 'react';
+import type { SetupStep } from '@renderer/features/setup/setup-steps';
 import { cn } from '@renderer/utils/utils';
 
 /**
@@ -8,6 +9,13 @@ import { cn } from '@renderer/utils/utils';
  * arrives separately as `isNext` and only affects an unfinished section.
  */
 export type SectionState = 'todo' | 'done' | 'pending' | 'error';
+
+/** What the page hands every section: its place, and the shared step it finishes. */
+export interface OnboardingStepProps {
+  index: number;
+  isNext: boolean;
+  step: SetupStep;
+}
 
 /** A time estimate renders with a clock; a label ("Optional") renders bare. */
 export type SectionMeta = { kind: 'estimate'; label: string } | { kind: 'label'; label: string };

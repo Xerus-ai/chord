@@ -32,6 +32,8 @@ export function useWorkItems(): {
   items: WorkItemRow[];
   isLoading: boolean;
   isFetched: boolean;
+  /** The list has been read at least once, so an empty one means no work item. */
+  isRead: boolean;
   error: Error | null;
   refetchWorkItems: () => Promise<unknown>;
 } {
@@ -50,6 +52,7 @@ export function useWorkItems(): {
     items: query.data ?? NO_ITEMS,
     isLoading: query.isLoading,
     isFetched: query.isFetched,
+    isRead: query.data !== undefined,
     error: query.error,
     refetchWorkItems: query.refetch,
   };

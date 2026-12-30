@@ -4,19 +4,22 @@ import {
   type AgentProviderDefinition,
   type AgentProviderId,
 } from '@shared/agent-provider-registry';
-import { AGENT_PROVIDERS } from '@shared/agent-providers';
+import { listDetectableProviders } from '@shared/agent-providers';
 import type { DependencyStatusMap } from '@shared/dependencies';
 import AgentLogo from '@renderer/lib/components/agent-logo';
 import { FOCUS_RING } from '@renderer/lib/ui/focus-ring';
 import { RadioGroup, RadioGroupItem } from '@renderer/lib/ui/radio-group';
 import { agentConfig } from '@renderer/utils/agentConfig';
 import { cn } from '@renderer/utils/utils';
-import { OnboardingSection, RowSkeleton, RowTag, SectionFooter } from './onboarding-section';
-import { partitionAgents } from './onboarding-state';
-
-const DETECTABLE_AGENTS = AGENT_PROVIDERS.filter(
-  (p) => p.detectable !== false && p.commands?.length
-);
+import {
+  FooterAction,
+  OnboardingSection,
+  RowSkeleton,
+  RowTag,
+  SectionFooter,
+  type OnboardingStepProps,
+} from './onboarding-section';
+import { partitionAgents, SECTION_STATES } from './onboarding-state';
 
 function ProviderLogo({ id, className }: { id: AgentProviderId; className: string }) {
   const config = agentConfig[id];
@@ -41,34 +44,31 @@ function describeScan(scanning: boolean, found: number): string {
  * The default-agent step. Detected providers are a radio list; the rest of
  * the registry collapses into one row and opens in place as a dense picker —
  * with 24 providers, "which of these do I actually have?" has to be answerable
- * from position, not from a dot on a card. Picking commits immediately, and
- * the step is done as soon as the scan finishes (a machine with no agent CLI
- * must still reach the app; agents install from Settings).
+ * from position, not from a dot on a card. Picking commits immediately. The
+ * step stays open while the picked agent is not installed, but never holds the
+ * user here: the exit waits for the scan alone, and the dashboard asks again.
  */
 export function OnboardingAgentSection({
   index,
   isNext,
+  step,
   scanning,
   detectedAgents,
   selectedAgent,
   onSelect,
-  detectionError,
   localDependencies,
-}: {
-  index: number;
-  isNext: boolean;
+}: OnboardingStepProps & {
   scanning: boolean;
   detectedAgents: AgentProviderDefinition[];
   selectedAgent: AgentProviderId | null;
   onSelect: (id: AgentProviderId) => void;
-  detectionError: string | null;
   /** The CLI probe results, for the installed version shown under each name. */
   localDependencies: DependencyStatusMap | null;
 }) {
   const [expanded, setExpanded] = useState(false);
 
   const { onMachine, installable } = useMemo(
-    () => partitionAgents(detectedAgents, DETECTABLE_AGENTS),
+    () => partitionAgents(detectedAgents, listDetectableProviders()),
     [detectedAgents]
   );
 
@@ -81,27 +81,31 @@ export function OnboardingAgentSection({
     ? (installable.find((p) => p.id === selectedAgent) ?? null)
     : null;
 
-  const footer = detectionError ? (
-    <SectionFooter tone="error">{detectionError}</SectionFooter>
-  ) : pendingInstall ? (
-    <SectionFooter>
-      <span>
-        <span className="font-medium text-text-muted">{agentConfig[pendingInstall.id].name}</span>{' '}
-        isn't installed yet — it becomes your default once you install it.
-      </span>
-    </SectionFooter>
-  ) : !scanning && onMachine.length === 0 ? (
-    <SectionFooter>Pick one to set as default, or install one from Settings later.</SectionFooter>
-  ) : undefined;
+  const footer =
+    step.state === 'unknown' ? (
+      <SectionFooter tone="error">
+        {step.note}
+        <FooterAction onClick={step.retry}>Retry</FooterAction>
+      </SectionFooter>
+    ) : pendingInstall ? (
+      <SectionFooter>
+        <span>
+          <span className="font-medium text-text-muted">{agentConfig[pendingInstall.id].name}</span>{' '}
+          isn't installed yet — it becomes your default once you install it.
+        </span>
+      </SectionFooter>
+    ) : !scanning && onMachine.length === 0 ? (
+      <SectionFooter>Pick one to set as default, or install one from Settings later.</SectionFooter>
+    ) : undefined;
 
   return (
     <OnboardingSection
       index={index}
       isNext={isNext}
-      title="Default agent"
+      title={step.title}
       meta={{ kind: 'label', label: 'Auto-detected' }}
       description={describeScan(scanning, onMachine.length)}
-      state={scanning ? 'pending' : detectionError ? 'error' : 'done'}
+      state={scanning ? 'pending' : SECTION_STATES[step.state]}
       answer={
         selectedAgent && (
           <span className="font-medium text-text-muted">{agentConfig[selectedAgent].name}</span>

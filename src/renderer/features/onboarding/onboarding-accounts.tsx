@@ -1,9 +1,11 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { Loader2 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import githubSvg from '@/assets/images/Github.svg?raw';
 import jiraSvg from '@/assets/images/Jira.svg?raw';
 import linearSvg from '@/assets/images/Linear.svg?raw';
 import { useIntegrationsContext } from '@renderer/features/integrations/integrations-provider';
+import { githubStatusQuery, useGithubStatus } from '@renderer/lib/hooks/use-github-status';
 import { rpc } from '@renderer/lib/ipc';
 import { useShowModal } from '@renderer/lib/modal/modal-provider';
 import { Button } from '@renderer/lib/ui/button';
@@ -16,7 +18,9 @@ import {
   RowTile,
   SectionFooter,
   SectionRow,
+  type OnboardingStepProps,
 } from './onboarding-section';
+import { SECTION_STATES } from './onboarding-state';
 
 function ConnectControl({
   connected,
@@ -47,92 +51,50 @@ const logoTile = (raw: string) => (
  * to open pull requests and follow their checks — while Linear and Jira are
  * labelled optional rather than silently not counting.
  */
-export function OnboardingAccountsSection({
-  index,
-  isNext,
-  onGithubConnected,
-}: {
-  index: number;
-  isNext: boolean;
-  onGithubConnected: () => void;
-}) {
-  const [githubLogin, setGithubLogin] = useState<string | null>(null);
-  const [githubConnected, setGithubConnected] = useState(false);
+export function OnboardingAccountsSection({ index, isNext, step }: OnboardingStepProps) {
+  const queryClient = useQueryClient();
+  // A linked GitHub account is machine state, not something this run did, so it
+  // is read, never assumed. From the shared entry rather than `useGithubContext`:
+  // onboarding mounts outside `AppContent`, where that provider lives.
+  const { data: github } = useGithubStatus();
+  const githubLogin = github?.user?.login ?? null;
+  const githubConnected = step.state === 'done';
   const [githubConnecting, setGithubConnecting] = useState(false);
-  const [githubError, setGithubError] = useState<string | null>(null);
-  const [statusAttempt, setStatusAttempt] = useState(0);
+  const [connectError, setConnectError] = useState<string | null>(null);
+  const githubError = connectError ?? (step.state === 'unknown' ? step.note : null);
 
   const { isLinearConnected, isLinearLoading, isJiraConnected, isJiraLoading } =
     useIntegrationsContext();
   const showIntegrationSetup = useShowModal('integrationSetupModal');
 
-  useEffect(() => {
-    if (githubConnected) onGithubConnected();
-  }, [githubConnected, onGithubConnected]);
-
-  /**
-   * A linked GitHub account is machine state, not something this run did: a
-   * second account on a shared machine, or a reinstall that kept the local
-   * database, must not be offered Connect for a connection that is live.
-   *
-   * Read straight from the RPC rather than `useGithubContext`: onboarding
-   * mounts outside `AppContent`, so that provider has no instance here yet.
-   */
-  useEffect(() => {
-    let cancelled = false;
-
-    rpc.github.getStatus().then(
-      (status) => {
-        if (cancelled) return;
-        setGithubConnected(status.authenticated);
-        setGithubLogin(status.user?.login ?? null);
-      },
-      (error: unknown) => {
-        // getStatus rejects instead of reporting `authenticated: false`, so a
-        // failure means unknown, not disconnected. Say so and leave the row
-        // actionable rather than asserting a state that was never read.
-        if (!cancelled) {
-          setGithubError(
-            `Couldn't check your GitHub connection: ${error instanceof Error ? error.message : String(error)}`
-          );
-        }
-      }
-    );
-
-    return () => {
-      cancelled = true;
-    };
-  }, [statusAttempt]);
-
   // connectOAuth resolves with { success: false } instead of throwing, so the
   // result has to be inspected — marking the row "Connected" on a rejected
   // OAuth flow left the user believing GitHub was linked when it was not.
   const handleGithubConnect = useCallback(async () => {
-    setGithubError(null);
+    setConnectError(null);
     setGithubConnecting(true);
     try {
       const result = await rpc.github.connectOAuth();
       if (!result.success) {
-        setGithubError(result.error ?? 'GitHub connection failed.');
+        setConnectError(result.error ?? 'GitHub connection failed.');
         return;
       }
-      setGithubConnected(true);
-      setGithubLogin(result.user?.login ?? null);
+      await queryClient.fetchQuery(githubStatusQuery);
     } catch (error) {
-      setGithubError(error instanceof Error ? error.message : String(error));
+      setConnectError(error instanceof Error ? error.message : String(error));
     } finally {
       setGithubConnecting(false);
     }
-  }, []);
+  }, [queryClient]);
 
   return (
     <OnboardingSection
       index={index}
       isNext={isNext}
-      title="Connect GitHub"
+      title={step.title}
       meta={{ kind: 'estimate', label: '1 min' }}
       description="Chord opens pull requests and follows their checks through GitHub."
-      state={githubError ? 'error' : githubConnected ? 'done' : 'todo'}
+      state={githubError ? 'error' : SECTION_STATES[step.state]}
       answer={
         githubConnected && (
           <span className="font-medium text-text-muted">{githubLogin ?? 'Connected'}</span>
@@ -144,8 +106,8 @@ export function OnboardingAccountsSection({
             {githubError}
             <FooterAction
               onClick={() => {
-                setGithubError(null);
-                setStatusAttempt((n) => n + 1);
+                setConnectError(null);
+                step.retry();
               }}
             >
               Retry

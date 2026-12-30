@@ -16,6 +16,7 @@ import {
   Terminal,
 } from 'lucide-react';
 import { useCallback, type ComponentType } from 'react';
+import { notifyReposChanged } from '@renderer/features/settings/create-repository';
 import { useToast } from '@renderer/lib/hooks/use-toast';
 import { useTheme } from '@renderer/lib/hooks/useTheme';
 import { rpc } from '@renderer/lib/ipc';
@@ -84,6 +85,7 @@ export function usePaletteCommands(): CommandGroupSpec[] {
         });
         return;
       }
+      notifyReposChanged();
       toast({
         title: 'Repository added',
         description: `${alias} is ready to use for new work items.`,

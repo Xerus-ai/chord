@@ -1,9 +1,10 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { Loader2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { canRenameWorkspace } from '@renderer/features/setup/setup-steps';
+import { useWorkspaceMembership } from '@renderer/features/setup/use-workspace-membership';
+import { keepWorkspaceName } from '@renderer/features/setup/workspace-name-choice';
 import { cloudTeamApi } from '@renderer/lib/cloud-team-api';
-import { describeLoadError } from '@renderer/lib/components/load-error-notice';
-import { useAccountSession } from '@renderer/lib/hooks/useAccount';
 import { Input } from '@renderer/lib/ui/input';
 import { canSaveWorkspaceName } from '@renderer/lib/workspace-name';
 import {
@@ -14,7 +15,9 @@ import {
   RowTile,
   SectionFooter,
   SectionRow,
+  type OnboardingStepProps,
 } from './onboarding-section';
+import { SECTION_STATES } from './onboarding-state';
 
 type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 
@@ -30,57 +33,20 @@ const DESCRIPTION = 'This is what your team sees when they join.';
  * There is no Save button: the name commits on Enter or when the field loses
  * focus, because onboarding has no step to "continue" to.
  */
-export function OnboardingWorkspaceSection({
-  index,
-  isNext,
-  onDone,
-}: {
-  index: number;
-  isNext: boolean;
-  onDone: () => void;
-}) {
-  const { data: session } = useAccountSession();
+export function OnboardingWorkspaceSection({ index, isNext, step }: OnboardingStepProps) {
   const queryClient = useQueryClient();
-  const orgId = (session?.user as { orgId?: string | null } | undefined)?.orgId ?? null;
-
-  const {
-    data: memberships,
-    isPending,
-    isError,
-    error: loadError,
-    refetch,
-  } = useQuery({
-    queryKey: ['organizations', 'memberships'],
-    queryFn: () => cloudTeamApi.getOrgs(),
-    enabled: !!orgId,
-    staleTime: 30_000,
-  });
-
-  const membership = memberships?.find((m) => m.org_id === orgId) ?? null;
-  const canRename = membership?.role === 'owner' || membership?.role === 'admin';
+  const { orgId, membership, isRead } = useWorkspaceMembership();
+  const canRename = membership !== null && canRenameWorkspace(membership.role);
 
   // Deliberately NOT seeded from `membership.name`: pre-filling hid the
   // placeholder and made the field look already answered. The current name is
   // offered by "Keep it" in the footer instead.
   const [name, setName] = useState('');
   const [status, setStatus] = useState<SaveStatus>('idle');
-  const [kept, setKept] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const currentName = membership?.name ?? '';
   const canSave = canSaveWorkspaceName(name, currentName);
-
-  // A member, an account with no org, or a workspace that failed to load has
-  // nothing to decide here — the step self-completes so the counter doesn't
-  // dangle on something the user can't act on.
-  //
-  // `isPending`, not `isLoading`: v5's isLoading is `isPending && isFetching`,
-  // which is false on the first render before the fetch starts — the step then
-  // saw no membership and marked itself done before any data had arrived.
-  const selfCompletes = !orgId || (!isPending && (isError || !membership || !canRename));
-  useEffect(() => {
-    if (selfCompletes) onDone();
-  }, [selfCompletes, onDone]);
 
   const handleSave = async () => {
     if (!orgId || !canSave || status === 'saving' || status === 'saved') return;
@@ -92,24 +58,33 @@ export function OnboardingWorkspaceSection({
       // leave `currentName` stale (a stale name kept `canSave` true, so the
       // blur after Enter sent the rename a second time).
       await queryClient.invalidateQueries({ queryKey: ['organizations', 'memberships'] });
+      keepWorkspaceName(orgId);
       setStatus('saved');
-      onDone();
     } catch (e) {
       setStatus('error');
       setError(e instanceof Error ? e.message : 'Failed to rename workspace');
     }
   };
 
-  const handleKeep = () => {
-    setKept(true);
-    onDone();
+  const section = {
+    index,
+    isNext,
+    title: step.title,
+    meta: ESTIMATE,
+    description: DESCRIPTION,
   };
 
-  const section = { index, isNext, meta: ESTIMATE, description: DESCRIPTION };
+  if (step.state === 'checking') {
+    return (
+      <OnboardingSection {...section} state="pending">
+        <RowSkeleton />
+      </OnboardingSection>
+    );
+  }
 
   if (!orgId) {
     return (
-      <OnboardingSection {...section} title="Name your workspace" state="done">
+      <OnboardingSection {...section} state="done">
         <SectionRow
           label="Working locally"
           detail="Your team workspace appears here once you're online."
@@ -118,28 +93,19 @@ export function OnboardingWorkspaceSection({
     );
   }
 
-  if (isPending) {
-    return (
-      <OnboardingSection {...section} title="Name your workspace" state="pending">
-        <RowSkeleton />
-      </OnboardingSection>
-    );
-  }
-
   // The rename form is only offered when the workspace it would rename is
   // actually loaded — against a failed fetch it could only answer "Failed".
-  if (isError || !membership) {
+  if (!membership) {
     return (
       <OnboardingSection
         {...section}
-        title="Name your workspace"
-        state={isError ? 'error' : 'done'}
+        state={SECTION_STATES[step.state]}
         footer={
-          <SectionFooter tone={isError ? 'error' : 'hint'}>
-            {isError
-              ? describeLoadError(loadError)
+          <SectionFooter tone={isRead ? 'hint' : 'error'}>
+            {!isRead
+              ? step.note
               : "This workspace hasn't finished setting up. You can rename it any time from Settings › Team."}
-            <FooterAction onClick={() => void refetch()}>Retry</FooterAction>
+            <FooterAction onClick={() => step.retry()}>Retry</FooterAction>
           </SectionFooter>
         }
       >
@@ -169,24 +135,23 @@ export function OnboardingWorkspaceSection({
   }
 
   const saved = status === 'saved';
-  const answerName = saved ? name.trim() : kept ? currentName : null;
+  const answerName = step.state === 'done' ? currentName : null;
 
   return (
     <OnboardingSection
       {...section}
-      title="Name your workspace"
-      state={error ? 'error' : answerName ? 'done' : 'todo'}
+      state={error ? 'error' : SECTION_STATES[step.state]}
       answer={answerName && <span className="font-medium text-text-muted">{answerName}</span>}
       footer={
         error ? (
           <SectionFooter tone="error">{error}</SectionFooter>
-        ) : !answerName && currentName !== '' ? (
+        ) : !answerName ? (
           <SectionFooter>
             <span>
               Currently <span className="font-medium text-text-muted">{currentName}</span>,
               generated at sign-in.
             </span>
-            <FooterAction onClick={handleKeep}>Keep it</FooterAction>
+            <FooterAction onClick={() => keepWorkspaceName(orgId)}>Keep it</FooterAction>
           </SectionFooter>
         ) : undefined
       }

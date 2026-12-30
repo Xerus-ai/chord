@@ -47,6 +47,8 @@ const NO_REPOS: RepoRecord[] = [];
 export function useRepos(options?: { includeArchived?: boolean }): {
   repos: RepoRecord[];
   isLoading: boolean;
+  /** The list has been read at least once, so an empty one means no repository. */
+  isRead: boolean;
   error: Error | null;
   refetchRepos: () => Promise<unknown>;
 } {
@@ -65,6 +67,7 @@ export function useRepos(options?: { includeArchived?: boolean }): {
     // A stable empty array: this feeds memo deps in every consumer.
     repos: query.data ?? NO_REPOS,
     isLoading: query.isLoading,
+    isRead: query.data !== undefined,
     error: query.error,
     refetchRepos: query.refetch,
   };
