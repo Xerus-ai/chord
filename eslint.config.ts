@@ -145,7 +145,7 @@ export default tseslint.config(
     rules: { 'chord/process-boundary': 'error' },
   },
   {
-    files: ['{src,server}/**/*.{ts,tsx}'],
+    files: ['{src,server,packages}/**/*.{ts,tsx}'],
     rules: { 'chord/no-silent-catch': 'error' },
   },
 

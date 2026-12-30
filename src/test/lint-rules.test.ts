@@ -40,7 +40,8 @@ describe('chord/process-boundary', () => {
     ['import type expression', "export type A = import('@main/rpc').RpcRouter;"],
     ['relative path', "import { a } from '../../../main/rpc';"],
     ['relative path through the source root', "import { a } from '../../../../src/main/rpc';"],
-    ['@/ alias', "import { a } from '@/main/rpc';"],
+    ['the folder itself', "import '../../../main';"],
+    ['@/ alias',"import { a } from '@/main/rpc';"],
     ['@root/ alias', "import { a } from '@root/src/main/rpc';"],
     ['alias that climbs out of its folder', "import { a } from '@shared/../main/rpc';"],
   ])('refuses src/main in the renderer: %s', async (_form, code) => {
@@ -49,6 +50,7 @@ describe('chord/process-boundary', () => {
 
   it.each([
     ['a renderer test', 'src/renderer/tests/lane-list.test.ts', '@main/rpc'],
+    ['a renderer component', 'src/renderer/features/lanes/lane-list.tsx', '@main/rpc'],
     ['preload', 'src/preload/index.ts', '../main/rpc'],
     ['main -> renderer', 'src/main/core/git/service.ts', '@renderer/lib/ipc'],
     ['shared -> main', 'src/shared/lanes.ts', '@main/rpc'],
@@ -88,6 +90,8 @@ describe('chord/no-silent-catch', () => {
     'server/src/routes/lanes.test.ts',
     'src/preload/index.ts',
     'src/shared/lanes.ts',
+    'src/test/lane-list.test.ts',
+    'packages/protocol/src/lanes.ts',
   ];
 
   it.each(FILES)('covers %s', async (file) => {
@@ -151,10 +155,15 @@ describe('chord/no-silent-catch', () => {
     inTry('catch (e) { return `no lane: ${e}`; }'),
     inTry('catch (e) { return e!; }'),
     inTry('catch (e) { return e as Error; }'),
+    inTry('catch (e) { return !isMissing(e); }'),
+    inTry('catch (e) { return { ...e }; }'),
+    inTry('catch (e) { log.warn("no lane", e); }'),
+    // A limit of the rule, not approved code: a default held in a name still hides the error.
     inTry('catch { return fallback; }'),
     inTry('finally {}'),
     'p.catch((e) => log.warn("no lane", e));',
     'p.catch((e) => { if (e.code !== "ENOENT") throw e; return null; });',
+    'p.catch((e) => [e]);',
     'p.catch(onError);',
     // A zod default, not an error handler.
     'export const s = z.string().nullable().catch(null);',

@@ -19,6 +19,8 @@ const aliases = Object.entries<string[]>(
   JSON.parse(readFileSync(TSCONFIG, 'utf8')).compilerOptions.paths
 ).map(([alias, [target]]) => [alias.replace(/\*$/, ''), target.replace(/\*$/, '')]);
 
+// The Electron process boundary. The project's quality scorecard measures the same directions: change
+// both together.
 const BOUNDARIES = [
   {
     from: /^src\/(renderer|preload)\//,
@@ -125,7 +127,7 @@ const noSilentCatch: Rule.RuleModule = {
     type: 'problem',
     schema: [],
     messages: {
-      silent: `This catch hides every error: handle the expected error and rethrow the rest. ${RECORDED}`,
+      silent: `This catch hides every error: handle the expected error and rethrow the rest, or log or return it. ${RECORDED}`,
     },
   },
   create(context) {

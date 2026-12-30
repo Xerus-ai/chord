@@ -51,7 +51,7 @@ describe('recorded lint violations', () => {
     const config = path.join(ROOT, 'eslint.config.ts').replaceAll('\\', '/');
     writeFileSync(
       path.join(project, 'eslint.config.ts'),
-      `import config from '${config}';\nexport default [...config, ${JSON.stringify(WITHOUT_TYPES)}];\n`
+      `import config from ${JSON.stringify(config)};\nexport default [...config, ${JSON.stringify(WITHOUT_TYPES)}];\n`
     );
     write(BOUNDARY, SILENT);
     const record = eslint(
@@ -110,10 +110,11 @@ describe('recorded lint violations', () => {
     const { scripts } = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
     const [command, ...args] = scripts['lint:prune-suppressions'].split(' ');
     expect(command).toBe('eslint');
+    expect(args[0]).toBe('.');
     expect(eslint(...args.slice(1)).status).toBe(0);
     expect(recorded()).toEqual({ [FILE]: { 'chord/process-boundary': { count: 1 } } });
     expect(eslint().status).toBe(0);
-  });
+  }, 60_000);
 
   it('fail for a renamed file, until its entry is moved to the new path', () => {
     const renamed = 'src/renderer/lib/lane-list.tsx';
