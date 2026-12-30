@@ -1,6 +1,5 @@
-import { createServer, type RequestListener, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { closeServers, startServer } from '../_testing/sign-in-servers';
 
 /**
  * When the wait for the browser gives up on the sign-in server, and when it must not. The bugs
@@ -26,19 +25,10 @@ const LIMITS = {
   sleptAfterMs: POLL_LIMITS.sleptAfterMs,
 };
 
-const servers: Server[] = [];
-
-async function listen(handler: RequestListener): Promise<string> {
-  const server = createServer(handler);
-  servers.push(server);
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-}
-
 /** Answers each request with the next [status, body]; the last one repeats. Counts them. */
 async function answering(...answers: [number, string][]): Promise<{ count: () => number }> {
   let requests = 0;
-  ACCOUNT_CONFIG.authServer.baseUrl = await listen((_req, res) => {
+  ACCOUNT_CONFIG.authServer.baseUrl = await startServer((_req, res) => {
     const [status, body] = answers[Math.min(requests, answers.length - 1)]!;
     requests += 1;
     res.statusCode = status;
@@ -63,10 +53,7 @@ const orStillWaiting = (outcome: Promise<unknown>, ms: number) =>
 afterEach(async () => {
   vi.useRealTimers();
   for (const attempt of attempts.splice(0)) attempt.abort(new SignInCancelled());
-  for (const server of servers.splice(0)) {
-    server.closeAllConnections();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-  }
+  await closeServers();
 });
 
 const FAILS: [number, string] = [503, ''];
@@ -80,7 +67,7 @@ describe('gives up on a server that does not answer', () => {
   });
 
   it('that accepts the request and says nothing', async () => {
-    ACCOUNT_CONFIG.authServer.baseUrl = await listen(() => {});
+    ACCOUNT_CONFIG.authServer.baseUrl = await startServer(() => {});
     expect(await orStillWaiting(poll(), 4_000)).toBeInstanceOf(AuthServerUnreachable);
   });
 
@@ -128,7 +115,7 @@ describe('keeps waiting', () => {
 it('a sleep inside a request is not failing time', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   let requests = 0;
-  ACCOUNT_CONFIG.authServer.baseUrl = await listen((_req, res) => {
+  ACCOUNT_CONFIG.authServer.baseUrl = await startServer((_req, res) => {
     requests += 1;
     if (requests === 1) vi.setSystemTime(Date.now() + 60_000);
     res.statusCode = requests <= 3 ? 503 : 200;
@@ -140,4 +127,23 @@ it('a sleep inside a request is not failing time', async () => {
 it('ends with the code once the browser brought it', async () => {
   await answering(NO_CODE_YET, FAILS, [200, '{"code":"code-1"}']);
   expect(await orStillWaiting(poll(), 3_000)).toBe('code-1');
+});
+
+// The caller tells a cancel from a failure by the error alone.
+it.each([
+  ['between two requests', NO_CODE_YET],
+  ['during a request', null],
+])('a cancel %s rejects with that cancel', async (_name, answer) => {
+  let requests = 0;
+  ACCOUNT_CONFIG.authServer.baseUrl = await startServer((_req, res) => {
+    requests += 1;
+    if (answer) res.end(answer[1]);
+  });
+  const outcome = poll();
+  await vi.waitFor(() => expect(requests).toBe(1), { interval: 5 });
+  await pause(50); // an answer is in by now, and the next request is not out
+  const cancel = new SignInCancelled();
+  attempts[0]!.abort(cancel);
+  expect(await outcome).toBe(cancel);
+  expect(requests).toBe(1);
 });

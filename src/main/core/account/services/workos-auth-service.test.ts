@@ -1,7 +1,12 @@
-import { createServer, type RequestListener, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TestExternalOpener } from '@main/core/app/_testing/test-external-opener';
+import {
+  answerJson,
+  closedAddress,
+  closeServers,
+  sendWorkosTo,
+  startServer,
+} from '../_testing/sign-in-servers';
 
 /**
  * The wait between "Sign in" and the code the browser brings back. The bugs these catch: with
@@ -27,13 +32,6 @@ vi.mock('@main/db/client', async () => {
   return { db: createMigratedTestDb() };
 });
 
-let workosUrl = '';
-const realFetch = globalThis.fetch;
-vi.stubGlobal('fetch', (input: string | URL | Request, init?: RequestInit) => {
-  const url = input instanceof Request ? input.url : String(input);
-  return realFetch(url.replace('https://api.workos.com', workosUrl), init);
-});
-
 const { shell } = (await import('electron')) as unknown as { shell: TestExternalOpener };
 const { ACCOUNT_CONFIG } = await import('../config');
 const { accountCredentialStore } = await import('./credential-store');
@@ -42,29 +40,6 @@ const { AuthServerUnreachable, describeSignInFailure, SignInCancelled, SignInTim
 const { signInWithWorkOS } = await import('./workos-auth-service');
 
 const FIVE_MINUTES = 5 * 60 * 1000;
-const servers: Server[] = [];
-
-async function listen(handler: RequestListener): Promise<string> {
-  const server = createServer(handler);
-  servers.push(server);
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-}
-
-/** An address nothing listens on: a port that was free a moment ago. */
-async function closedAddress(): Promise<string> {
-  const url = await listen(() => {});
-  await new Promise<void>((resolve) => servers.pop()!.close(() => resolve()));
-  return url;
-}
-
-const json = (body: unknown): RequestListener => {
-  return (_req, res) => {
-    res.setHeader('content-type', 'application/json');
-    res.end(JSON.stringify(body));
-  };
-};
-
 /** Starts a sign-in and settles to its error, or to null when it succeeded. */
 function startSignIn(signal: AbortSignal): Promise<unknown> {
   return signInWithWorkOS(signal).then(
@@ -82,10 +57,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  for (const server of servers.splice(0)) {
-    server.closeAllConnections();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-  }
+  await closeServers();
 });
 
 it('with nothing listening at the sign-in server, sign-in fails within about ten seconds', async () => {
@@ -106,9 +78,9 @@ it('with nothing listening at the sign-in server, sign-in fails within about ten
 describe('cancelling', () => {
   it('ends the wait at once and stops asking the server', async () => {
     let requests = 0;
-    ACCOUNT_CONFIG.authServer.baseUrl = await listen((req, res) => {
+    ACCOUNT_CONFIG.authServer.baseUrl = await startServer((req, res) => {
       requests += 1;
-      json({ code: null })(req, res);
+      answerJson({ code: null })(req, res);
     });
     const attempt = new AbortController();
     const outcome = startSignIn(attempt.signal);
@@ -125,16 +97,18 @@ describe('cancelling', () => {
   });
 
   it('while WorkOS exchanges the code stores no credential', async () => {
-    ACCOUNT_CONFIG.authServer.baseUrl = await listen(json({ code: 'code-1' }));
+    ACCOUNT_CONFIG.authServer.baseUrl = await startServer(answerJson({ code: 'code-1' }));
     let answerExchange: (() => void) | null = null;
-    workosUrl = await listen((req, res) => {
-      answerExchange = () =>
-        json({
-          access_token: 'late-access-token',
-          refresh_token: 'late-refresh-token',
-          user: { object: 'user', id: 'user_1', email: 'ada@example.com' },
-        })(req, res);
-    });
+    sendWorkosTo(
+      await startServer((req, res) => {
+        answerExchange = () =>
+          answerJson({
+            access_token: 'late-access-token',
+            refresh_token: 'late-refresh-token',
+            user: { object: 'user', id: 'user_1', email: 'ada@example.com' },
+          })(req, res);
+      })
+    );
     const attempt = new AbortController();
     const outcome = startSignIn(attempt.signal);
     const answer = await vi.waitFor(() => {
@@ -160,7 +134,7 @@ it('a sign-in cancelled before it began opens no browser', async () => {
 describe('what the person is told', () => {
   it('a wait nobody finished in the browser times out in plain words', async () => {
     ACCOUNT_CONFIG.authServer.authTimeoutMs = 1_000;
-    ACCOUNT_CONFIG.authServer.baseUrl = await listen(json({ code: null }));
+    ACCOUNT_CONFIG.authServer.baseUrl = await startServer(answerJson({ code: null }));
     const error = await startSignIn(new AbortController().signal);
     expect(error).toBeInstanceOf(SignInTimedOut);
     expect((error as Error).message).toMatch(/browser/i);
@@ -168,12 +142,12 @@ describe('what the person is told', () => {
   });
 
   it('a code WorkOS refuses is said without its name or its raw answer', async () => {
-    ACCOUNT_CONFIG.authServer.baseUrl = await listen(json({ code: 'code-1' }));
-    workosUrl = await listen((_req, res) => {
-      res.statusCode = 400;
-      res.setHeader('content-type', 'application/json');
-      res.end(JSON.stringify({ error: 'invalid_grant', error_description: 'code-1 has expired' }));
-    });
+    ACCOUNT_CONFIG.authServer.baseUrl = await startServer(answerJson({ code: 'code-1' }));
+    sendWorkosTo(
+      await startServer(
+        answerJson({ error: 'invalid_grant', error_description: 'code-1 has expired' }, 400)
+      )
+    );
     const error = (await startSignIn(new AbortController().signal)) as Error;
     expect(error.message).toMatch(/sign/i);
     expect(error.message).not.toMatch(/workos|invalid_grant|code-1/i);
@@ -197,17 +171,19 @@ describe('what the person is told', () => {
 
 it('a code from the browser signs the person in and stores the session', async () => {
   let polls = 0;
-  ACCOUNT_CONFIG.authServer.baseUrl = await listen((req, res) => {
+  ACCOUNT_CONFIG.authServer.baseUrl = await startServer((req, res) => {
     polls += 1;
-    json({ code: polls > 1 ? 'code-1' : null })(req, res);
+    answerJson({ code: polls > 1 ? 'code-1' : null })(req, res);
   });
-  workosUrl = await listen(
-    json({
-      access_token: 'access-token',
-      refresh_token: 'refresh-token',
-      organization_id: 'org_1',
-      user: { object: 'user', id: 'user_1', email: 'ada@example.com', first_name: 'Ada' },
-    })
+  sendWorkosTo(
+    await startServer(
+      answerJson({
+        access_token: 'access-token',
+        refresh_token: 'refresh-token',
+        organization_id: 'org_1',
+        user: { object: 'user', id: 'user_1', email: 'ada@example.com', first_name: 'Ada' },
+      })
+    )
   );
   const { user, tokens } = await signInWithWorkOS(new AbortController().signal);
   expect(user).toMatchObject({ userId: 'user_1', name: 'Ada', orgId: 'org_1' });

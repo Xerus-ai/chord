@@ -128,8 +128,8 @@ export function AuthGate({ onAuthenticated }: { onAuthenticated: () => void }) {
       const result = await rpc.account.signIn();
       if (result.success) {
         onAuthenticated();
-      } else if (!result.cancelled) {
-        setError(result.error);
+      } else {
+        setError(result.cancelled ? null : result.error);
       }
     } catch (e) {
       // Main answers every failed sign-in, so this is the call itself failing.
@@ -140,6 +140,17 @@ export function AuthGate({ onAuthenticated }: { onAuthenticated: () => void }) {
       setSigningIn(false);
     }
   }, [onAuthenticated]);
+
+  // The wait ends when `signIn` answers, never here: a sign-in already landing goes on.
+  const handleCancel = async () => {
+    try {
+      await rpc.account.cancelSignIn();
+    } catch (e) {
+      log.error('[auth] the cancel call failed', e);
+      // Cancel is gone when the wait has ended meanwhile, and then this is no longer news.
+      if (cancelRef.current) setError('Chord could not cancel. Try again.');
+    }
+  };
 
   const shown = (after: Exclude<BootPhase, 'dark'>) => AFTER[after].includes(phase);
   const ready = phase === 'ready';
@@ -254,9 +265,9 @@ export function AuthGate({ onAuthenticated }: { onAuthenticated: () => void }) {
                   <Button
                     ref={cancelRef}
                     variant="ghost"
-                    onClick={() => void rpc.account.cancelSignIn()}
+                    onClick={() => void handleCancel()}
                     onKeyDown={ignoreHeldKey}
-                    aria-describedby={waitLineId}
+                    aria-describedby={error ? undefined : waitLineId}
                   >
                     Cancel
                   </Button>
@@ -272,14 +283,14 @@ export function AuthGate({ onAuthenticated }: { onAuthenticated: () => void }) {
                   {error}
                 </p>
               )}
-              {signingIn && (
+              {signingIn && !error && (
                 // Read out as Cancel's description when the focus lands there: a live region
                 // would compete with that move and could go unheard.
                 <p
                   id={waitLineId}
                   className="mt-4 max-w-[320px] text-tiny tracking-tiny text-text-muted"
                 >
-                  Finish signing in with your browser, then come back here.
+                  Finish in your browser, then come back here.
                 </p>
               )}
               {serverUnreachable && !error && !signingIn && (

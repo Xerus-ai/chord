@@ -112,7 +112,7 @@ export async function signInWithWorkOS(
   );
 
   // It fails in words of its own; anything else it threw is a bug, and is logged whole.
-  const code = await withAbort(pollForAuthCode(state, signal), signal);
+  const code = await pollForAuthCode(state, signal);
 
   const authResponse = await runSignInStep(
     () => workos.userManagement.authenticateWithCode({ clientId, code, codeVerifier }),

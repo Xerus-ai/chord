@@ -20,6 +20,7 @@ let answerSignIn: ((answer: Answer) => void) | null = null;
 let failSignIn: ((error: Error) => void) | null = null;
 /** Main's answer to a cancel that arrives after the sign-in is past the browser: it goes on. */
 let pastTheBrowser = false;
+let cancelCallFails = false;
 const cancelled: Answer = { success: false, cancelled: true, error: 'Sign-in was cancelled.' };
 
 Object.assign(window, {
@@ -36,8 +37,10 @@ Object.assign(window, {
           answerSignIn = resolve;
           failSignIn = reject;
         });
-      if (channel === 'account.cancelSignIn')
+      if (channel === 'account.cancelSignIn') {
+        if (cancelCallFails) throw new Error("Error invoking remote method 'account.cancelSignIn'");
         return pastTheBrowser ? undefined : answerSignIn?.(cancelled);
+      }
       throw new Error(`the screen asked the main process for ${channel}`);
     },
     eventOn: () => () => {},
@@ -55,6 +58,7 @@ beforeEach(() => {
   answerSignIn = null;
   failSignIn = null;
   pastTheBrowser = false;
+  cancelCallFails = false;
   onAuthenticated.mockClear();
 });
 
@@ -84,8 +88,8 @@ describe('waiting for the browser', () => {
     // read out with the focused control, so it is heard however busy the screen reader is
     await expect
       .element(page.getByRole('button', { name: 'Cancel', exact: true }))
-      .toHaveAccessibleDescription(/finish.*browser/i);
-    expect(view.textContent).toMatch(/finish.*browser/i);
+      .toHaveAccessibleDescription('Finish in your browser, then come back here.');
+    expect(view.textContent).toContain('Finish in your browser, then come back here.');
   });
 
   it('Cancel brings back a pressable, focused Sign in and shows no error', async () => {
@@ -128,6 +132,24 @@ describe('waiting for the browser', () => {
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     answerSignIn!({ success: true, user: { username: 'ada' } });
     await vi.waitFor(() => expect(onAuthenticated).toHaveBeenCalledTimes(1));
+  });
+
+  // Main never heard it: the poll goes on, so the screen must not look as if it had ended.
+  it('a Cancel that did not reach main says so, and can be pressed again', async () => {
+    const view = await waitingScreen();
+    cancelCallFails = true;
+    const cancel = page.getByRole('button', { name: 'Cancel', exact: true });
+    await cancel.click();
+    await vi.waitFor(() => expect(alertText(view)).toBe('Chord could not cancel. Try again.'));
+    expect(button(view, /^Sign in$/)).toBeUndefined();
+    // one message at a time, and Cancel is not described by a line that is gone
+    expect(view.textContent).not.toMatch(/finish.*browser/i);
+    expect(button(view, /^Cancel$/)?.hasAttribute('aria-describedby')).toBe(false);
+
+    cancelCallFails = false;
+    await cancel.click();
+    await vi.waitFor(() => expect(button(view, /^Sign in$/)?.disabled).toBe(false));
+    expect(alertText(view)).toBe('');
   });
 });
 

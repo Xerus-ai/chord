@@ -1,7 +1,6 @@
-import { createServer, type RequestListener, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { formatWithOptions } from 'node:util';
 import { afterEach, expect, it, vi } from 'vitest';
+import { answerJson, closeServers, sendWorkosTo, startServer } from './_testing/sign-in-servers';
 
 /**
  * What the renderer is answered when a sign-in ends without a session. The bugs these catch: a
@@ -26,45 +25,19 @@ vi.mock('@main/db/client', async () => {
   return { db: createMigratedTestDb() };
 });
 
-let workosUrl = '';
-const realFetch = globalThis.fetch;
-vi.stubGlobal('fetch', (input: string | URL | Request, init?: RequestInit) => {
-  const url = input instanceof Request ? input.url : String(input);
-  return realFetch(url.replace('https://api.workos.com', workosUrl), init);
-});
-
 const { ACCOUNT_CONFIG } = await import('./config');
 const { accountController } = await import('./controller');
 
-const servers: Server[] = [];
-
-async function listen(handler: RequestListener): Promise<string> {
-  const server = createServer(handler);
-  servers.push(server);
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-}
-
-const json = (body: unknown): RequestListener => {
-  return (_req, res) => {
-    res.setHeader('content-type', 'application/json');
-    res.end(JSON.stringify(body));
-  };
-};
-
 afterEach(async () => {
   vi.restoreAllMocks();
-  for (const server of servers.splice(0)) {
-    server.closeAllConnections();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-  }
+  await closeServers();
 });
 
 it('a cancelled sign-in is answered as cancelled', async () => {
   let polled = false;
-  ACCOUNT_CONFIG.authServer.baseUrl = await listen((req, res) => {
+  ACCOUNT_CONFIG.authServer.baseUrl = await startServer((req, res) => {
     polled = true;
-    json({ code: null })(req, res);
+    answerJson({ code: null })(req, res);
   });
   const answer = accountController.signIn();
   await vi.waitFor(() => expect(polled).toBe(true));
@@ -73,13 +46,15 @@ it('a cancelled sign-in is answered as cancelled', async () => {
 });
 
 it('an error nobody wrote for the person is not shown to them as it is', async () => {
-  ACCOUNT_CONFIG.authServer.baseUrl = await listen(json({ code: 'code-1' }));
-  workosUrl = await listen(
-    json({
-      access_token: 'access-token',
-      refresh_token: 'refresh-token',
-      user: { object: 'user', id: 'user_1', email: 'ada@example.com' },
-    })
+  ACCOUNT_CONFIG.authServer.baseUrl = await startServer(answerJson({ code: 'code-1' }));
+  sendWorkosTo(
+    await startServer(
+      answerJson({
+        access_token: 'access-token',
+        refresh_token: 'refresh-token',
+        user: { object: 'user', id: 'user_1', email: 'ada@example.com' },
+      })
+    )
   );
   // the exchange works and the keychain then refuses the token
   const answer = await accountController.signIn();
@@ -94,16 +69,20 @@ it('the log names what WorkOS answered without the token in its answer', async (
   vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
     logged.push(formatWithOptions({ depth: 10 }, ...args));
   });
-  ACCOUNT_CONFIG.authServer.baseUrl = await listen(json({ code: 'code-1' }));
-  workosUrl = await listen((req, res) => {
-    res.statusCode = 403;
-    json({
-      code: 'organization_selection_required',
-      message: 'The user must choose an organization to finish their authentication.',
-      pending_authentication_token: 'secret-pending-token',
-      user: { object: 'user', id: 'user_1', email: 'ada@example.com' },
-    })(req, res);
-  });
+  ACCOUNT_CONFIG.authServer.baseUrl = await startServer(answerJson({ code: 'code-1' }));
+  sendWorkosTo(
+    await startServer(
+      answerJson(
+        {
+          code: 'organization_selection_required',
+          message: 'The user must choose an organization to finish their authentication.',
+          pending_authentication_token: 'secret-pending-token',
+          user: { object: 'user', id: 'user_1', email: 'ada@example.com' },
+        },
+        403
+      )
+    )
+  );
   expect(await accountController.signIn()).toMatchObject({ success: false, cancelled: false });
   const text = logged.join('\n');
   expect(text).toMatch(/403|organization_selection_required/);

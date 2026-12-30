@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
+import { withAbort } from '@shared/result';
 import { ACCOUNT_CONFIG } from '../config';
 import { AuthServerUnreachable, SignInTimedOut } from './sign-in-errors';
 
@@ -9,7 +10,7 @@ export const POLL_LIMITS = {
   // would end the wait on two failures of a slow network.
   unreachableAfterMs: 8_000,
   unreachableAfterFailures: 3,
-  // One turn of the poll takes 4.5 s at most, so a longer gap means the machine slept.
+  // Two requests settle 4.5 s apart at most, so a longer gap means the machine slept.
   sleptAfterMs: 10_000,
 };
 
@@ -37,7 +38,7 @@ async function askForAuthCode(
 /**
  * Waits for the code the browser brings to the sign-in server for `state`. Ends with the code,
  * with `SignInTimedOut`, with `AuthServerUnreachable` when the server stops answering, or with
- * an abort error soon after `signal` is aborted.
+ * the reason `signal` was aborted with, at once.
  */
 export async function pollForAuthCode(
   state: string,
@@ -47,34 +48,37 @@ export async function pollForAuthCode(
   const deadline = Date.now() + ACCOUNT_CONFIG.authServer.authTimeoutMs;
   let failures = 0;
   let failingSince = 0;
-  let lastFailureAt = 0;
+  let settledAt = Date.now();
 
   while (Date.now() < deadline) {
     const askedAt = Date.now();
+    const previousSettledAt = settledAt;
     try {
       const code = await askForAuthCode(state, signal, limits.requestTimeoutMs);
       if (code) return code;
       failures = 0;
+      settledAt = Date.now();
     } catch (error) {
       signal.throwIfAborted();
-      const failedAt = Date.now();
+      settledAt = Date.now();
       // Time asleep is not failing time, whether the machine slept in this request or before it.
-      const sleptInRequest = failedAt - askedAt > limits.sleptAfterMs;
-      const sleptBefore = askedAt - lastFailureAt > limits.sleptAfterMs;
-      if (failures === 0 || sleptInRequest || sleptBefore) {
+      if (settledAt - previousSettledAt > limits.sleptAfterMs) {
         failures = 0;
-        failingSince = sleptInRequest ? failedAt : askedAt;
+        failingSince = settledAt;
+      } else if (failures === 0) {
+        failingSince = askedAt;
       }
       failures += 1;
-      lastFailureAt = failedAt;
       if (
         failures >= limits.unreachableAfterFailures &&
-        lastFailureAt - failingSince >= limits.unreachableAfterMs
+        settledAt - failingSince >= limits.unreachableAfterMs
       ) {
         throw new AuthServerUnreachable(error);
       }
     }
-    await sleep(limits.intervalMs, undefined, { signal });
+    signal.throwIfAborted();
+    // The pause alone would reject with an AbortError of its own.
+    await withAbort(sleep(limits.intervalMs, undefined, { signal }), signal);
   }
   throw new SignInTimedOut();
 }

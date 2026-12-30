@@ -1,6 +1,5 @@
-import { createServer, type Server, type ServerResponse } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { answerJson, closeServers, sendWorkosTo, startServer } from '../_testing/sign-in-servers';
 
 /**
  * What is stored when a sign-in is already landing (WorkOS has exchanged its code) as the next
@@ -20,14 +19,6 @@ vi.mock('@main/db/client', async () => {
   return { db: createMigratedTestDb() };
 });
 
-let server: Server;
-let serverUrl = '';
-const realFetch = globalThis.fetch;
-vi.stubGlobal('fetch', (input: string | URL | Request, init?: RequestInit) => {
-  const url = input instanceof Request ? input.url : String(input);
-  return realFetch(url.replace('https://api.workos.com', serverUrl), init);
-});
-
 const { KV } = await import('@main/db/kv');
 const { ACCOUNT_CONFIG } = await import('../config');
 const { ChordAccountService } = await import('./chord-account-service');
@@ -35,8 +26,8 @@ const { accountCredentialStore } = await import('./credential-store');
 
 /** Who the browser signs in, in turn. */
 let people: string[] = [];
-/** The profile sync of a landing sign-in, held until the test answers it. */
-let heldSyncs: ServerResponse[] = [];
+/** Answers the profile sync of a landing sign-in, which waits for it. */
+let heldSyncs: (() => void)[] = [];
 
 const stored = async () => {
   const kv = new KV<{ profile: { userId: string; hasAccount: boolean }; refreshToken: string }>(
@@ -51,10 +42,6 @@ const stored = async () => {
   };
 };
 
-const answer = (res: ServerResponse, body: unknown) => {
-  res.setHeader('content-type', 'application/json');
-  res.end(JSON.stringify(body));
-};
 const heldSync = () =>
   vi.waitFor(() => {
     expect(heldSyncs).toHaveLength(1);
@@ -65,39 +52,38 @@ const orWaiting = (promise: Promise<unknown>) =>
 
 beforeEach(async () => {
   heldSyncs = [];
-  server = createServer((req, res) => {
-    if (req.url?.startsWith('/auth/poll')) return answer(res, { code: 'code-1' });
-    if (req.url === '/auth/sync-profile') return heldSyncs.push(res);
+  const url = await startServer((req, res) => {
+    if (req.url?.startsWith('/auth/poll')) return answerJson({ code: 'code-1' })(req, res);
+    if (req.url === '/auth/sync-profile') {
+      heldSyncs.push(() => answerJson({})(req, res));
+      return;
+    }
     const who = people.shift()!;
-    return answer(res, {
+    answerJson({
       access_token: `access-${who}`,
       refresh_token: `refresh-${who}`,
       organization_id: 'org_1',
       user: { object: 'user', id: who, email: `${who}@example.com` },
-    });
+    })(req, res);
   });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  serverUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  ACCOUNT_CONFIG.authServer.baseUrl = serverUrl;
+  sendWorkosTo(url);
+  ACCOUNT_CONFIG.authServer.baseUrl = url;
 });
 
-afterEach(async () => {
-  server.closeAllConnections();
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-});
+afterEach(closeServers);
 
 it("a sign-in started while another lands ends with the second person's session, whole", async () => {
   people = ['ada', 'grace'];
   const service = new ChordAccountService();
   const first = service.signIn();
-  const adaSync = await heldSync();
+  const answerAdasSync = await heldSync();
   const second = service.signIn();
   expect(await orWaiting(second)).toBe('waiting');
   expect(await stored()).toMatchObject({ accessToken: 'access-ada', userId: 'ada' });
 
-  answer(adaSync, {});
+  answerAdasSync();
   expect((await first).user.userId).toBe('ada');
-  answer(await heldSync(), {});
+  (await heldSync())();
   expect((await second).user.userId).toBe('grace');
   expect(await stored()).toEqual({
     accessToken: 'access-grace',
@@ -111,11 +97,11 @@ it('signing out while a sign-in lands waits for it, and leaves nobody signed in'
   people = ['ada'];
   const service = new ChordAccountService();
   const signIn = service.signIn();
-  const sync = await heldSync();
+  const answerSync = await heldSync();
   const signOut = service.signOut().then(() => 'signed out');
   expect(await orWaiting(signOut)).toBe('waiting');
 
-  answer(sync, {});
+  answerSync();
   await signIn;
   expect(await signOut).toBe('signed out');
   expect(await stored()).toMatchObject({ accessToken: null, refreshToken: '', hasAccount: false });
