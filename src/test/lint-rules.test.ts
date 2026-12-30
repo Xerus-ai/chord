@@ -41,7 +41,7 @@ describe('chord/process-boundary', () => {
     ['relative path', "import { a } from '../../../main/rpc';"],
     ['relative path through the source root', "import { a } from '../../../../src/main/rpc';"],
     ['the folder itself', "import '../../../main';"],
-    ['@/ alias',"import { a } from '@/main/rpc';"],
+    ['@/ alias', "import { a } from '@/main/rpc';"],
     ['@root/ alias', "import { a } from '@root/src/main/rpc';"],
     ['alias that climbs out of its folder', "import { a } from '@shared/../main/rpc';"],
   ])('refuses src/main in the renderer: %s', async (_form, code) => {
