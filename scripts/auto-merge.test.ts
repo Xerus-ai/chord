@@ -622,3 +622,114 @@ describe('both reviewers gate the merge (devstation-2dgv.131)', () => {
     expect(r.stderr).toContain('harness_verdict');
   });
 });
+
+/**
+ * devstation-zb8y.1: the mutation score is judged once every shard ended, and GitHub lists a job
+ * that needs others only once they ended. Between the two, every listed check is green and the score
+ * does not exist yet. The plan job is listed from the start of a pull request's run, so a plan
+ * without a score is a score still to come.
+ */
+describe('auto-merge waits for the mutation score (devstation-zb8y.1)', () => {
+  const ci = parse(readFileSync(join(SCRIPTS, '..', '.github', 'workflows', 'ci.yml'), 'utf8')) as {
+    jobs: Record<string, { name: string }>;
+  };
+  const passed = (name: string): Run => ({ name, status: 'completed', conclusion: 'success' });
+  // The names CI gives its jobs: one renamed there and not in the script would end the wait.
+  const planned = [...green, passed(ci.jobs['mutation-plan'].name), passed('mutation shard 1')];
+
+  it('waits while the shards are green and the score is not listed yet', () => {
+    expect(decide(pr(), [tierLow, approve], planned)).toEqual({
+      action: 'none',
+      reason: `no check ${ci.jobs.mutation.name} on the head yet`,
+    });
+  });
+
+  it('enables once the score passed, and blocks on a score below the break', () => {
+    const scored = [...planned, passed(ci.jobs.mutation.name)];
+    expect(decide(pr(), [tierLow, approve], scored).action).toBe('enable');
+    const on = pr({ autoMergeRequest: { mergeMethod: 'MERGE' } });
+    const low = [...planned, { ...passed(ci.jobs.mutation.name), conclusion: 'failure' }];
+    expect(decide(on, [tierLow, approve], low).action).toBe('disable');
+  });
+
+  // Each shard is a check, and the workflow reads one page of 100: one left off may be red, or the
+  // plan the wait above looks for.
+  it('waits on a list of checks shorter than its total', () => {
+    const cut = (p: object, runs: Run[]) => {
+      const file = join(dir, 'checks-cut.json');
+      writeFileSync(file, JSON.stringify({ total_count: runs.length + 1, check_runs: runs }));
+      const statuses = [harnessApprove, tierLow, approve];
+      // The later --checks replaces the one run() gives.
+      const r = run(p, statuses, runs, small, ['--trusted-creator', TRUSTED, '--checks', file]);
+      return JSON.parse(r.stdout);
+    };
+    expect(cut(pr(), green)).toEqual({
+      action: 'none',
+      reason: `${green.length} of ${green.length + 1} checks read`,
+    });
+    // A failed check that was read still turns auto-merge off.
+    const on = pr({ autoMergeRequest: { mergeMethod: 'MERGE' } });
+    const red = [...green, { ...passed('leak scan 2'), conclusion: 'failure' }];
+    expect(cut(on, red).action).toBe('disable');
+  });
+});
+
+/**
+ * devstation-2dgv.179: CHECKS is what GitHub gave for PR 61's head. One push started CI twice, and the
+ * first run was cancelled before its shard matrix was expanded, which left a cancelled check named
+ * `mutation shard ${{ matrix.shard }} (Linux)`. The second run passed, and has no check of that name.
+ */
+describe('a cancelled run that a later run replaced (devstation-2dgv.179)', () => {
+  type SuiteRun = Run & { id: number; check_suite: { id: number } };
+  const CHECKS = JSON.parse(
+    readFileSync(join(SCRIPTS, '_testing', 'auto-merge', 'checks-351eab1.json'), 'utf8')
+  ) as { check_runs: SuiteRun[] };
+  const LEFTOVER = 'mutation shard ${{ matrix.shard }} (Linux)';
+  const suiteOf = (name: string, conclusion: string) =>
+    CHECKS.check_runs.find((r) => r.name === name && r.conclusion === conclusion)?.check_suite.id;
+  const replaced = suiteOf(LEFTOVER, 'cancelled');
+  const later = suiteOf('mutation plan (Linux)', 'success');
+  const without = (suite?: number) => CHECKS.check_runs.filter((r) => r.check_suite.id !== suite);
+  const decideOn = (runs: Run[]) => decide(pr(), [tierLow, approve], runs);
+
+  it('enables auto-merge on the later green run', () => {
+    expect(decideOn(CHECKS.check_runs).action).toBe('enable');
+  });
+
+  it('blocks on the cancelled run while no later run of the workflow exists', () => {
+    // Other workflows' later suites are still on the head: they replace nothing of CI.
+    const alone = decideOn(without(later));
+    expect(alone.action).toBe('none');
+    expect(alone.reason).toMatch(/^check .* is (cancelled|failure)$/);
+    // The leftover by itself, too: every other check of its run green.
+    const green61 = without(later).map((r) =>
+      r.name === LEFTOVER ? r : { ...r, conclusion: 'success' }
+    );
+    expect(decideOn(green61).reason).toBe(`check ${LEFTOVER} is cancelled`);
+  });
+
+  it('blocks when the later run is the cancelled one', () => {
+    const swapped = CHECKS.check_runs.map((r) =>
+      r.check_suite.id === replaced ? { ...r, check_suite: { id: (later ?? 0) + 1 } } : r
+    );
+    expect(decideOn(swapped).reason).toBe(`check ${LEFTOVER} is cancelled`);
+  });
+
+  it('waits for the later run and blocks on its failure', () => {
+    const lint = (over: Partial<Run>) =>
+      CHECKS.check_runs.map((r) =>
+        r.check_suite.id === later && r.name === 'lint (Linux)' ? { ...r, ...over } : r
+      );
+    expect(decideOn(lint({ status: 'in_progress', conclusion: null })).reason).toBe(
+      'check lint (Linux) is in_progress'
+    );
+    expect(decideOn(lint({ conclusion: 'failure' })).reason).toBe('check lint (Linux) is failure');
+  });
+
+  it('keeps a failure of the replaced run that no later check answers', () => {
+    const failed = CHECKS.check_runs.map((r) =>
+      r.name === LEFTOVER ? { ...r, conclusion: 'failure' } : r
+    );
+    expect(decideOn(failed).reason).toBe(`check ${LEFTOVER} is failure`);
+  });
+});

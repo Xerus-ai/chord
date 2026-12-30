@@ -1,0 +1,701 @@
+{
+  "server/src/collab-socket-budget.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "server/src/e2e-commands-probe.ts": {
+    "chord/no-silent-catch": {
+      "count": 8
+    }
+  },
+  "server/src/e2e-test.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/account/controller.ts": {
+    "chord/no-silent-catch": {
+      "count": 2
+    }
+  },
+  "src/main/core/account/services/chord-account-service.ts": {
+    "chord/no-silent-catch": {
+      "count": 2
+    }
+  },
+  "src/main/core/account/services/workos-auth-service.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/acp/acp-sdk-client.test.ts": {
+    "chord/no-silent-catch": {
+      "count": 2
+    }
+  },
+  "src/main/core/acp/resolve-acp-bridge.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/agent-hooks/claude-trust-service.ts": {
+    "chord/no-silent-catch": {
+      "count": 2
+    }
+  },
+  "src/main/core/agent-hooks/pi-chord-extension.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/app/open-in/posix-launch.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/app/utils.ts": {
+    "chord/no-silent-catch": {
+      "count": 2
+    }
+  },
+  "src/main/core/artifact-files/cloud-artifact-file.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/artifact-pages/cloud-page-view.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/artifact-pages/prepare-page.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/artifacts/delete-artifact.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/chat-messages/controller.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/chat-messages/pty-chat-bridge.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/chat-messages/send-to-agent.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/chat-messages/thread-digest.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/checkpoints/checkpoint-git.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/claude-sdk/sdk-message-translator.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/confluence/confluence-client.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/conversations/impl/ssh-conversation.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/dependencies/probe.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/fs/impl/local-fs-remove-limits.test.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/fs/impl/local-fs-search.ts": {
+    "chord/no-silent-catch": {
+      "count": 3
+    }
+  },
+  "src/main/core/fs/impl/local-fs-watcher.ts": {
+    "chord/no-silent-catch": {
+      "count": 2
+    }
+  },
+  "src/main/core/fs/impl/local-fs.ts": {
+    "chord/no-silent-catch": {
+      "count": 4
+    }
+  },
+  "src/main/core/fs/impl/ssh-fs-search.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/fs/impl/ssh-fs-watcher.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/fs/impl/ssh-fs.ts": {
+    "chord/no-silent-catch": {
+      "count": 2
+    }
+  },
+  "src/main/core/git/git-fetch-service.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/git/git-watcher-registry.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/git/impl/cat-file-batch.ts": {
+    "chord/no-silent-catch": {
+      "count": 3
+    }
+  },
+  "src/main/core/git/impl/git-branch-ops.ts": {
+    "chord/no-silent-catch": {
+      "count": 7
+    }
+  },
+  "src/main/core/git/impl/git-diff-ops.ts": {
+    "chord/no-silent-catch": {
+      "count": 8
+    }
+  },
+  "src/main/core/git/impl/git-log-ops.ts": {
+    "chord/no-silent-catch": {
+      "count": 2
+    }
+  },
+  "src/main/core/git/impl/git-remote-ops.ts": {
+    "chord/no-silent-catch": {
+      "count": 6
+    }
+  },
+  "src/main/core/git/impl/git-repo-ops.ts": {
+    "chord/no-silent-catch": {
+      "count": 9
+    }
+  },
+  "src/main/core/git/impl/git-status-ops.ts": {
+    "chord/no-silent-catch": {
+      "count": 3
+    }
+  },
+  "src/main/core/git/repository-service.ts": {
+    "chord/no-silent-catch": {
+      "count": 3
+    }
+  },
+  "src/main/core/github/controller.ts": {
+    "chord/no-silent-catch": {
+      "count": 2
+    }
+  },
+  "src/main/core/github/services/gh-cli-token.ts": {
+    "chord/no-silent-catch": {
+      "count": 2
+    }
+  },
+  "src/main/core/github/services/github-connection-service.ts": {
+    "chord/no-silent-catch": {
+      "count": 2
+    }
+  },
+  "src/main/core/github/services/repo-service.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/issues/git-remote-resolver.ts": {
+    "chord/no-silent-catch": {
+      "count": 3
+    }
+  },
+  "src/main/core/jira/jira-connection-service.ts": {
+    "chord/no-silent-catch": {
+      "count": 3
+    }
+  },
+  "src/main/core/jira/jira-http.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/openrouter/openrouter-service.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/openrouter/team-pulse-generator.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/projects/operations/createProject.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/projects/worktrees/hosts/local-worktree-host.ts": {
+    "chord/no-silent-catch": {
+      "count": 2
+    }
+  },
+  "src/main/core/projects/worktrees/worktree-service.test.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/projects/worktrees/worktree-service.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/pty/local-pty.test.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/pty/ssh2-pty.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/repo-config/read-team-config.test.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/repo-config/resolve-lane-base.ts": {
+    "chord/no-silent-catch": {
+      "count": 2
+    }
+  },
+  "src/main/core/repos/detect-repo-icon-file.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/repos/detect-repo-icon.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/repos/init-repository.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/repos/repo-remotes.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/settings/override-settings.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/settings/settings-service.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/shared/oauth-flow.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/skills/SkillsService.ts": {
+    "chord/no-silent-catch": {
+      "count": 3
+    }
+  },
+  "src/main/core/skills/agent-commands.ts": {
+    "chord/no-silent-catch": {
+      "count": 5
+    }
+  },
+  "src/main/core/skills/remote-catalogs.ts": {
+    "chord/no-silent-catch": {
+      "count": 4
+    }
+  },
+  "src/main/core/ssh/ssh-credential-service.ts": {
+    "chord/no-silent-catch": {
+      "count": 4
+    }
+  },
+  "src/main/core/ssh/sshConfigParser.ts": {
+    "chord/no-silent-catch": {
+      "count": 2
+    }
+  },
+  "src/main/core/ssh/utils.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/terminals/dev-server-watcher.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/terminals/impl/local-terminal-provider.ts": {
+    "chord/no-silent-catch": {
+      "count": 2
+    }
+  },
+  "src/main/core/terminals/impl/ssh-terminal-provider.ts": {
+    "chord/no-silent-catch": {
+      "count": 2
+    }
+  },
+  "src/main/core/updates/controller.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/utils/exec.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/utils/kill-process-tree.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/work-items/cloud-work-items-client.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/work-items/pull-request-checkout.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/work-items/session-teardown.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/work-items/work-item-worktree-git.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/work-items/worktree-diff-stats.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/worktrees/archive-restore.test.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/core/worktrees/lane-env.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/db/kv.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/main/lib/telemetry.ts": {
+    "chord/no-silent-catch": {
+      "count": 7
+    }
+  },
+  "src/main/utils/shellEnv.ts": {
+    "chord/no-silent-catch": {
+      "count": 5
+    }
+  },
+  "src/main/utils/userEnv.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/preload/index.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/renderer/features/app-sidebar/use-sidebar-items.ts": {
+    "chord/process-boundary": {
+      "count": 1
+    }
+  },
+  "src/renderer/features/command-palette/command-palette.tsx": {
+    "chord/process-boundary": {
+      "count": 1
+    }
+  },
+  "src/renderer/features/create-work-item/create-work-item-dialog.tsx": {
+    "chord/process-boundary": {
+      "count": 1
+    }
+  },
+  "src/renderer/features/dashboard/dashboard-sections.tsx": {
+    "chord/process-boundary": {
+      "count": 1
+    }
+  },
+  "src/renderer/features/right-rail/band/band-policy.ts": {
+    "chord/process-boundary": {
+      "count": 1
+    }
+  },
+  "src/renderer/features/right-rail/band/use-band-model.ts": {
+    "chord/process-boundary": {
+      "count": 3
+    }
+  },
+  "src/renderer/features/right-rail/checks-pr/panel.tsx": {
+    "chord/process-boundary": {
+      "count": 1
+    }
+  },
+  "src/renderer/features/right-rail/local-rail.tsx": {
+    "chord/process-boundary": {
+      "count": 1
+    }
+  },
+  "src/renderer/features/right-rail/work-item/panel.tsx": {
+    "chord/process-boundary": {
+      "count": 1
+    }
+  },
+  "src/renderer/features/right-rail/work-item/session-row-presentation.test.ts": {
+    "chord/process-boundary": {
+      "count": 1
+    }
+  },
+  "src/renderer/features/right-rail/work-item/session-row-presentation.ts": {
+    "chord/process-boundary": {
+      "count": 1
+    }
+  },
+  "src/renderer/features/right-rail/work-item/worktree-group.tsx": {
+    "chord/process-boundary": {
+      "count": 2
+    }
+  },
+  "src/renderer/features/settings/repo-page/trust-items.ts": {
+    "chord/process-boundary": {
+      "count": 1
+    }
+  },
+  "src/renderer/features/sharing/sharing-availability.ts": {
+    "chord/process-boundary": {
+      "count": 1
+    }
+  },
+  "src/renderer/features/sharing/use-local-sharing-availability.ts": {
+    "chord/process-boundary": {
+      "count": 1
+    }
+  },
+  "src/renderer/features/work-list/chat-message-transform.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/renderer/features/work-list/create-work-item-input.tsx": {
+    "chord/process-boundary": {
+      "count": 1
+    }
+  },
+  "src/renderer/features/work-list/local-work-item-view.tsx": {
+    "chord/no-silent-catch": {
+      "count": 1
+    },
+    "chord/process-boundary": {
+      "count": 1
+    }
+  },
+  "src/renderer/features/work-list/pane-host.test.ts": {
+    "chord/process-boundary": {
+      "count": 1
+    }
+  },
+  "src/renderer/features/work-list/repo-selector.tsx": {
+    "chord/process-boundary": {
+      "count": 1
+    }
+  },
+  "src/renderer/features/work-list/session-panel.tsx": {
+    "chord/process-boundary": {
+      "count": 1
+    }
+  },
+  "src/renderer/features/work-list/slash-command-menu.tsx": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/renderer/features/work-list/use-chat-messages.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/renderer/features/work-list/use-git-actions.ts": {
+    "chord/process-boundary": {
+      "count": 1
+    }
+  },
+  "src/renderer/features/work-list/use-owner-palette-listeners.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    },
+    "chord/process-boundary": {
+      "count": 1
+    }
+  },
+  "src/renderer/features/work-list/use-turn-history.ts": {
+    "chord/process-boundary": {
+      "count": 1
+    }
+  },
+  "src/renderer/features/work-list/use-work-item-resolution.ts": {
+    "chord/process-boundary": {
+      "count": 1
+    }
+  },
+  "src/renderer/features/work-list/use-work-item-sessions.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    },
+    "chord/process-boundary": {
+      "count": 1
+    }
+  },
+  "src/renderer/features/work-list/work-item-resolution-state.test.ts": {
+    "chord/process-boundary": {
+      "count": 1
+    }
+  },
+  "src/renderer/features/work-list/work-item-resolution-state.ts": {
+    "chord/process-boundary": {
+      "count": 1
+    }
+  },
+  "src/renderer/lib/cloud-fetch.ts": {
+    "chord/no-silent-catch": {
+      "count": 3
+    }
+  },
+  "src/renderer/lib/components/error-boundary.tsx": {
+    "chord/no-silent-catch": {
+      "count": 2
+    }
+  },
+  "src/renderer/lib/error-tracking/error-tracking.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/renderer/lib/hooks/use-work-items.ts": {
+    "chord/process-boundary": {
+      "count": 1
+    }
+  },
+  "src/renderer/lib/hooks/useTelemetryConsent.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/renderer/lib/ipc.ts": {
+    "chord/process-boundary": {
+      "count": 1
+    }
+  },
+  "src/renderer/lib/monaco/monaco-pool.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/renderer/lib/providers/posthog-provider.tsx": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/renderer/lib/pty/pty.ts": {
+    "chord/no-silent-catch": {
+      "count": 6
+    }
+  },
+  "src/renderer/lib/pty/use-pty.ts": {
+    "chord/no-silent-catch": {
+      "count": 3
+    }
+  },
+  "src/renderer/lib/stores/update-store.ts": {
+    "chord/no-silent-catch": {
+      "count": 3
+    }
+  },
+  "src/renderer/lib/work-item-order.test.ts": {
+    "chord/process-boundary": {
+      "count": 1
+    }
+  },
+  "src/renderer/lib/work-item-order.ts": {
+    "chord/process-boundary": {
+      "count": 1
+    }
+  },
+  "src/renderer/utils/soundPlayer.ts": {
+    "chord/no-silent-catch": {
+      "count": 2
+    }
+  },
+  "src/renderer/utils/telemetryClient.ts": {
+    "chord/no-silent-catch": {
+      "count": 3
+    }
+  },
+  "src/shared/app-settings.ts": {
+    "chord/process-boundary": {
+      "count": 1
+    }
+  },
+  "src/shared/ipc/events.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/shared/repo-remote-url.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  }
+}

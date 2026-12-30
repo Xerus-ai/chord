@@ -1,5 +1,5 @@
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
-import type { AgentOutputEvent } from '@shared/events/agentOutputEvents';
+import type { AgentOutputEvent, UsageInfo } from '@shared/events/agentOutputEvents';
 
 export function translateSystemMessage(
   msg: Extract<SDKMessage, { type: 'system' }>
@@ -125,19 +125,18 @@ export function translateResultMessage(
   const events: AgentOutputEvent[] = [];
 
   if (msg.subtype === 'success') {
-    events.push({
-      type: 'usage',
-      inputTokens: msg.usage.input_tokens,
-      outputTokens: msg.usage.output_tokens,
+    const { usage } = msg;
+    const turnUsage: UsageInfo = {
+      // The API counts input a prompt cache wrote or served apart from `input_tokens`.
+      inputTokens:
+        usage.input_tokens + usage.cache_creation_input_tokens + usage.cache_read_input_tokens,
+      outputTokens: usage.output_tokens,
       totalCostUsd: msg.total_cost_usd,
-    });
+    };
+    events.push({ type: 'usage', ...turnUsage });
     events.push({
       type: 'turn_completed',
-      usage: {
-        inputTokens: msg.usage.input_tokens,
-        outputTokens: msg.usage.output_tokens,
-        totalCostUsd: msg.total_cost_usd,
-      },
+      usage: turnUsage,
       ...(historyRef ? { historyRef } : {}),
     });
   } else {

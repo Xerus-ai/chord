@@ -79,9 +79,8 @@ async function readLaneHolders(
  *     remote's by their own name, any other's as `<remote>/<branch>`, each
  *     with the local branch a checkout makes to track it
  *     (`plan-tracking-branch.ts`).
- * What this clone knows, without fetching. Registrations left by checkouts
- * deleted outside git are pruned first, as the create preflight does, so the
- * two agree on what is free.
+ * What this clone knows, without fetching. A checkout deleted outside git holds
+ * no branch, as in the create preflight, so the two agree on what is free.
  */
 export async function listBranchPicks(
   repoId: string
@@ -90,7 +89,6 @@ export async function listBranchPicks(
   if (!repo.success) return repo;
   const ctx = new LocalExecutionContext({ root: repo.data.path });
 
-  await ctx.exec(GIT_EXECUTABLE, ['worktree', 'prune']);
   const remotes = (await ctx.exec(GIT_EXECUTABLE, ['remote'])).stdout
     .split('\n')
     .map((name) => name.trim())

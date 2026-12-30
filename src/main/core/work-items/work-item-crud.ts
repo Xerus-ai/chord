@@ -314,11 +314,16 @@ export async function deleteWorkItem(id: string): Promise<Result<void, DeleteWor
   const [row] = await db.select().from(workItems).where(eq(workItems.id, id)).limit(1);
 
   if (row) {
-    // No lane's companion half may hold what a removal would lose: checked first.
     const worktreeRows = await db
       .select()
       .from(workItemWorktrees)
       .where(eq(workItemWorktrees.workItemId, id));
+    // A lane never checked out holds the user's repository, itself maybe a linked worktree: never
+    // removed here. Compared before anything goes, because a folder that cannot be read throws.
+    const holdRepository = new Set(
+      worktreeRows.filter((lane) => isRegisteredRepo(lane.path)).map((lane) => lane.id)
+    );
+    // No lane's companion half may hold what a removal would lose.
     const removable = await checkLanesRemovable(worktreeRows);
     if (!removable.success) return removable;
     const solo = await releaseWorkItemSoloForRemoval(id);
@@ -360,12 +365,8 @@ export async function deleteWorkItem(id: string): Promise<Result<void, DeleteWor
     await stopWorkItemSessions(id);
 
     const nonPrimaryFirst = [...worktreeRows].sort((a, b) => a.isPrimary - b.isPrimary);
-    // A lane whose checkout was never created still holds the repository's
-    // path (see createWorkItem). That folder is the user's, and it can itself
-    // be a linked worktree — so no registered repository is ever removed here.
-
     for (const worktreeRow of nonPrimaryFirst) {
-      if (isRegisteredRepo(worktreeRow.path)) continue;
+      if (holdRepository.has(worktreeRow.id)) continue;
       try {
         // Before removing the checkout: on Windows, `git worktree remove`
         // fails while a lifecycle terminal or any other process still has
