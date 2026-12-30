@@ -28,7 +28,8 @@
  * sharing/teammate-dock-checks.mjs); a teammate's comment is the owner's pin
  * and rail count, and a Can edit teammate's typing shows to the owner (9a-9c,
  * sharing/teammate-collab-checks.mjs); on an item with no chat published the
- * teammate is in the Work item chat tab, and present (9d-9e,
+ * teammate is in the Work item chat tab, and present (9d-9e), and that chat
+ * names its agents only once it holds two (9i-9k, devstation-eu3h.6;
  * sharing/teammate-item-chat-checks.mjs); the teammate's @ menu offers a team
  * member not on the item only once it is open to the team (9g-9h,
  * sharing/teammate-mention-checks.mjs; needs a third team member); the owner in a chat rings for the

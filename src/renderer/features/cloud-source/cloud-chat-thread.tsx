@@ -97,8 +97,8 @@ export function CloudChatThread({ sessionId }: { sessionId: string | null }) {
   const { messages, pendingIds, failedIds } = feed;
 
   const items = useMemo(
-    () => buildCloudTranscript(selectThreadMessages(messages, sessionId)),
-    [messages, sessionId]
+    () => buildCloudTranscript(selectThreadMessages(messages, sessionId), item.sessions),
+    [messages, sessionId, item.sessions]
   );
 
   // A notification's message (step 5): page the item's feed back to it.
