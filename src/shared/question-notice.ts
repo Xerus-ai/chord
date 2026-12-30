@@ -2,7 +2,7 @@
  * How teammates learn that the agent waits on a question (devstation-eu3h.3):
  * the question rides the permission-request row, which the server already
  * takes, under this tool name with nothing to answer. The row carries none of
- * the question's text, so a secret question cannot reach the cloud.
+ * the question's text.
  */
 export const QUESTION_NOTICE_TOOL = 'AskUserQuestion';
 

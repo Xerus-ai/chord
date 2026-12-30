@@ -71,7 +71,18 @@ try {
   await followLink(mate, `chord://open/work-item/${workItem.id}`);
   const ownerPage = author.instance.page;
   const matePage = mate.instance.page;
-  const notice = matePage.getByText(NOTICE, { exact: true }).filter({ visible: true });
+  // The card, not the screen-reader region that says the same sentence.
+  const notice = matePage
+    .getByText(NOTICE, { exact: true })
+    .and(matePage.locator(':not([role="status"])'))
+    .filter({ visible: true });
+  // A live region is only read out if it was there before its text arrived.
+  const status = matePage.locator('[data-testid="question-status"]');
+  check(
+    'the live region waits, empty, before any question',
+    (await settles(status.first().waitFor({ state: 'attached', timeout: 60_000 }))) &&
+      (await status.allInnerTexts()).every((text) => text === '')
+  );
 
   const pendingRows = async () =>
     expectStatus(
@@ -92,6 +103,10 @@ try {
     const shown = await settles(notice.first().waitFor({ timeout: 45_000 }));
     await shot(mate, `${round}-2-teammate-notice`);
     check(`${round}: the teammate sees the notice while the question is open`, shown);
+    check(
+      `${round}: the live region says it to a screen reader`,
+      (await status.filter({ hasText: NOTICE }).count()) > 0
+    );
 
     const rows = await pendingRows();
     check(
@@ -117,6 +132,14 @@ try {
     );
     await shot(mate, `${round}-3-teammate-cleared`);
     check(`${round}: the notice goes once the owner chose ${action}`, gone);
+    const emptied = await settles(
+      waitFor(
+        async () => (await status.allInnerTexts()).every((text) => text === ''),
+        45_000,
+        'the live region to empty'
+      )
+    );
+    check(`${round}: the live region empties once the owner chose ${action}`, emptied);
     check(`${round}: no request is left pending`, (await pendingRows()).length === 0);
     await waitFor(
       async () => {

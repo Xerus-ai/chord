@@ -128,6 +128,9 @@ export function createClaudePermissionGate(onEvent: (event: AgentOutputEvent) =>
       context.signal.addEventListener(
         'abort',
         () => {
+          if (isQuestion && pendingPermissions.has(context.requestId)) {
+            onEvent({ type: 'question_withdrawn', requestId: context.requestId });
+          }
           resolvePermission(context.requestId, {
             behavior: 'deny',
             message: 'Tool use aborted before the user responded.',

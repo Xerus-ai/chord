@@ -25,6 +25,10 @@ const { permissionPublicationService } = await import(
 );
 const { executePermissionResponse } = await import('@main/core/commands/command-executors');
 const { AgentEventBridge } = await import('./agent-event-bridge');
+const { workItemWorktrees } = await import('@main/db/schema-work-items');
+const { collectSidebarSummaries } = await import('@main/core/work-items/sidebar-summaries');
+const { createClaudePermissionGate } = await import('@main/core/claude-sdk/claude-permission-gate');
+const { bridgeSDKEvent } = await import('@main/core/claude-sdk/bridge-sdk-events');
 
 const WORK_ITEM_ID = 'wi-question';
 const SESSION_ID = 'session-question';
@@ -174,6 +178,63 @@ describe('publishing a pending question', () => {
     permissionPublicationService.expireForSession(SESSION_ID);
 
     expect(ledger('req-session-end')?.status).toBe('expired');
+  });
+
+  it('queues no text of a secret question once the finished turn syncs', () => {
+    const bridge = ask('req-synced');
+
+    bridge.completeTurn(WORK_ITEM_ID);
+
+    const all = JSON.stringify(db.select().from(syncQueue).all());
+    expect(all).toContain('agent_turn');
+    expect(all).toContain('Which zebra colour?');
+    for (const text of ['Walrus', 'pangolin', 'token-id']) {
+      expect(all).not.toContain(text);
+    }
+  });
+
+  it('retracts a question the agent aborts while its turn goes on', async () => {
+    const bridge = new AgentEventBridge('Claude');
+    bridge.setSessionId(SESSION_ID);
+    const gate = createClaudePermissionGate((event) => bridgeSDKEvent(bridge, WORK_ITEM_ID, event));
+    const abort = new AbortController();
+    const parked = gate.requestToolPermission(
+      'AskUserQuestion',
+      { questions: [{ question: 'Which colour?', options: [{ label: 'Red' }] }] },
+      { signal: abort.signal, toolUseID: 'tool-1', requestId: 'req-abort' }
+    );
+    await vi.waitFor(() => expect(ledger('req-abort')?.status).toBe('pending'));
+
+    abort.abort();
+
+    await expect(parked).resolves.toMatchObject({ behavior: 'deny' });
+    expect(ledger('req-abort')?.status).toBe('resolved');
+    expect(questionStatus(bridge)).toBe('dismissed');
+  });
+
+  it('names a question and a permission apart in the sidebar', async () => {
+    await db.insert(workItemWorktrees).values({
+      id: 'wt-1',
+      workItemId: WORK_ITEM_ID,
+      path: '/tmp/chord',
+      isPrimary: 1,
+    });
+    ask('req-sidebar');
+    permissionPublicationService.publish({
+      workItemId: WORK_ITEM_ID,
+      sessionId: SESSION_ID,
+      requestId: 'req-bash',
+      toolName: 'Bash',
+      input: {},
+      options: [{ optionId: 'allow_once', name: 'Allow once', kind: 'allow_once' }],
+    });
+
+    const [summary] = await collectSidebarSummaries([WORK_ITEM_ID]);
+
+    expect(summary.needsYou).toEqual([
+      { kind: 'pending_permission', count: 1 },
+      { kind: 'pending_question', count: 1 },
+    ]);
   });
 
   it('refuses a permission response for a question', async () => {

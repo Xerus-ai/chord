@@ -64,6 +64,8 @@ export type AgentOutputEvent =
       requestId: string;
       questions: AgentQuestion[];
     }
+  /** The agent gave up on a parked question: no answer can reach it any more. */
+  | { type: 'question_withdrawn'; requestId: string }
   | { type: 'error'; message: string }
   | { type: 'turn_started' }
   | {

@@ -14,14 +14,16 @@ import { AgentCard, AgentCardHeader } from '@renderer/lib/components/chrome/agen
 import { permissionResponseKind, selectThreadRequests } from './cloud-approvals';
 import { useCloudChatContext } from './cloud-chat-context';
 
+const QUESTION_NOTICE = 'Waiting for the owner to answer a question';
+
 /**
- * What the agent is blocked on, in a teammate's chat (an open question is only
- * named, never answered here): the owner's cards, with
+ * What the agent is blocked on, in a teammate's chat: the owner's cards, with
  * answers posted as commands (`permission_response`, `plan_response`) that the
  * owner's device delivers through the same path as the owner's own click.
  * Each chat shows its own session's requests (`selectThreadRequests`); a
  * request from no session shows in the focused chat. A card clears when its
- * request resolves (the room broadcast), however it was answered.
+ * request resolves (the room broadcast), however it was answered. An open
+ * question is only named here, never answered.
  */
 export function CloudApprovalCards({
   sessionId,
@@ -48,49 +50,57 @@ export function CloudApprovalCards({
     [planRequests, sessionId, focused]
   );
 
-  if (permissions.length === 0 && plans.length === 0) return null;
+  // Mounted before any question opens, or a screen reader misses the text arriving.
+  const announcer = (
+    <p role="status" data-testid="question-status" className="sr-only">
+      {permissions.some(isQuestionNotice) ? QUESTION_NOTICE : ''}
+    </p>
+  );
+  if (permissions.length === 0 && plans.length === 0) return announcer;
   const answer = approvalAnswerOf(approvals, connected);
 
   return (
-    <div className="flex shrink-0 flex-col gap-3 border-t border-border-subtle bg-surface px-5 py-3">
-      {plans.map((request) => (
-        <PlanCard
-          key={request.request_id}
-          title={request.title}
-          overview={request.overview}
-          steps={request.steps}
-          status="pending"
-          answer={answer}
-          onApprove={() => answerPlan(request.work_item_id, request.request_id, 'approve')}
-          onReject={() => answerPlan(request.work_item_id, request.request_id, 'reject')}
-        />
-      ))}
-      {permissions.map((request) =>
-        isQuestionNotice(request) ? (
-          // Read-only: a question is the owner's to answer, and its text never
-          // leaves their machine.
-          <AgentCard key={request.request_id}>
-            <AgentCardHeader
-              icon={MessageCircleQuestionMark}
-              title="Waiting for the owner to answer a question"
-            />
-          </AgentCard>
-        ) : (
-          <PermissionCard
+    <>
+      {announcer}
+      <div className="flex shrink-0 flex-col gap-3 border-t border-border-subtle bg-surface px-5 py-3">
+        {plans.map((request) => (
+          <PlanCard
             key={request.request_id}
-            agentName={agentName}
-            toolName={request.tool_name}
-            command={typeof request.input.command === 'string' ? request.input.command : undefined}
-            // The wire carries a kind per answer; an option it cannot carry is not offered.
-            options={request.options.filter((option) => permissionResponseKind(option) !== null)}
+            title={request.title}
+            overview={request.overview}
+            steps={request.steps}
+            status="pending"
             answer={answer}
-            onAnswer={(option) =>
-              answerPermission(request.work_item_id, request.request_id, option)
-            }
+            onApprove={() => answerPlan(request.work_item_id, request.request_id, 'approve')}
+            onReject={() => answerPlan(request.work_item_id, request.request_id, 'reject')}
           />
-        )
-      )}
-    </div>
+        ))}
+        {permissions.map((request) =>
+          isQuestionNotice(request) ? (
+            // Read-only: a question is the owner's to answer, and the request
+            // row carries none of its text.
+            <AgentCard key={request.request_id}>
+              <AgentCardHeader icon={MessageCircleQuestionMark} title={QUESTION_NOTICE} />
+            </AgentCard>
+          ) : (
+            <PermissionCard
+              key={request.request_id}
+              agentName={agentName}
+              toolName={request.tool_name}
+              command={
+                typeof request.input.command === 'string' ? request.input.command : undefined
+              }
+              // The wire carries a kind per answer; an option it cannot carry is not offered.
+              options={request.options.filter((option) => permissionResponseKind(option) !== null)}
+              answer={answer}
+              onAnswer={(option) =>
+                answerPermission(request.work_item_id, request.request_id, option)
+              }
+            />
+          )
+        )}
+      </div>
+    </>
   );
 }
 
