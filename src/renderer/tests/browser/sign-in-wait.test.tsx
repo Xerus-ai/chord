@@ -150,16 +150,19 @@ describe('a sign-in that failed', () => {
   });
 });
 
-it('Settings does not call a cancelled sign-in a failure', async () => {
+it('Settings says why a sign-in failed, and nothing about one that was cancelled', async () => {
   const view = mount(<AccountTab />);
-  const signIn = await vi.waitFor(() => {
-    const found = button(view, /^sign in/i);
-    expect(found).toBeDefined();
-    return found!;
-  });
-  signIn.click();
-  await vi.waitFor(() => expect(answerSignIn).not.toBeNull());
-  answerSignIn!(cancelled);
-  await vi.waitFor(() => expect(button(view, /^sign in/i)?.disabled).toBe(false));
-  expect(view.textContent).not.toMatch(/failed|cancelled/i);
+  const signIn = async (answer: Answer) => {
+    answerSignIn = null;
+    await vi.waitFor(() => expect(button(view, /^sign in/i)?.disabled).toBe(false));
+    button(view, /^sign in/i)!.click();
+    await vi.waitFor(() => expect(answerSignIn).not.toBeNull());
+    answerSignIn!(answer);
+    await vi.waitFor(() => expect(button(view, /^sign in/i)?.disabled).toBe(false));
+  };
+  await signIn({ success: false, cancelled: false, error: 'The sign-in server is silent.' });
+  await vi.waitFor(() => expect(view.textContent).toContain('The sign-in server is silent.'));
+
+  await signIn(cancelled);
+  expect(view.textContent).not.toMatch(/silent|failed|cancelled/i);
 });

@@ -37,7 +37,8 @@ vi.stubGlobal('fetch', (input: string | URL | Request, init?: RequestInit) => {
 const { shell } = (await import('electron')) as unknown as { shell: TestExternalOpener };
 const { ACCOUNT_CONFIG } = await import('../config');
 const { accountCredentialStore } = await import('./credential-store');
-const { AuthServerUnreachable, SignInCancelled, SignInTimedOut } = await import('./sign-in-errors');
+const { AuthServerUnreachable, describeSignInFailure, SignInCancelled, SignInTimedOut } =
+  await import('./sign-in-errors');
 const { signInWithWorkOS } = await import('./workos-auth-service');
 
 const FIVE_MINUTES = 5 * 60 * 1000;
@@ -96,6 +97,10 @@ it('with nothing listening at the sign-in server, sign-in fails within about ten
   // not at the first failure, which a passing drop of the network also causes
   expect(waited).toBeGreaterThan(8_000);
   expect(waited).toBeLessThan(11_000);
+  // the log says why, one cause below fetch's own 'fetch failed'
+  expect(describeSignInFailure(error as InstanceType<typeof AuthServerUnreachable>)).toMatchObject({
+    reason: { code: 'ECONNREFUSED' },
+  });
 });
 
 describe('cancelling', () => {

@@ -115,17 +115,26 @@ const signIn = (page) => page.getByRole('button', { name: 'Sign in', exact: true
 const cancel = (page) => page.getByRole('button', { name: 'Cancel', exact: true });
 const focusedText = (page) => page.evaluate(() => document.activeElement?.textContent?.trim());
 
-/** Sizes the window, which a fresh profile may open maximized: a maximized one keeps its size. */
+/**
+ * Sizes the window, which a fresh profile opens maximized. Leaving that state goes on after
+ * `unmaximize` returns and puts the old size back, so the size is set until it holds.
+ */
 async function resizeWindow(app, page, width, height) {
-  await app.evaluate(
-    ({ BrowserWindow }, [w, h]) => {
-      const [win] = BrowserWindow.getAllWindows();
-      win.unmaximize();
-      win.setSize(w, h);
-    },
-    [width, height]
-  );
-  await page.waitForFunction((w) => Math.abs(window.innerWidth - w) <= 20, width);
+  const deadline = Date.now() + 20_000;
+  while (Date.now() < deadline) {
+    await app.evaluate(
+      ({ BrowserWindow }, [w, h]) => {
+        const [win] = BrowserWindow.getAllWindows();
+        if (win.isMaximized()) win.unmaximize();
+        win.setSize(w, h);
+      },
+      [width, height]
+    );
+    await page.waitForTimeout(500);
+    const inner = await page.evaluate(() => window.innerWidth);
+    if (Math.abs(inner - width) <= 20) return;
+  }
+  throw new Error(`the window did not take the size ${width}x${height}`);
 }
 
 /** True when the whole element is inside the window, without scrolling. */

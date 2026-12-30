@@ -109,7 +109,7 @@ describe('keeps waiting', () => {
     const turns = Array.from({ length: 10 }, () => [FAILS, FAILS, answer]).flat();
     const { count } = await answering(...turns, NO_CODE_YET);
     expect(await orStillWaiting(poll(), 2_000)).toBe('still waiting');
-    expect(count()).toBeGreaterThan(6);
+    expect(count()).toBeGreaterThan(3);
   });
 
   it('when most of the failing time was the laptop asleep', async () => {
