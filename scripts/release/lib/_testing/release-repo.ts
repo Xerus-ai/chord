@@ -51,6 +51,8 @@ export function createRepo(initial: Files) {
   git('init', '-q', '-b', 'main');
   git('config', 'user.name', 'Preflight Test');
   git('config', 'user.email', 'test@example.com');
+  // LF on every checkout, as this repository's .gitattributes has it.
+  git('config', 'core.autocrlf', 'false');
   const commit = (subject: string, files: Files) => {
     for (const [path, text] of Object.entries(files)) {
       mkdirSync(dirname(join(repo, path)), { recursive: true });

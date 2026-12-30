@@ -1,8 +1,8 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { readRangeSubjects, repeatedEntries } from './changelog.ts';
+import { repeatedEntries } from './changelog.ts';
 import { meetsMinimum, readMinDesktopVersion } from './min-desktop.ts';
 import { NOTES_DIR, parseReleaseNotes } from './release-notes.ts';
-import { parseReleaseTag, readNewestTag, readRangeStart } from './release-plan.ts';
+import { parseReleaseTag, readNewestTag, readReleaseCommits, readUntold } from './release-plan.ts';
 
 /**
  * The release decision for a CI-green commit of main (devstation-pqub, C4): release.yml's
@@ -116,12 +116,16 @@ function assertReleaseCommit(cwd: string, range: string, tag: string): void {
 /** Throws unless CHANGELOG.md has the section for `tag`, telling no change of an earlier release again. */
 function assertSection(cwd: string, head: string, tag: string): void {
   const text = showFile(cwd, head, 'CHANGELOG.md');
-  const start = readRangeStart(cwd, tag, head);
-  const repeated = repeatedEntries(text, tag, readRangeSubjects(start, head, cwd));
+  const { from, commits } = readReleaseCommits(cwd, tag, head);
+  const repeated = repeatedEntries(
+    text,
+    tag,
+    commits.map((commit) => commit.subject)
+  );
   if (repeated.length > 0) {
     throw new Error(
       `the CHANGELOG section of ${tag} repeats ${repeated.length} entries of earlier releases ` +
-        `(it starts after ${start ?? 'nothing'}; changelog.ts writes it):\n${repeated.join('\n')}`
+        `(it starts after ${from ?? 'nothing'}; changelog.ts writes it):\n${repeated.join('\n')}`
     );
   }
 }
@@ -294,7 +298,9 @@ function trialMerge(cwd: string, branch: string, onto: string): string {
 
 /**
  * The decision release.yml would make once `branch` is merged into `onto`, made before it is;
- * throws when it would refuse the merge or publish nothing. No branch, tag or file changes.
+ * throws when it would refuse the merge or publish nothing. It also refuses a section that misses a
+ * commit of `onto`, which release.yml lets pass: after the merge only the next release can tell it.
+ * No branch, tag or file changes.
  */
 export async function readTrialDecision(
   cwd: string,
@@ -302,9 +308,10 @@ export async function readTrialDecision(
   onto: string,
   readDeployed: () => Promise<string | null>
 ): Promise<Extract<ReleaseDecision, { release: true }>> {
+  const merge = trialMerge(cwd, branch, onto);
   const decision = await readReleaseDecision(
     cwd,
-    trialMerge(cwd, branch, onto),
+    merge,
     readDeployed,
     // Asked only when `onto` names the version already, untagged: an earlier merge brought it.
     async () => {
@@ -315,6 +322,14 @@ export async function readTrialDecision(
     }
   );
   if (!decision.release) throw new Error(`merging ${branch} publishes nothing: ${decision.reason}`);
+  const untold = readUntold(cwd, decision.tag, merge);
+  if (untold.length > 0) {
+    const lines = untold.map((commit) => `${commit.sha.slice(0, 12)} ${commit.subject}`);
+    throw new Error(
+      `the CHANGELOG section of ${decision.tag} has no line for ${untold.length} commits it would ship ` +
+        `(cut the branch again from ${onto}, and write the section there):\n${lines.join('\n')}`
+    );
+  }
   return decision;
 }
 

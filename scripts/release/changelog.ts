@@ -1,9 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { parseArgs } from 'node:util';
-import { buildSection, extractSection, insertSection, readRangeSubjects } from './lib/changelog.ts';
+import { buildSection, extractSection, insertSection } from './lib/changelog.ts';
 import { fail, info } from './lib/log.ts';
-import { readRangeStart } from './lib/release-plan.ts';
+import { readReleaseCommits } from './lib/release-plan.ts';
 
 const USAGE = [
   'Usage:',
@@ -33,11 +33,11 @@ if (values.extract) {
   info(`Wrote the ${values.extract} release notes to ${values.out}`);
 } else {
   if (!values.version) fail(USAGE);
-  const from = readRangeStart(process.cwd(), values.version, values.to);
+  const { from, commits } = readReleaseCommits(process.cwd(), values.version, values.to);
   const section = buildSection(
     values.version,
     values.date,
-    readRangeSubjects(from, values.to, process.cwd())
+    commits.map((commit) => commit.subject)
   );
   const current = existsSync(CHANGELOG) ? readFileSync(CHANGELOG, 'utf8') : null;
   writeFileSync(CHANGELOG, insertSection(current, section));

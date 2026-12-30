@@ -1,5 +1,3 @@
-import { execFileSync } from 'node:child_process';
-
 /**
  * CHANGELOG.md, one `## vX.Y.Z (YYYY-MM-DD)` section per release, newest first (pipeline D6,
  * F21). A section is the GitHub Release body and the builder's release notes, so a running
@@ -35,28 +33,6 @@ function assertVersion(version: string): void {
 function headingOf(version: string): RegExp {
   assertVersion(version);
   return new RegExp(`^## ${version.replace(/\./g, '\\.')} \\(`, 'm');
-}
-
-/**
- * The non-merge commit subjects of `from..to`, oldest first: parents before children, not by date.
- * Without a `from`, every commit `to` holds.
- */
-export function readRangeSubjects(from: string | null, to: string, cwd: string): string[] {
-  // --end-of-options: a ref starting with '-' is a revision, never a git log option.
-  const args = [
-    'log',
-    '--no-merges',
-    '--topo-order',
-    '--reverse',
-    '--format=%s',
-    '--end-of-options',
-    from === null ? to : `${from}..${to}`,
-  ];
-  const out = execFileSync('git', args, {
-    cwd,
-    encoding: 'utf8',
-  });
-  return out.split('\n').filter((line) => line.trim() !== '');
 }
 
 /** A commit's type and its line in a section, or null for a subject that breaks the commit rule. */
@@ -113,17 +89,32 @@ export function extractSection(changelog: string, version: string): string {
   return `${(end === -1 ? body : body.slice(0, end)).trim()}\n`;
 }
 
-/**
- * The entries of `version`'s section that an earlier section already lists and none of `subjects`
- * (the commits of its range) brings: changes an earlier release shipped, told again as new.
- */
-export function repeatedEntries(changelog: string, version: string, subjects: string[]): string[] {
+/** The entries of `version`'s section, and those of the sections after it: the earlier releases. */
+function readEntries(changelog: string, version: string): { own: string[]; earlier: string[] } {
   const start = headingOf(version).exec(changelog);
   if (!start) throw new Error(`CHANGELOG.md has no section for ${version}`);
   // The text from the version's heading on: nothing, its own section, then the earlier ones.
-  const [, section, ...earlier] = changelog.slice(start.index).split(/^## /m);
+  const [, own, ...earlier] = changelog.slice(start.index).split(/^## /m);
   const entriesOf = (text: string) => text.split('\n').filter((line) => line.startsWith('- '));
-  const listed = new Set(earlier.flatMap(entriesOf));
-  const own = new Set(subjects.map((subject) => parseEntry(subject)?.line));
-  return entriesOf(section).filter((line) => listed.has(line) && !own.has(line));
+  return { own: entriesOf(own), earlier: earlier.flatMap(entriesOf) };
+}
+
+/**
+ * The entries of `version`'s section that an earlier section already lists and none of `subjects`
+ * (the commits it tells) brings: changes an earlier release shipped, told again as new.
+ */
+export function repeatedEntries(changelog: string, version: string, subjects: string[]): string[] {
+  const { own, earlier } = readEntries(changelog, version);
+  const brought = new Set(subjects.map((subject) => parseEntry(subject)?.line));
+  return own.filter((line) => earlier.includes(line) && !brought.has(line));
+}
+
+/** The `subjects` without a line in `version`'s section; the release's own commit needs none. */
+export function untoldSubjects(changelog: string, version: string, subjects: string[]): string[] {
+  const { own } = readEntries(changelog, version);
+  return subjects.filter((subject) => {
+    if (RELEASE_COMMIT.test(subject)) return false;
+    const entry = parseEntry(subject);
+    return entry === null || !own.includes(entry.line);
+  });
 }

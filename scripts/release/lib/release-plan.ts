@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process';
-import { SUBJECT_PATTERN } from './changelog.ts';
+import { SUBJECT_PATTERN, untoldSubjects } from './changelog.ts';
 
 /**
- * What the next release carries (devstation-g98j, C3): the commits since `readRangeStart`, each held
- * to the commit rule, and the version the commits since the last stable tag add up to. The first
+ * What the next release carries (devstation-g98j, C3): `readReleaseCommits`, each held to the commit
+ * rule, and the version the commits since the last stable tag add up to. The first
  * release is v1.0.0; after it a feature bumps the minor and anything else the patch. A major bump
  * is refused: it needs a mission (D12). The release gate's notes phase reads this through
  * release-plan.ts.
@@ -25,6 +25,7 @@ export interface ReleasePlan {
   /** The release the range starts after (`readRangeStart`), or null before the first one. */
   from: string | null;
   tag: string;
+  /** What the release tells (`readReleaseCommits`). */
   commits: ReleaseCommit[];
 }
 
@@ -94,7 +95,7 @@ export function readNewestTag(
 
 /**
  * Where the range of the release `tag` starts, for `ref`: the one answer its plan, its CHANGELOG
- * section and the preflight's check of that section share. A canary tells what is new since the
+ * section and the preflight's checks of that section share. A canary tells what is new since the
  * release before it, canary or stable; a stable release, what is new since the last stable one.
  */
 export function readRangeStart(cwd: string, tag: string, ref: string): string | null {
@@ -112,19 +113,31 @@ function nextCanaryTag(cwd: string, stable: string): string {
   return `${stable}-canary.${Math.max(0, ...taken) + 1}`;
 }
 
-/** The non-merge commits of `from..HEAD` (null: all of HEAD), oldest first; throws naming every one that breaks the rule. */
-function readCommits(cwd: string, from: string | null): (ReleaseCommit & { message: string })[] {
+/**
+ * The non-merge commits of `from..to` (null: all of `to`), oldest first: parents before children,
+ * not by date. `paths` keeps the commits that touch one of them.
+ */
+function readCommits(
+  cwd: string,
+  from: string | null,
+  to: string,
+  paths: string[] = []
+): (ReleaseCommit & { message: string })[] {
+  // --end-of-options: a ref starting with '-' is a revision, never a git log option.
   // %x1f between sha and message, %x1e after each commit: neither occurs in a commit message.
   const out = git(cwd, [
     'log',
     '--no-merges',
     '--topo-order',
     '--reverse',
+    '--full-history',
     '--format=%H%x1f%B%x1e',
     '--end-of-options',
-    from ? `${from}..HEAD` : 'HEAD',
+    from ? `${from}..${to}` : to,
+    '--',
+    ...paths,
   ]);
-  const commits = out
+  return out
     .split('\x1e')
     .map((record) => record.trim())
     .filter((record) => record !== '')
@@ -132,28 +145,63 @@ function readCommits(cwd: string, from: string | null): (ReleaseCommit & { messa
       const [sha, message] = record.split('\x1f');
       return { sha, message: message.trim(), subject: message.trim().split('\n')[0] };
     });
-  const breakers = commits.filter((commit) => !SUBJECT_PATTERN.test(commit.subject));
+}
+
+/**
+ * The commits the release `tag`, made at `ref`, brings without a line in its CHANGELOG section: a
+ * PR that reached main after the section was written. A commit that touches only the website's
+ * notes changes nothing in the app and needs no line.
+ */
+export function readUntold(cwd: string, tag: string, ref: string): ReleaseCommit[] {
+  const range = readCommits(cwd, readRangeStart(cwd, tag, ref), ref, [
+    ':(top,exclude)release-notes',
+  ]);
+  const untold = untoldSubjects(
+    git(cwd, ['show', `${ref}:CHANGELOG.md`]),
+    tag,
+    range.map((commit) => commit.subject)
+  );
+  return range.filter((commit) => untold.includes(commit.subject));
+}
+
+/**
+ * What the release `tag`, made at `ref`, tells: the commits since the release it starts after, and
+ * before them the ones that release shipped without telling. `late` counts the latter.
+ */
+export function readReleaseCommits(
+  cwd: string,
+  tag: string,
+  ref: string
+): { from: string | null; late: number; commits: ReleaseCommit[] } {
+  const from = readRangeStart(cwd, tag, ref);
+  const late = from === null ? [] : readUntold(cwd, from, from);
+  const commits = [...late, ...readCommits(cwd, from, ref)];
+  return {
+    from,
+    late: late.length,
+    commits: commits.map(({ sha, subject }) => ({ sha, subject })),
+  };
+}
+
+/**
+ * The release plan for the repository at `cwd`; throws naming every commit that breaks the rule.
+ * The version is always counted from the last stable tag, so a canary keeps the version of the
+ * stable release it precedes; its own range is shorter.
+ */
+export function readReleasePlan(cwd: string, channel: ReleaseChannel = 'stable'): ReleasePlan {
+  const lastStable = readNewestTag(cwd, 'HEAD', 'stable');
+  const sinceStable = readCommits(cwd, lastStable, 'HEAD');
+  const breakers = sinceStable.filter((commit) => !SUBJECT_PATTERN.test(commit.subject));
   if (breakers.length > 0) {
     const lines = breakers.map((commit) => `${commit.sha.slice(0, 12)} ${commit.subject}`);
     throw new Error(`these commits break the commit rule:\n${lines.join('\n')}`);
   }
-  return commits;
-}
-
-/**
- * The release plan for the repository at `cwd`. The version is always counted from the last stable
- * tag, so a canary keeps the version of the stable release it precedes; its own range is shorter.
- */
-export function readReleasePlan(cwd: string, channel: ReleaseChannel = 'stable'): ReleasePlan {
-  const lastStable = readNewestTag(cwd, 'HEAD', 'stable');
-  const sinceStable = readCommits(cwd, lastStable);
   const stable = nextReleaseTag(
     lastStable,
     sinceStable.map((commit) => commit.message)
   );
   const tag = channel === 'canary' ? nextCanaryTag(cwd, stable) : stable;
-  const from = readRangeStart(cwd, tag, 'HEAD');
-  const commits = from === lastStable ? sinceStable : readCommits(cwd, from);
-  if (commits.length === 0) throw new Error(`no commits since ${from}: nothing to release`);
-  return { from, tag, commits: commits.map(({ sha, subject }) => ({ sha, subject })) };
+  const { from, late, commits } = readReleaseCommits(cwd, tag, 'HEAD');
+  if (commits.length === late) throw new Error(`no commits since ${from}: nothing to release`);
+  return { from, tag, commits };
 }
