@@ -121,7 +121,7 @@ function resolveSessions(items: SessionedItem[]): (string | null)[] {
  */
 export function buildCloudTranscript(
   messages: CloudChatMessage[],
-  sessions: readonly AgentSession[] = []
+  sessions: readonly AgentSession[]
 ): TranscriptItem[] {
   const turns: SessionedItem[] = [];
   const entries: SessionedItem[] = [];

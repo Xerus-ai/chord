@@ -1,9 +1,15 @@
 import type { CloudChatMessage } from '@chord/protocol';
 import { describe, expect, it } from 'vitest';
 import type { TranscriptItem } from '@renderer/features/work-list/transcript-rows';
-import { buildCloudTranscript } from './participant-timeline';
+import { buildCloudTranscript as buildFromSessions } from './participant-timeline';
 
 type Divider = Extract<TranscriptItem, { type: 'divider' }>;
+
+/** With no `sessions`: an item whose owner has published no chat. */
+const buildCloudTranscript = (
+  messages: CloudChatMessage[],
+  sessions: Parameters<typeof buildFromSessions>[1] = []
+) => buildFromSessions(messages, sessions);
 
 function row(
   id: string,

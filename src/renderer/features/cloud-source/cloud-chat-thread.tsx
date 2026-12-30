@@ -97,7 +97,7 @@ export function CloudChatThread({ sessionId }: { sessionId: string | null }) {
   const { messages, pendingIds, failedIds } = feed;
 
   const items = useMemo(
-    () => buildCloudTranscript(selectThreadMessages(messages, sessionId), item.sessions),
+    () => buildCloudTranscript(selectThreadMessages(messages, sessionId), item.sessions ?? []),
     [messages, sessionId, item.sessions]
   );
 
