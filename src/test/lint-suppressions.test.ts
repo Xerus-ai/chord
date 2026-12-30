@@ -1,5 +1,14 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -69,13 +78,27 @@ describe('recorded lint violations', () => {
   });
 
   it.each([
-    ['import of main', "import type { Lane } from '@main/lanes';\nexport type L = Lane;"],
-    ['silent catch', 'void save().catch(() => null);'],
-    ['inline hex', 'export const A = () => <div className="bg-[#161718]" />;'],
-    ['raw text size', `export const A = () => <div className="${RAW_SIZE}" />;`],
-  ])('do not cover a new %s in the same file', (_what, line) => {
+    [
+      'import of main',
+      'chord/process-boundary',
+      "import type { Lane } from '@main/lanes';\nexport type L = Lane;",
+    ],
+    ['silent catch', 'chord/no-silent-catch', 'void save().catch(() => null);'],
+    [
+      'inline hex',
+      'no-restricted-syntax',
+      'export const A = () => <div className="bg-[#161718]" />;',
+    ],
+    [
+      'raw text size',
+      'no-restricted-syntax',
+      `export const A = () => <div className="${RAW_SIZE}" />;`,
+    ],
+  ])('do not cover a new %s in the same file', (_what, rule, line) => {
     write(BOUNDARY, SILENT, line);
-    expect(eslint().status).toBe(1);
+    const run = eslint();
+    expect(run.status).toBe(1);
+    expect(run.output).toContain(rule);
   });
 
   it('fail once fixed, until lint:prune-suppressions removes the record', () => {
@@ -90,6 +113,51 @@ describe('recorded lint violations', () => {
     expect(eslint(...args.slice(1)).status).toBe(0);
     expect(recorded()).toEqual({ [FILE]: { 'chord/process-boundary': { count: 1 } } });
     expect(eslint().status).toBe(0);
+  });
+
+  it('fail for a renamed file, until its entry is moved to the new path', () => {
+    const renamed = 'src/renderer/lib/lane-list.tsx';
+    renameSync(path.join(project, FILE), path.join(project, renamed));
+    try {
+      const run = eslint();
+      expect(run.status).toBe(1);
+      expect(run.output).toContain('move its entry there to the new path');
+
+      const moved = { [renamed]: recorded()[FILE] };
+      writeFileSync(path.join(project, SUPPRESSIONS), JSON.stringify(moved));
+      expect(eslint()).toEqual({ status: 0, output: '' });
+    } finally {
+      rmSync(path.join(project, renamed));
+    }
+  });
+});
+
+describe("ESLint's cache", () => {
+  it('drops its results when a rule changes', () => {
+    const folder = mkdtempSync(path.join(tmpdir(), 'chord-lint-cache-'));
+    try {
+      const rules = path.join(folder, 'scripts', 'lint', 'chord-rules.ts');
+      mkdirSync(path.dirname(rules), { recursive: true });
+      copyFileSync(path.join(ROOT, 'scripts', 'lint', 'chord-rules.ts'), rules);
+      copyFileSync(path.join(ROOT, 'tsconfig.json'), path.join(folder, 'tsconfig.json'));
+      writeFileSync(
+        path.join(folder, 'eslint.config.ts'),
+        "import { chordRules } from './scripts/lint/chord-rules';\nexport default [{ files: ['*.js'], plugins: { chord: chordRules }, rules: { 'chord/no-silent-catch': 'error' } }];\n"
+      );
+      writeFileSync(path.join(folder, 'lanes.js'), 'load().catch(() => {});\n');
+      const lint = () =>
+        spawnSync(process.execPath, [ESLINT, 'lanes.js', '--cache'], {
+          cwd: folder,
+          encoding: 'utf8',
+        }).stdout;
+
+      expect(lint()).toContain('This catch hides every error');
+      const source = readFileSync(rules, 'utf8');
+      writeFileSync(rules, source.replace('This catch hides every error', 'Edited rule'));
+      expect(lint()).toContain('Edited rule');
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 });
 
@@ -109,6 +177,9 @@ describe('the repository', () => {
   // deletion, and a new file at that path would inherit it.
   it('records violations only of files that exist', () => {
     const files = Object.keys(JSON.parse(readFileSync(path.join(ROOT, SUPPRESSIONS), 'utf8')));
-    expect(files.filter((file) => !existsSync(path.join(ROOT, file)))).toEqual([]);
+    expect(
+      files.filter((file) => !existsSync(path.join(ROOT, file))),
+      'deleted file: pnpm run lint:prune-suppressions; renamed file: move its entry to the new path'
+    ).toEqual([]);
   });
 });

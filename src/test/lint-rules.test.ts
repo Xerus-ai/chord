@@ -86,6 +86,8 @@ describe('chord/no-silent-catch', () => {
     'src/renderer/features/lanes/lane-list.tsx',
     'server/src/routes/lanes.ts',
     'server/src/routes/lanes.test.ts',
+    'src/preload/index.ts',
+    'src/shared/lanes.ts',
   ];
 
   it.each(FILES)('covers %s', async (file) => {
@@ -145,6 +147,10 @@ describe('chord/no-silent-catch', () => {
     inTry('catch (e) { log.warn("no lane", e); return null; }'),
     inTry('catch (e) { return err(e); }'),
     inTry('catch (e) { return { ok: false, why: String(e) }; }'),
+    inTry('catch (e) { return [e]; }'),
+    inTry('catch (e) { return `no lane: ${e}`; }'),
+    inTry('catch (e) { return e!; }'),
+    inTry('catch (e) { return e as Error; }'),
     inTry('catch { return fallback; }'),
     inTry('finally {}'),
     'p.catch((e) => log.warn("no lane", e));',
