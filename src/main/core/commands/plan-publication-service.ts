@@ -62,6 +62,11 @@ class PlanPublicationService {
     return true;
   }
 
+  /** Retracts one request that ended unanswered; a settled one stays as it is. */
+  expireRequest(requestId: string, workItemId: string): void {
+    this.expireRow(requestId, workItemId);
+  }
+
   expireForSession(sessionId: string): void {
     const pending = db
       .select()

@@ -310,6 +310,7 @@ export class AgentEventBridge {
         permissionPublicationService.expireRequest(item.requestId, workItemId);
       }
     }
+    this.plans.expireParkedApprovals(workItemId);
     this.stream.finalizeThoughts();
     this.emitFileChanges(workItemId);
     this.artifacts.completeTurn(workItemId);
@@ -370,6 +371,7 @@ export class AgentEventBridge {
     this.stream.emitTurnCompleted(workItemId, completedAt);
 
     this.stream.startNextTurn();
+    this.lastUsage = {};
     this.turnStarted = false;
     this.turnStartedAt = null;
     this.plans.clearPlanEchoSuppression();

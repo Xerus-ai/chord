@@ -182,6 +182,20 @@ export class PlanApprovalTracker {
     }
   }
 
+  /**
+   * A parked plan (claude-sdk) is a tool call inside its turn: once the turn
+   * is over nothing can answer it, and plan mode must not keep holding tools.
+   */
+  expireParkedApprovals(workItemId: string): void {
+    for (const item of this.stream.listItems()) {
+      if (!isPlanApproval(item) || item.status !== 'pending' || !item.sessionRequestId) continue;
+      item.status = 'expired';
+      this.stream.update(workItemId, item);
+      planPublicationService.expireRequest(item.id, workItemId);
+      this.setMode('inactive');
+    }
+  }
+
   private presentPlan(workItemId: string, plan: PlanDraft): void {
     this.setMode('awaiting_approval');
     this.stream.finalizeThoughts();
