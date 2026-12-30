@@ -3,6 +3,7 @@
  * one agent, the real transcript list names the agent at each change of
  * speaker, before the turn's own words. A chat of one agent has no names.
  */
+import { useState } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { TranscriptItem } from '@renderer/features/work-list/transcript-rows';
 import { mount, unmountAll } from './mount';
@@ -117,5 +118,47 @@ describe('TranscriptList agent names', () => {
     );
 
     expect(transcript.innerText).not.toContain('Claude Code');
+  });
+
+  it('leaves no space where a name would be in a chat with one agent', async () => {
+    const transcript = await renderTranscript(
+      [turn('t1', 'Claude Code', 'I wrote the parser.')],
+      'I wrote the parser.'
+    );
+
+    const rowElement = transcript.querySelector('[data-index="0"]')!;
+    const words = rowElement.querySelector('[title^="Claude Code"]')!;
+    expect(words.getBoundingClientRect().top).toBe(rowElement.getBoundingClientRect().top);
+  });
+
+  it('names both agents once a second one answers in a chat already on screen', async () => {
+    const first = turn('t1', 'Claude Code', 'I wrote the parser.');
+    const second = turn('t2', 'Codex', 'I reviewed it.');
+    function LiveChat() {
+      const [items, setItems] = useState([first]);
+      return (
+        <ThemeProvider>
+          <button onClick={() => setItems([first, second])}>Codex answers</button>
+          <div style={{ height: 900, width: 700, display: 'flex', flexDirection: 'column' }}>
+            <TranscriptList
+              items={items}
+              workItemId="wi-1"
+              workspaceRoot={null}
+              followKey={String(items.length)}
+              onOpenArtifact={() => {}}
+              checkpoints={null}
+            />
+          </div>
+        </ThemeProvider>
+      );
+    }
+    const view = mount(<LiveChat />);
+    const transcript = view.querySelector<HTMLElement>('[data-testid="chat-transcript"]')!;
+    await expect.poll(() => transcript.innerText).toContain('I wrote the parser.');
+    expect(transcript.innerText).not.toContain('Claude Code');
+
+    view.querySelector('button')!.click();
+    await expect.poll(() => transcript.innerText).toContain('I reviewed it.');
+    expect(readRows(transcript).map((lines) => lines[0])).toEqual(['Claude Code', 'Codex']);
   });
 });
