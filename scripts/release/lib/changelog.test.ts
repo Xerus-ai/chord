@@ -63,6 +63,14 @@ describe('buildSection', () => {
     );
   });
 
+  it('lists two commits with the same subject once', () => {
+    const subject = 'fix(main): a fix in two commits (devstation-ab12)';
+
+    const section = buildSection('v1.1.0', '2026-10-19', [subject, subject]);
+
+    expect(section.match(/a fix in two commits/g)).toHaveLength(1);
+  });
+
   it('refuses subjects that break the commit rule, naming each', () => {
     expect(() =>
       buildSection('v1.1.0', '2026-10-19', [

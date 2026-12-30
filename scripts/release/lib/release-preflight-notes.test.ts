@@ -72,3 +72,37 @@ describe('readReleaseDecision: the release has notes for the website', () => {
     ).resolves.toMatchObject({ release: true, tag: 'v1.1.0' });
   });
 });
+
+describe('readReleaseDecision: the CHANGELOG section holds what this release brings', () => {
+  const ENTRY = '- **main:** in canary one (t-3)';
+  /** v1.1.0-canary.1 lists its fix; then `tag` is released with `lines` as its section. */
+  function releaseAfterCanary(tag: string, lines: string[]) {
+    const r = createReleasedRepo();
+    const canary = `## v1.1.0-canary.1 (2026-11-18)\n\n### Fixes\n\n${ENTRY}\n`;
+    r.mergePr('fix/one', [['fix(main): in canary one (t-3)', { 'src/main/one.ts': '1\n' }]]);
+    r.tag('v1.1.0-canary.1', r.commit('chore: canary one (t-4)', { 'CHANGELOG.md': canary }));
+    r.mergePr('fix/two', [['fix(main): in canary two (t-5)', { 'src/main/two.ts': '2\n' }]]);
+    const version = tag.slice(1);
+    const section = `# Changelog\n\n## ${tag} (2026-11-19)\n\n### Fixes\n\n${lines.join('\n')}\n`;
+    const head = r.mergePr(`release/${tag}`, [
+      [RELEASE(tag), { ...releaseFiles(version), 'CHANGELOG.md': `${section}\n${canary}` }],
+    ]);
+    return readReleaseDecision(r.repo, head, async () => 'v1.0.0', NO_CI_ASKED);
+  }
+  const NEW = '- **main:** in canary two (t-5)';
+
+  it('refuses a canary that repeats an entry of the canary before it, naming the entry', async () => {
+    await expect(releaseAfterCanary('v1.1.0-canary.2', [ENTRY, NEW])).rejects.toThrow(
+      /v1\.1\.0-canary\.2 repeats 1 .*\n.*in canary one/
+    );
+  });
+
+  it('releases a canary with its own entries, and a stable release with those of its canaries', async () => {
+    await expect(releaseAfterCanary('v1.1.0-canary.2', [NEW])).resolves.toMatchObject({
+      release: true,
+    });
+    await expect(releaseAfterCanary('v1.1.0', [ENTRY, NEW])).resolves.toMatchObject({
+      release: true,
+    });
+  });
+});

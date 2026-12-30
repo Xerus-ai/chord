@@ -20,8 +20,8 @@ function runScript(script: string, args: string[], cwd: string) {
   return { code: r.status, out: r.stdout, err: r.stderr };
 }
 
-/** A git repo with one commit per subject; returns it and its first commit. */
-function createRepo(subjects: string[]): { repo: string; first: string } {
+/** A git repo with one commit per subject; `tags` maps a subject's index to a release tag. */
+function createRepo(subjects: string[], tags: Record<number, string> = {}): { repo: string } {
   const repo = mkdtempSync(join(tmpdir(), 'changelog-cli-'));
   temps.push(repo);
   const git = (...args: string[]) =>
@@ -33,30 +33,47 @@ function createRepo(subjects: string[]): { repo: string; first: string } {
     writeFileSync(join(repo, `f${i}.txt`), subject);
     git('add', '.');
     git('commit', '-q', '-m', subject);
+    if (tags[i]) git('tag', '-a', tags[i], '-m', tags[i]);
   });
-  return { repo, first: git('rev-list', '--max-parents=0', 'HEAD') };
+  return { repo };
 }
 
 describe('changelog.ts', () => {
-  it('writes the section for <from>..HEAD into CHANGELOG.md, dated today by default', () => {
-    const { repo, first } = createRepo([
-      'chore: seed (devstation-ab12)',
-      'fix(main): a fix (devstation-cd34)',
-    ]);
+  const SEEDED = ['chore: seed (devstation-ab12)', 'fix(main): a fix (devstation-cd34)'];
 
-    const r = runScript('changelog.ts', ['--from', first, '--version', 'v1.0.0'], repo);
+  it('writes what came after the last stable release into CHANGELOG.md, dated today by default', () => {
+    const { repo } = createRepo(SEEDED, { 0: 'v1.0.0' });
+
+    const r = runScript('changelog.ts', ['--version', 'v1.0.1'], repo);
 
     expect(r.code).toBe(0);
     const today = new Date().toISOString().slice(0, 10);
     expect(readFileSync(join(repo, 'CHANGELOG.md'), 'utf8')).toBe(
-      `# Changelog\n\n## v1.0.0 (${today})\n\n### Fixes\n\n- **main:** a fix (devstation-cd34)\n`
+      `# Changelog\n\n## v1.0.1 (${today})\n\n### Fixes\n\n- **main:** a fix (devstation-cd34)\n`
     );
   });
 
-  it('refuses a range with a subject that breaks the commit rule, and writes nothing', () => {
-    const { repo, first } = createRepo(['chore: seed (devstation-ab12)', 'wip']);
+  it('gives a canary only what came after the last one, and the stable release all of it', () => {
+    const { repo } = createRepo([...SEEDED, 'fix(main): a later fix (devstation-ef56)'], {
+      1: 'v1.0.0-canary.1',
+    });
+    const written = (version: string) => {
+      expect(runScript('changelog.ts', ['--version', version], repo).code).toBe(0);
+      return readFileSync(join(repo, 'CHANGELOG.md'), 'utf8');
+    };
 
-    const r = runScript('changelog.ts', ['--from', first, '--version', 'v1.0.0'], repo);
+    const canary = written('v1.0.0-canary.2');
+    expect(canary).toContain('a later fix');
+    expect(canary).not.toContain('a fix (devstation-cd34)');
+    rmSync(join(repo, 'CHANGELOG.md'));
+    // The first stable release: the whole history, the first commit included.
+    expect(written('v1.0.0')).toMatch(/a fix[^]*a later fix[^]*seed/);
+  });
+
+  it('refuses a range with a subject that breaks the commit rule, and writes nothing', () => {
+    const { repo } = createRepo(['chore: seed (devstation-ab12)', 'wip']);
+
+    const r = runScript('changelog.ts', ['--version', 'v1.0.0'], repo);
 
     expect(r.code).not.toBe(0);
     expect(r.err).toContain('break the commit rule');
@@ -64,15 +81,8 @@ describe('changelog.ts', () => {
   });
 
   it("extracts a version's section to --out release-notes/<tag>.md, making the directory", () => {
-    const { repo, first } = createRepo([
-      'chore: seed (devstation-ab12)',
-      'feat(renderer): a feature (devstation-cd34)',
-    ]);
-    runScript(
-      'changelog.ts',
-      ['--from', first, '--version', 'v1.0.0', '--date', '2026-10-19'],
-      repo
-    );
+    const { repo } = createRepo(['feat(renderer): a feature (devstation-cd34)']);
+    runScript('changelog.ts', ['--version', 'v1.0.0', '--date', '2026-10-19'], repo);
 
     const r = runScript(
       'changelog.ts',
@@ -88,7 +98,7 @@ describe('changelog.ts', () => {
 
   it('fails with its usage when arguments are missing', () => {
     const { repo } = createRepo(['chore: seed (devstation-ab12)']);
-    for (const args of [[], ['--version', 'v1.0.0'], ['--extract', 'v1.0.0']]) {
+    for (const args of [[], ['--extract', 'v1.0.0']]) {
       const r = runScript('changelog.ts', args, repo);
       expect(r.code).not.toBe(0);
       expect(r.err).toContain('Usage:');

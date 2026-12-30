@@ -5,8 +5,9 @@ import { dirname, join } from 'node:path';
 
 /**
  * Real repositories for the release decision's tests (release-preflight.test.ts,
- * release-preflight-deployed.test.ts, release-preflight-notes.test.ts): version files, release commits, tags and merge commits
- * the way GitHub makes them.
+ * release-preflight-deployed.test.ts, release-preflight-notes.test.ts,
+ * release-preflight-trial.test.ts): version files, release commits, tags and merge commits the way
+ * GitHub makes them.
  */
 export const temps: string[] = [];
 /** Each test file's afterEach: removes the repositories its cases made. */
@@ -19,7 +20,7 @@ export type Files = Record<string, string>;
 export const pkg = (version: string) => `${JSON.stringify({ name: 'chord', version }, null, 2)}\n`;
 export const minDesktop = (min: string) => `export const MIN_DESKTOP_VERSION = '${min}';\n`;
 export const changelog = (...versions: string[]) =>
-  `# Changelog\n\n${versions.map((v) => `## ${v} (2026-11-18)\n\n### Fixes\n\n- a fix (t-1)\n`).join('\n')}`;
+  `# Changelog\n\n${versions.map((v) => `## ${v} (2026-11-18)\n\n### Fixes\n\n- a fix in ${v} (t-1)\n`).join('\n')}`;
 
 /** A release's notes for the website (lib/release-notes.ts), as they merge: a commit of their own. */
 export const notesFile = (version: string, extra: object = {}): Files => ({

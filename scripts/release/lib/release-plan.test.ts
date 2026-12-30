@@ -127,13 +127,16 @@ describe('a canary release', () => {
     expect(plan.commits).toHaveLength(2);
   });
 
-  it('counts on from the last canary of that version, and a canary never moves the base', () => {
+  it('starts at the last canary its branch holds and counts on from the highest there is', () => {
     const { repo, git } = createRepo(['chore: one (t-1)', 'fix(main): two (t-2)'], {
       0: 'v1.0.0',
       1: 'v1.0.1-canary.1',
     });
-    // the highest canary of the version counts, wherever it sits: a tag name is global
-    git('tag', '-a', 'v1.0.1-canary.3', '-m', 'v1.0.1-canary.3', 'HEAD~1');
+    // a canary of another branch takes its number, but its changes are not in this one
+    git('checkout', '-q', '-b', 'side');
+    git('commit', '-q', '--allow-empty', '-m', 'fix(main): elsewhere (t-9)');
+    git('tag', '-a', 'v1.0.1-canary.3', '-m', 'v1.0.1-canary.3');
+    git('checkout', '-q', 'main');
     writeFileSync(join(repo, 'later.txt'), 'later\n');
     git('add', '-A');
     git('commit', '-q', '-m', 'fix(main): three (t-3)');
@@ -141,11 +144,50 @@ describe('a canary release', () => {
     const plan = readReleasePlan(repo, 'canary');
 
     expect(plan.tag).toBe('v1.0.1-canary.4');
-    expect(plan.from).toBe('v1.0.0');
-    expect(plan.commits.map((c) => c.subject)).toEqual([
-      'fix(main): two (t-2)',
-      'fix(main): three (t-3)',
-    ]);
+    expect(plan.from).toBe('v1.0.1-canary.1');
+    expect(plan.commits.map((c) => c.subject)).toEqual(['fix(main): three (t-3)']);
+  });
+
+  it('keeps the version of the canaries before it, whose feature is not in its own range', () => {
+    const { repo } = createRepo(
+      ['chore: one (t-1)', 'feat(main): two (t-2)', 'fix(main): three (t-3)'],
+      { 0: 'v1.0.0', 1: 'v1.1.0-canary.1' }
+    );
+
+    expect(readReleasePlan(repo, 'canary')).toMatchObject({
+      from: 'v1.1.0-canary.1',
+      tag: 'v1.1.0-canary.2',
+    });
+  });
+
+  it('starts at the stable release that followed the last canary', () => {
+    const { repo } = createRepo(
+      ['fix(main): one (t-1)', 'fix(main): two (t-2)', 'fix(main): three (t-3)'],
+      { 0: 'v1.0.0-canary.10', 1: 'v1.0.0' }
+    );
+
+    expect(readReleasePlan(repo, 'canary')).toMatchObject({
+      from: 'v1.0.0',
+      tag: 'v1.0.1-canary.1',
+    });
+  });
+
+  it('leaves a stable release its whole range, over the canaries since the last stable one', () => {
+    const { repo } = createRepo(
+      ['chore: one (t-1)', 'feat(main): two (t-2)', 'fix(main): three (t-3)'],
+      { 0: 'v1.0.0', 1: 'v1.1.0-canary.1' }
+    );
+
+    const plan = readReleasePlan(repo);
+
+    expect(plan).toMatchObject({ from: 'v1.0.0', tag: 'v1.1.0' });
+    expect(plan.commits).toHaveLength(2);
+  });
+
+  it('is refused when nothing came after the last canary', () => {
+    const { repo } = createRepo(['fix(main): one (t-1)'], { 0: 'v1.0.0-canary.1' });
+
+    expect(() => readReleasePlan(repo, 'canary')).toThrow(/no commits since v1\.0\.0-canary\.1/);
   });
 
   it('after a stable release takes the next version, a feature bumping the minor', () => {
