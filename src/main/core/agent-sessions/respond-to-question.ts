@@ -4,8 +4,9 @@ import { getActiveSessions } from '@main/core/work-items/active-sessions';
 /**
  * The answer path for a pending question card: the session that parked the
  * question answers its agent, then the card settles. Questions are the
- * owner's alone — unlike permissions they are not published to the cloud, so
- * a secret answer never leaves this machine. `answers` null dismisses.
+ * owner's alone: teammates learn only that one is open (question-notice.ts),
+ * so a secret question or answer never leaves this machine. `answers` null
+ * dismisses.
  */
 export function respondToWorkItemQuestion(
   workItemId: string,

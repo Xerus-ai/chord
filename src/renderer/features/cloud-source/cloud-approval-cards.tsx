@@ -1,4 +1,6 @@
+import { MessageCircleQuestionMark } from 'lucide-react';
 import { useMemo } from 'react';
+import { isQuestionNotice } from '@shared/question-notice';
 import { approvalAnswerOf } from '@renderer/features/work-list/approval-answer';
 import { PermissionCard } from '@renderer/features/work-list/permission-card';
 import { PlanCard } from '@renderer/features/work-list/plan-card';
@@ -8,11 +10,13 @@ import {
 } from '@renderer/features/work-list/retained-panel';
 import type { WorkItemCapabilities } from '@renderer/features/work-list/work-item-access';
 import { cloudApi } from '@renderer/lib/cloud-api';
+import { AgentCard, AgentCardHeader } from '@renderer/lib/components/chrome/agent-card';
 import { permissionResponseKind, selectThreadRequests } from './cloud-approvals';
 import { useCloudChatContext } from './cloud-chat-context';
 
 /**
- * What the agent is blocked on, in a teammate's chat: the owner's cards, with
+ * What the agent is blocked on, in a teammate's chat (an open question is only
+ * named, never answered here): the owner's cards, with
  * answers posted as commands (`permission_response`, `plan_response`) that the
  * owner's device delivers through the same path as the owner's own click.
  * Each chat shows its own session's requests (`selectThreadRequests`); a
@@ -61,18 +65,31 @@ export function CloudApprovalCards({
           onReject={() => answerPlan(request.work_item_id, request.request_id, 'reject')}
         />
       ))}
-      {permissions.map((request) => (
-        <PermissionCard
-          key={request.request_id}
-          agentName={agentName}
-          toolName={request.tool_name}
-          command={typeof request.input.command === 'string' ? request.input.command : undefined}
-          // The wire carries a kind per answer; an option it cannot carry is not offered.
-          options={request.options.filter((option) => permissionResponseKind(option) !== null)}
-          answer={answer}
-          onAnswer={(option) => answerPermission(request.work_item_id, request.request_id, option)}
-        />
-      ))}
+      {permissions.map((request) =>
+        isQuestionNotice(request) ? (
+          // Read-only: a question is the owner's to answer, and its text never
+          // leaves their machine.
+          <AgentCard key={request.request_id}>
+            <AgentCardHeader
+              icon={MessageCircleQuestionMark}
+              title="Waiting for the owner to answer a question"
+            />
+          </AgentCard>
+        ) : (
+          <PermissionCard
+            key={request.request_id}
+            agentName={agentName}
+            toolName={request.tool_name}
+            command={typeof request.input.command === 'string' ? request.input.command : undefined}
+            // The wire carries a kind per answer; an option it cannot carry is not offered.
+            options={request.options.filter((option) => permissionResponseKind(option) !== null)}
+            answer={answer}
+            onAnswer={(option) =>
+              answerPermission(request.work_item_id, request.request_id, option)
+            }
+          />
+        )
+      )}
     </div>
   );
 }
