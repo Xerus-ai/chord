@@ -223,7 +223,7 @@ it('takes the repository step off when one is added with the network down', asyn
 
 it('shows in onboarding that a failed check is running again', async () => {
   const failed = Promise.reject(new Error('GitHub did not answer'));
-  failed.catch(() => {});
+  await expect(failed).rejects.toThrow('did not answer'); // or the browser calls it unhandled
   machine.githubAnswer = failed;
   openOnboarding();
   const github = page.getByRole('region', { name: 'Connect GitHub' });
