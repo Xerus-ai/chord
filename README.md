@@ -32,6 +32,7 @@ Requires Node.js 24+ and pnpm 10+.
 | `pnpm run test` | Run tests |
 | `pnpm run format` | Format code |
 | `pnpm run lint` | Lint |
+| `pnpm run lint:prune-suppressions` | After fixing a lint violation recorded in `eslint-suppressions.json`, or deleting its file, remove its record |
 | `pnpm run typecheck` | TypeScript check |
 | `pnpm run db:reset` | Delete local SQLite DB |
 
