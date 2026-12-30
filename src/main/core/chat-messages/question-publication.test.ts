@@ -209,6 +209,7 @@ describe('publishing a pending question', () => {
 
     await expect(parked).resolves.toMatchObject({ behavior: 'deny' });
     expect(ledger('req-abort')?.status).toBe('resolved');
+    expect(queued('req-abort')).toEqual([expect.objectContaining({ status: 'resolved' })]);
     expect(questionStatus(bridge)).toBe('dismissed');
   });
 
