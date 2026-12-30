@@ -10,10 +10,11 @@ import type { ESLint, Rule } from 'eslint';
  */
 
 const TSCONFIG = path.join(import.meta.dirname, '..', '..', 'tsconfig.json');
+// ESLint lists a file's recorded violations with a new one, and all of them after a rename.
 const RECORDED =
-  'If this file has violations recorded in eslint-suppressions.json, they are listed with the new one.';
+  'Any violation recorded for this file in eslint-suppressions.json is listed too; for a renamed file, move its entry there to the new path.';
 
-/** tsconfig's `paths` as [prefix, folder], e.g. ['@main/', 'src/main/']. */
+/** tsconfig's `paths` as [prefix, folder], e.g. ['@main/', './src/main/']. */
 const aliases = Object.entries<string[]>(
   JSON.parse(readFileSync(TSCONFIG, 'utf8')).compilerOptions.paths
 ).map(([alias, [target]]) => [alias.replace(/\*$/, ''), target.replace(/\*$/, '')]);
@@ -100,18 +101,22 @@ function isLiteral(node: Node): boolean {
       );
     case 'TSAsExpression':
     case 'TSSatisfiesExpression':
+    case 'TSTypeAssertion':
+    case 'TSNonNullExpression':
       return isLiteral(node.expression as Node);
     default:
       return false;
   }
 }
 
-/** A block that does nothing, or only returns nothing or a literal. */
+/** A block that does nothing, only skips on in a loop, or only returns nothing or a literal. */
 function isSilent(block: Node): boolean {
   const statements = (block.body as Node[]).filter((s) => s.type !== 'EmptyStatement');
   if (statements.length === 0) return true;
   const [only] = statements;
-  if (statements.length > 1 || only.type !== 'ReturnStatement') return false;
+  if (statements.length > 1) return false;
+  if (only.type === 'ContinueStatement' || only.type === 'BreakStatement') return true;
+  if (only.type !== 'ReturnStatement') return false;
   return only.argument === null || isLiteral(only.argument as Node);
 }
 

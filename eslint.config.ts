@@ -137,7 +137,8 @@ export default tseslint.config(
 
   // The project's own rules (scripts/lint/chord-rules.ts), tests included: a test that swallows an
   // error passes on a failure. What was there before them is recorded in eslint-suppressions.json,
-  // so only new violations fail; `pnpm run lint:prune-suppressions` removes a fixed one's record.
+  // so only new violations fail. After fixing one, `pnpm run lint:prune-suppressions` removes its
+  // record; after renaming a file, move its entry to the new path.
   { plugins: { chord: chordRules } },
   {
     files: ['src/{main,preload,renderer,shared}/**/*.{ts,tsx}'],

@@ -149,6 +149,11 @@
       "count": 1
     }
   },
+  "src/main/core/fs/impl/ssh-fs-watcher.ts": {
+    "chord/no-silent-catch": {
+      "count": 1
+    }
+  },
   "src/main/core/fs/impl/ssh-fs.ts": {
     "chord/no-silent-catch": {
       "count": 2
@@ -326,12 +331,12 @@
   },
   "src/main/core/skills/SkillsService.ts": {
     "chord/no-silent-catch": {
-      "count": 2
+      "count": 3
     }
   },
   "src/main/core/skills/agent-commands.ts": {
     "chord/no-silent-catch": {
-      "count": 3
+      "count": 5
     }
   },
   "src/main/core/skills/remote-catalogs.ts": {

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -103,5 +103,12 @@ describe('the repository', () => {
       Object.keys(rules).flatMap((rule) => (own.includes(rule) ? [] : [`${file}: ${rule}`]))
     );
     expect(others).toEqual([]);
+  });
+
+  // ESLint reads the records of the files it lints, so it never reports one left by a rename or a
+  // deletion, and a new file at that path would inherit it.
+  it('records violations only of files that exist', () => {
+    const files = Object.keys(JSON.parse(readFileSync(path.join(ROOT, SUPPRESSIONS), 'utf8')));
+    expect(files.filter((file) => !existsSync(path.join(ROOT, file)))).toEqual([]);
   });
 });

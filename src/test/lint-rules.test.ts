@@ -108,11 +108,18 @@ describe('chord/no-silent-catch', () => {
     'catch { return ``; }',
     'catch { return []; }',
     'catch { return [] as string[]; }',
+    'catch { return <string[]>[]; }',
+    'catch { return null!; }',
     'catch { return {}; }',
     "catch { return { ok: false, items: [], why: 'none' } satisfies R; }",
     'catch { /* no file yet */ return null; }',
   ])('refuses %s', async (body) => {
     expect(await errors(FILES[0], inTry(body))).toEqual([4]);
+  });
+
+  it.each(['continue', 'break'])('refuses a catch that only does %s', async (jump) => {
+    const code = `for (const x of xs) {\n  try {\n    g(x);\n  } catch { ${jump}; }\n}`;
+    expect(await errors(FILES[0], code)).toEqual([4]);
   });
 
   it.each([
