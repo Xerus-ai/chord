@@ -1,7 +1,5 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 import {
   GIT_FILE_SIDE_BYTE_CAP,
@@ -14,6 +12,7 @@ import {
 import { parseNumstat } from '@main/core/git/numstat';
 import { countAddedLines, isBinaryContent } from '@main/core/git/untracked-line-counts';
 import { WORKING_TREE_DIFF } from '@main/core/git/working-tree-diff';
+import { readWorkingTreeFile } from '@main/core/git/working-tree-file';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
 
 /**
@@ -79,7 +78,7 @@ export interface GitStateInputs {
  * devstation-c4t); `-z` keeps a path with a space unquoted; `--no-renames`
  * keeps a rename as a delete and an add, as numstat reports it.
  * core.quotepath=false keeps non-ASCII paths unescaped in numstat, so wire
- * paths stay real filesystem paths usable by `git show` and readFile.
+ * paths stay real filesystem paths usable by `git show` and file reads.
  */
 export async function readGitStateInputs(repoPath: string): Promise<GitStateInputs> {
   const branch = (await runGit(repoPath, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim();
@@ -160,12 +159,12 @@ export async function buildGitStateSnapshot(
   const numstatPaths = new Set(entries.map((e) => e.path));
   for (const [path] of statuses) {
     if (!numstatPaths.has(path)) {
-      const content = await readFile(resolve(target.repoPath, path));
+      const content = await readWorkingTreeFile(target.repoPath, path);
       entries.push({
         path,
-        additions: countAddedLines(content),
+        additions: content === null ? 0 : countAddedLines(content),
         deletions: 0,
-        binary: isBinaryContent(content),
+        binary: content !== null && isBinaryContent(content),
       });
     }
   }
@@ -197,9 +196,13 @@ export async function buildGitStateSnapshot(
     const original =
       status === 'added' ? '' : await runGit(target.repoPath, ['show', `HEAD:${entry.path}`]);
     const modified =
-      status === 'deleted' ? '' : await readFile(resolve(target.repoPath, entry.path), 'utf-8');
+      status === 'deleted'
+        ? ''
+        : (await readWorkingTreeFile(target.repoPath, entry.path))?.toString('utf8');
 
+    // Undefined: the file sits behind a linked folder, outside this checkout.
     if (
+      modified === undefined ||
       Buffer.byteLength(original, 'utf8') > GIT_FILE_SIDE_BYTE_CAP ||
       Buffer.byteLength(modified, 'utf8') > GIT_FILE_SIDE_BYTE_CAP
     ) {
