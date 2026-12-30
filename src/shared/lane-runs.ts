@@ -1,5 +1,6 @@
 import type { LaneSetupStatus } from './events/workItemEvents';
 import type { RunMode } from './run-scripts';
+import type { CheckoutOrigin } from './worktree-sources';
 
 /**
  * A lane's processes as the Run tab sees them (plan 2026-09-26 §"Decisions
@@ -80,6 +81,8 @@ export interface LaneRunView {
   runMode: RunMode | null;
   configError: string | null;
   setupStatus: LaneSetupStatus | null;
+  /** Tells a setup nobody ran in an adopted checkout from one the user declined. */
+  checkoutOrigin: CheckoutOrigin;
   /** The lane's port block: CHORD_PORT is `base`. */
   ports: { base: number; size: number };
   runs: LaneRunState;

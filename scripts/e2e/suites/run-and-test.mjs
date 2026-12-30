@@ -15,7 +15,10 @@
  *   4. Run tests → Passed. A just-me test script that exits 1 → Failed (exit 1),
  *      and the tab's dot turns red.
  *   5. Repo › Run & test shows the named run scripts, Test and Run mode.
- *   6. Deleting the work item, from the work list, stops every run (no node
+ *   6. A just-me setup script that waits, then exits as told: the Run tab and
+ *      Repo › Run & test call the lane's setup Done, Running…, Failed and Done
+ *      again, the same word on both (devstation-eu3h.2).
+ *   7. Deleting the work item, from the work list, stops every run (no node
  *      process of the lane is left) and runs the team's teardown without a
  *      "Run scripts?" window: the lane's approval still covers it after the
  *      just-me test replaced the team's (devstation-5b3.5). The item leaves
@@ -28,11 +31,20 @@
  * cloud no longer has it. Screenshots: <e2e out>/screenshots/run-and-test-*.png.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { E2E_SHOTS_DIR } from '../lib/experience/run-record.mjs';
 import { openRunTerminal } from '../lib/run-terminal-check.mjs';
+import { checkSetupName, closeSettings, openSettingsLaneRow } from '../lib/setup-names-check.mjs';
 import { assertServerHealthy, launchAccount, waitFor } from '../lib/sharing/sharing-accounts.mjs';
 import { answerTrustPrompt, findTrustPrompt, isTrustPromptClosed } from '../lib/trust-prompt.mjs';
 
@@ -83,11 +95,24 @@ fs.writeFileSync(require('node:path').join(process.argv[2], 'worker.pid'), Strin
 setInterval(() => console.log('worker tick'), 1000);
 `;
 
+/** Setup that runs until `setup-exit` appears in the marks folder, then exits with the code in it. */
+const HELD_SETUP_SCRIPT = `const fs = require('node:fs');
+const exitFile = require('node:path').join(__dirname, 'setup-exit');
+console.log('setup waits');
+setInterval(() => {
+  if (!fs.existsSync(exitFile)) return;
+  const code = Number(fs.readFileSync(exitFile, 'utf8'));
+  fs.rmSync(exitFile);
+  process.exit(code);
+}, 200);
+`;
+
 /** origin (bare) with main = [readme, scripts, .chord.json]; the repo is a clone of it. */
 function createScratchRepo() {
   const root = mkdtempSync(join(tmpdir(), 'chord-run-and-test-'));
   const marks = join(root, 'marks');
   mkdirSync(marks);
+  writeFileSync(join(marks, 'setup.cjs'), HELD_SETUP_SCRIPT);
   const marksArg = marks.replace(/\\/g, '/');
   const origin = join(root, 'origin.git');
   const author = join(root, 'author');
@@ -317,6 +342,49 @@ async function checkRepoPage(page, alias) {
     /web/.test(text) && /worker/.test(text) && /Test/.test(text) && /Run mode/.test(text),
     'named scripts, Test and Run mode visible'
   );
+  await closeSettings(page);
+}
+
+/** The lane's setup through its states, named the same in the Run tab and in Settings. */
+async function checkSetupNames(account, page, { alias, repoId, workItem, laneId, scratch }) {
+  const waitForSetup = (status) =>
+    waitForRuns(account, laneId, (v) => v.setupStatus === status, `setup to be ${status}`);
+  const checkName = (name, label) =>
+    checkSetupName(page, {
+      alias,
+      workItemName: workItem.name,
+      name,
+      shot: (screen) => shot(`setup-${label}-${screen}`),
+      verdict,
+    });
+  // Written whole before it has its name, so the script never reads half of it.
+  const endSetup = (code) => {
+    writeFileSync(join(scratch.marks, 'setup-exit.tmp'), String(code));
+    renameSync(join(scratch.marks, 'setup-exit.tmp'), join(scratch.marks, 'setup-exit'));
+  };
+  const runFromSettings = async () => {
+    const row = await openSettingsLaneRow(page, { alias, workItemName: workItem.name });
+    await row.getByRole('button', { name: 'Run setup' }).click();
+    await waitForSetup('running');
+    await closeSettings(page);
+  };
+
+  await checkName('Done', 'done');
+  const script = join(scratch.marks, 'setup.cjs').replace(/\\/g, '/');
+  await account.call('repoSettings.updateJustMe', {
+    repoId,
+    patch: { scripts: { setup: `node "${script}"` } },
+  });
+  await runFromSettings();
+  await checkName('Running…', 'running');
+  endSetup(1);
+  await waitForSetup('failed');
+  await checkName('Failed', 'failed');
+  await runFromSettings();
+  endSetup(0);
+  await waitForSetup('ok');
+  await checkName('Done', 'done-again');
+  await account.call('repoSettings.updateJustMe', { repoId, patch: { scripts: { setup: null } } });
 }
 
 async function checkDelete(account, page, app, workItem, laneId, scratch) {
@@ -407,6 +475,7 @@ async function main() {
     await checkStartAndStop(account, page, app, laneId, view.ports, scratch);
     await checkTests(account, page, laneId, repo.id);
     await checkRepoPage(page, alias);
+    await checkSetupNames(account, page, { alias, repoId: repo.id, workItem, laneId, scratch });
     await checkDelete(account, page, app, workItem, laneId, scratch);
     deleted = true;
   } catch (error) {
