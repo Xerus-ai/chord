@@ -81,7 +81,7 @@ export interface LaneRunView {
   runMode: RunMode | null;
   configError: string | null;
   setupStatus: LaneSetupStatus | null;
-  /** Tells a setup nobody ran in an adopted checkout from one the user declined. */
+  /** A `skipped` setup is named by it: only a lane Chord made was surely declined. */
   checkoutOrigin: CheckoutOrigin;
   /** The lane's port block: CHORD_PORT is `base`. */
   ports: { base: number; size: number };

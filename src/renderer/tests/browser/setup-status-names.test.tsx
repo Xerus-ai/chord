@@ -179,6 +179,7 @@ const CASES: (SetupState & { name: string })[] = [
   // Nobody was asked about an adopted checkout's setup, so neither screen may say they declined.
   { setupStatus: 'skipped', checkoutOrigin: 'adopted', name: 'Adopted — setup not run' },
   { setupStatus: 'ok', checkoutOrigin: 'adopted', name: 'Done' },
+  { setupStatus: 'failed', checkoutOrigin: 'adopted', name: 'Failed' },
 ];
 
 it.each(CASES)(
@@ -192,3 +193,31 @@ it.each(CASES)(
     });
   }
 );
+
+/**
+ * The row is 344px wide in the smallest window (700px, `main/app/window.ts`). The longest name of a
+ * state, on one line with the lane's own, left the lane 0px: the row no longer said which lane its
+ * Run setup button acts on.
+ */
+it('keeps the lane’s name readable with the longest setup name in the smallest window', async () => {
+  lane = { setupStatus: 'skipped', checkoutOrigin: 'chord' };
+  const screen = mount(
+    <div style={{ width: 344 }}>
+      <RunSettings />
+    </div>,
+    new QueryClient()
+  );
+  const findText = (text: string) =>
+    [...screen.querySelectorAll('li *')].find(
+      (element) => element.children.length === 0 && element.textContent === text
+    );
+  await vi.waitFor(() => expect(findText(LANE_NAME)?.textContent).toBe(LANE_NAME));
+
+  const row = screen.querySelector('li')!.getBoundingClientRect();
+  for (const text of [LANE_NAME, NAME_BY_STATUS.skipped]) {
+    const shown = findText(text)!;
+    expect(shown.clientWidth).toBeGreaterThan(0);
+    expect(shown.scrollWidth).toBeLessThanOrEqual(shown.clientWidth);
+    expect(shown.getBoundingClientRect().right).toBeLessThanOrEqual(row.right);
+  }
+});

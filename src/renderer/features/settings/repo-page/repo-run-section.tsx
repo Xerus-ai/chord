@@ -223,10 +223,11 @@ function RunSetupNow({ repo }: { repo: Repo }) {
                   <div className="truncate font-mono text-tiny tracking-tiny text-text-passive">
                     {lane.branchName ?? lane.path}
                   </div>
+                  {/* On its own line: beside the name, a long one left the name no room. */}
+                  <div className="text-tiny tracking-tiny text-text-passive">
+                    {describeSetupStatus(lane)}
+                  </div>
                 </div>
-                <span className="shrink-0 text-tiny tracking-tiny text-text-passive">
-                  {describeSetupStatus(lane)}
-                </span>
                 {lane.setupStatus && (
                   <Button
                     variant="ghost"

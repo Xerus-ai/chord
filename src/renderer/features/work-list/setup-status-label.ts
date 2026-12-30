@@ -4,8 +4,8 @@ import type { CheckoutOrigin } from '@shared/worktree-sources';
 /**
  * What every screen that lists a lane's setup calls its state (the Run tab,
  * Repo › Run & test). `untracked`: the lane is from before setup was recorded.
- * `adopted`: setup of a checkout the user adopted, which Chord never runs on
- * its own — the row says `skipped`, but nobody chose Don't run.
+ * `adopted`: a `skipped` setup of a checkout the user adopted. Chord never runs
+ * one on its own, so the name does not say the user chose Don't run.
  */
 const SETUP_STATUS_LABEL: Record<LaneSetupStatus | 'untracked' | 'adopted', string> = {
   pending: 'Waiting to start',
