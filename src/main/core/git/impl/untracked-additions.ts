@@ -6,7 +6,6 @@ import { MAX_DIFF_CONTENT_BYTES } from './git-utils';
 
 /** Another host reads through a link, so a link to a folder arrives as a folder. Git keeps it as one line. */
 const LINK_LINES = 1;
-const GONE_CODES: unknown[] = ['ENOENT', FileSystemErrorCodes.NOT_FOUND];
 
 async function readRemoteAdditions(fs: FileSystemProvider, filePath: string): Promise<number> {
   const { content, truncated } = await fs.read(filePath, MAX_DIFF_CONTENT_BYTES);
@@ -20,7 +19,8 @@ async function readRemoteAdditions(fs: FileSystemProvider, filePath: string): Pr
 /**
  * The lines a new file adds, counted by the rule the Changes tab and the
  * sidebar use. A file deleted since git listed it adds none. Throws when the
- * lines could not be counted, which is not the same as none.
+ * lines could not be counted, which is not the same as none: on another host
+ * a missing file may also be a link with no target, so it is not known.
  */
 export async function readUntrackedAdditions(
   ctx: IExecutionContext,
@@ -34,7 +34,7 @@ export async function readUntrackedAdditions(
     return await readRemoteAdditions(fs, filePath);
   } catch (error) {
     const { code } = error as { code?: unknown };
-    if (GONE_CODES.includes(code)) return 0;
+    if (code === 'ENOENT') return 0;
     if (code === FileSystemErrorCodes.IS_DIRECTORY) return LINK_LINES;
     throw error;
   }

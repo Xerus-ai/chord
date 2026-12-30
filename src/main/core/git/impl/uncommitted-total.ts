@@ -56,8 +56,9 @@ async function readLastCommit(ctx: IExecutionContext): Promise<string | null> {
  * the measure of a teammate's snapshot (`git-state-snapshot.ts`). A file both
  * staged and edited again may have changed the same line twice, and its two
  * counts do not say so: only git can compare HEAD with the disk
- * (devstation-eu3h.1). Without such a file the lists add up to the same
- * number, and this polled read starts no further process. Null: unreadable.
+ * (devstation-eu3h.1). Without such a file the lists add up, and this polled
+ * read starts no further process; a file removed from the index but kept on
+ * disk still counts as deleted and added. Null: unreadable.
  */
 export async function readUncommittedTotal(
   ctx: IExecutionContext,
