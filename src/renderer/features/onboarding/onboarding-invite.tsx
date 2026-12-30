@@ -7,8 +7,8 @@ import { useAccountSession } from '@renderer/lib/hooks/useAccount';
 import { Button } from '@renderer/lib/ui/button';
 import { Input } from '@renderer/lib/ui/input';
 import {
-  FooterAction,
   OnboardingSection,
+  RetryAction,
   RowTile,
   SectionFooter,
   SectionRow,
@@ -70,7 +70,7 @@ export function OnboardingInviteSection({ index, isNext, step }: OnboardingStepP
         error ? (
           <SectionFooter tone="error">
             {error}
-            {!sendError && <FooterAction onClick={step.retry}>Retry</FooterAction>}
+            {!sendError && <RetryAction step={step} />}
           </SectionFooter>
         ) : !orgId ? (
           <SectionFooter>

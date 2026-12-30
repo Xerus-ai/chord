@@ -15,26 +15,30 @@ export interface AgentDetection {
   /** The agents whose config folder is here; null until they are read. */
   harnessIds: ReadonlySet<string> | null;
   failed: boolean;
-  retry: () => void;
+  retry: () => Promise<unknown>;
 }
+
+/** The agents whose config folder is on this machine; Settings reads the same entry. */
+export const detectedAgentsQuery = {
+  queryKey: ['skills', 'detectedAgents'] as const,
+  queryFn: async () => {
+    const result = await rpc.skills.getDetectedAgents();
+    if (result.success && result.data) return result.data;
+    throw new Error(result.error ?? 'Failed to detect installed agent harnesses');
+  },
+  // A local read: one that failed fails again at once, and it needs no network.
+  retry: false,
+  networkMode: 'always' as const,
+};
 
 /** Which coding agents this machine has, by their command and by their config folder. */
 export function useAgentDetection(): AgentDetection {
   const { data: dependencies, error: dependenciesError } = useResourceData(dependenciesStore.local);
   const {
     data: harnessAgents,
-    isError: harnessFailed,
+    errorUpdateCount: harnessFailures,
     refetch: refetchHarness,
-  } = useQuery({
-    queryKey: ['skills', 'detectedAgents'],
-    queryFn: async () => {
-      const result = await rpc.skills.getDetectedAgents();
-      if (result.success && result.data) return result.data;
-      throw new Error(result.error ?? 'Failed to detect installed agent harnesses');
-    },
-    // A local read that failed fails again at once.
-    retry: false,
-  });
+  } = useQuery(detectedAgentsQuery);
 
   const harnessIds = useMemo(
     () =>
@@ -54,10 +58,7 @@ export function useAgentDetection(): AgentDetection {
     detected,
     dependencies,
     harnessIds: harnessIds ?? null,
-    failed: harnessFailed || dependenciesError !== undefined,
-    retry: () => {
-      void refetchHarness();
-      void dependenciesStore.refreshAgents();
-    },
+    failed: harnessFailures > 0 || dependenciesError !== undefined,
+    retry: () => Promise.all([refetchHarness(), dependenciesStore.refreshAgents()]),
   };
 }

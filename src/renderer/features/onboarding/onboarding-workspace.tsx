@@ -10,6 +10,7 @@ import { canSaveWorkspaceName } from '@renderer/lib/workspace-name';
 import {
   FooterAction,
   OnboardingSection,
+  RetryAction,
   RowSkeleton,
   RowStatus,
   RowTile,
@@ -105,11 +106,11 @@ export function OnboardingWorkspaceSection({ index, isNext, step }: OnboardingSt
             {!isRead
               ? step.note
               : "This workspace hasn't finished setting up. You can rename it any time from Settings › Team."}
-            <FooterAction onClick={() => step.retry()}>Retry</FooterAction>
+            <RetryAction step={step} />
           </SectionFooter>
         }
       >
-        <SectionRow label="Workspace name" detail="Couldn't load your workspace." />
+        <SectionRow label="Workspace name" detail="Not available right now." />
       </OnboardingSection>
     );
   }

@@ -107,6 +107,14 @@ describe('isAgentReady', () => {
   it('is false when no agent is chosen', () => {
     expect(isAgentReady(null, {}, none)).toBe(false);
   });
+
+  it('leaves the step unknown, not open, when no agent was found and a check failed', () => {
+    const state = (...checks: [Parameters<typeof isAgentReady>[1], Set<string> | null]) =>
+      readStepState({ done: isAgentReady(null, ...checks), failed: true });
+    expect(state({}, null)).toBe('unknown');
+    expect(state(null, none)).toBe('unknown');
+    expect(state({}, none)).toBe('open');
+  });
 });
 
 describe('isTeamStarted', () => {

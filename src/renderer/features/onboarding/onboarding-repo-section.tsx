@@ -5,8 +5,8 @@ import { useRepos } from '@renderer/lib/hooks/use-repos';
 import { rpc } from '@renderer/lib/ipc';
 import { Button } from '@renderer/lib/ui/button';
 import {
-  FooterAction,
   OnboardingSection,
+  RetryAction,
   RowTile,
   SectionFooter,
   SectionRow,
@@ -78,7 +78,7 @@ export function OnboardingRepoSection({ index, isNext, step }: OnboardingStepPro
         error && (
           <SectionFooter tone="error">
             {error}
-            {!addError && <FooterAction onClick={step.retry}>Retry</FooterAction>}
+            {!addError && <RetryAction step={step} />}
           </SectionFooter>
         )
       }

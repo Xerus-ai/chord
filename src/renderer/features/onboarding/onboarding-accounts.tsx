@@ -11,8 +11,8 @@ import { useShowModal } from '@renderer/lib/modal/modal-provider';
 import { Button } from '@renderer/lib/ui/button';
 import { SvgIcon } from './onboarding-cards';
 import {
-  FooterAction,
   OnboardingSection,
+  RetryAction,
   RowStatus,
   RowTag,
   RowTile,
@@ -104,14 +104,7 @@ export function OnboardingAccountsSection({ index, isNext, step }: OnboardingSte
         githubError && (
           <SectionFooter tone="error">
             {githubError}
-            <FooterAction
-              onClick={() => {
-                setConnectError(null);
-                step.retry();
-              }}
-            >
-              Retry
-            </FooterAction>
+            <RetryAction step={step} onClick={() => setConnectError(null)} />
           </SectionFooter>
         )
       }

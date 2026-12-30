@@ -9,10 +9,13 @@ export function useWorkspaceMembership() {
   // Undefined until the session is read; null for an account with no workspace.
   const orgId = session === undefined ? undefined : (user?.orgId ?? null);
 
+  // The server refuses all of this until an expired session signs in again.
+  const needsSignIn = session?.authState === 'reauth_required';
+
   const query = useQuery({
     queryKey: ['organizations', 'memberships'],
     queryFn: () => cloudTeamApi.getOrgs(),
-    enabled: !!orgId,
+    enabled: !!orgId && !needsSignIn,
     staleTime: 30_000,
   });
 
@@ -21,7 +24,8 @@ export function useWorkspaceMembership() {
     email: user?.email ?? null,
     membership: query.data?.find((m) => m.org_id === orgId) ?? null,
     isRead: query.data !== undefined,
-    isError: query.isError,
+    hasFailed: query.errorUpdateCount > 0,
+    needsSignIn,
     refetch: query.refetch,
   };
 }

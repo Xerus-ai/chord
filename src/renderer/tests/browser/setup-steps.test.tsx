@@ -316,6 +316,27 @@ describe('setup steps on onboarding and the dashboard', () => {
     expect(navigations).toEqual([['settings', { tab: 'clis-models', card: 'default-agent' }]]);
   });
 
+  it('says in onboarding that the agents could not be checked, not that there are none', async () => {
+    machine.claudeInstalled = false;
+    const detected = ANSWERS['skills.getDetectedAgents'];
+    ANSWERS['skills.getDetectedAgents'] = () => ({ success: false, error: 'EACCES' });
+    try {
+      await dependenciesStore.refreshAgents();
+      openOnboarding();
+      const agent = page.getByRole('region', { name: 'Set up your default agent' });
+      await expect
+        .element(agent.getByText("Couldn't check which agents are installed."))
+        .toBeVisible();
+      expect(agent.getByText('No coding agents found').elements()).toHaveLength(0);
+
+      ANSWERS['skills.getDetectedAgents'] = detected;
+      await agent.getByRole('button', { name: 'Retry' }).click();
+      await expect.element(agent.getByText('No coding agents found')).toBeVisible();
+    } finally {
+      ANSWERS['skills.getDetectedAgents'] = detected;
+    }
+  });
+
   it('says a check failed instead of asking for the step, and recovers on Retry', async () => {
     machine.githubReachable = false;
     openDashboard();

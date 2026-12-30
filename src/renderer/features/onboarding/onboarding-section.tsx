@@ -178,6 +178,21 @@ export function FooterAction({ onClick, children }: { onClick: () => void; child
   );
 }
 
+/** Runs a failed check again, where that could help. */
+export function RetryAction({ step, onClick }: { step: SetupStep; onClick?: () => void }) {
+  if (!step.retry) return null;
+  return (
+    <FooterAction
+      onClick={() => {
+        onClick?.();
+        void step.retry?.();
+      }}
+    >
+      Retry
+    </FooterAction>
+  );
+}
+
 /** A card row: optional leading tile, label and detail on the left, control on the right. */
 export function SectionRow({
   leading,

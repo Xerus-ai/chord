@@ -32,8 +32,8 @@ export interface SetupStep {
   state: SetupStepState;
   /** Why the step is open, or what could not be checked. */
   note?: string;
-  /** Runs the step's check again. */
-  retry: () => void;
+  /** Runs the step's check again; absent when only signing in again would help. */
+  retry?: () => unknown;
 }
 
 /** An answer outlives a later failed check: a network blip is not a lost connection. */
@@ -62,6 +62,11 @@ export function canRenameWorkspace(role: string): boolean {
   return role === 'owner' || role === 'admin';
 }
 
+/** The server lets only the owner invite, and Settings offers it only to them. */
+export function canInviteToWorkspace(membership: { role: string } | null): boolean {
+  return membership?.role === 'owner';
+}
+
 export function isWorkspaceNamed({
   membership,
   kept,
@@ -86,7 +91,8 @@ export function isAgentReady(
   dependencies: DependencyStatusMap | null,
   harnessIds: ReadonlySet<string> | null
 ): boolean | undefined {
-  if (agentId === null) return false;
+  // No agent was found or picked: an answer only once both checks have looked.
+  if (agentId === null) return dependencies && harnessIds ? false : undefined;
   if (dependencies?.[agentId]?.status === 'available' || harnessIds?.has(agentId)) return true;
   // Nothing on the machine shows whether an undetectable agent is there.
   if (!listDetectableProviders().some((provider) => provider.id === agentId)) return true;
@@ -103,7 +109,7 @@ export function isTeamStarted({
   return memberCount > 1 || inviteStatuses.includes('pending');
 }
 
-/** The steps to put in front of the user: to do, or to check again. */
+/** The steps the user can do something about here: finish, or check again. */
 export function listOpenSteps(steps: SetupStep[]): SetupStep[] {
-  return steps.filter((step) => step.state === 'open' || step.state === 'unknown');
+  return steps.filter((step) => step.state === 'open' || (step.state === 'unknown' && step.retry));
 }

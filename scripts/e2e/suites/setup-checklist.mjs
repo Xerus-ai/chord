@@ -10,7 +10,8 @@
  *   3. Onboarding, opened again, says the repository step is done.
  *   4. The other way round: a repository added in onboarding is not asked for
  *      on the dashboard.
- *   5. The command palette's Open Folder finishes the step too.
+ *   5. The command palette's Open Folder finishes the step too, with a
+ *      repository that was archived: its folder can be added back.
  *   6. Where the workspace still has the name sign-in gave it, "Keep it" in
  *      Settings › Team takes that step off the dashboard. An account whose
  *      workspace was renamed has no such step: the run says so and goes on.
@@ -165,7 +166,7 @@ async function checkPalette({ app, page, rpc }, repo) {
   await page.getByTitle('Dashboard', { exact: true }).click();
   await stepRow(page, REPO_STEP).waitFor({ state: 'detached', timeout: 15_000 });
   await page.screenshot({ path: shot('dashboard-after-open-folder') });
-  verdict('Open Folder in the command palette finishes the step', true, repo);
+  verdict('Open Folder brings an archived repository back and finishes the step', true, repo);
 }
 
 async function checkKeepName({ page }) {
@@ -186,7 +187,7 @@ async function checkKeepName({ page }) {
 }
 
 async function main() {
-  const repos = ['dashboard', 'onboarding', 'palette'].map((from) =>
+  const repos = ['dashboard', 'onboarding'].map((from) =>
     createScratchRepo(`setup-${from}`, { 'README.md': `# added from ${from}\n` })
   );
   const instance = await launchSeededApp({
@@ -200,7 +201,7 @@ async function main() {
     await checkSkipped(instance);
     await checkDoneOnDashboard(instance, repos[0]);
     await checkDoneInOnboarding(instance, repos[1]);
-    await checkPalette(instance, repos[2]);
+    await checkPalette(instance, repos[0]);
     await checkKeepName(instance);
   } catch (error) {
     await page.screenshot({ path: shot('failure') });

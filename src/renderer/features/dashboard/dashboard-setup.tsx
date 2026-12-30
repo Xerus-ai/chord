@@ -15,19 +15,19 @@ import { SetupChecklist } from './setup-checklist';
 export function DashboardSetup({ onStartSession }: { onStartSession: () => void }) {
   const { navigate } = useNavigate();
   const { handleGithubConnect } = useGithubContext();
-  const { items, isRead, error, refetchWorkItems } = useWorkItems();
+  const { items, isRead, hasFailed, refetchWorkItems } = useWorkItems();
   const setupSteps = useSetupSteps();
 
   const sessionState = readStepState({
     done: isRead ? items.length > 0 : undefined,
-    failed: error !== null,
+    failed: hasFailed,
   });
   const sessionStep: SetupStep = {
     id: 'session',
     title: SETUP_STEP_TITLES.session,
     state: sessionState,
     note: sessionState === 'unknown' ? "Couldn't load your work items." : undefined,
-    retry: () => void refetchWorkItems(),
+    retry: refetchWorkItems,
   };
 
   const actions: Record<SetupStepId, () => void> = {

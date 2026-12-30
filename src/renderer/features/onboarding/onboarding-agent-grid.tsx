@@ -12,8 +12,8 @@ import { RadioGroup, RadioGroupItem } from '@renderer/lib/ui/radio-group';
 import { agentConfig } from '@renderer/utils/agentConfig';
 import { cn } from '@renderer/utils/utils';
 import {
-  FooterAction,
   OnboardingSection,
+  RetryAction,
   RowSkeleton,
   RowTag,
   SectionFooter,
@@ -34,8 +34,9 @@ function ProviderLogo({ id, className }: { id: AgentProviderId; className: strin
   );
 }
 
-function describeScan(scanning: boolean, found: number): string {
+function describeScan(scanning: boolean, checkFailed: boolean, found: number): string {
   if (scanning) return 'Looking for coding agents on this machine…';
+  if (found === 0 && checkFailed) return 'New work items start with the one you pick.';
   if (found === 0) return 'No coding agents found on this machine.';
   return `Found ${found} on this machine. New work items start with the one you pick.`;
 }
@@ -85,7 +86,7 @@ export function OnboardingAgentSection({
     step.state === 'unknown' ? (
       <SectionFooter tone="error">
         {step.note}
-        <FooterAction onClick={step.retry}>Retry</FooterAction>
+        <RetryAction step={step} />
       </SectionFooter>
     ) : pendingInstall ? (
       <SectionFooter>
@@ -104,7 +105,7 @@ export function OnboardingAgentSection({
       isNext={isNext}
       title={step.title}
       meta={{ kind: 'label', label: 'Auto-detected' }}
-      description={describeScan(scanning, onMachine.length)}
+      description={describeScan(scanning, step.state === 'unknown', onMachine.length)}
       state={scanning ? 'pending' : SECTION_STATES[step.state]}
       answer={
         selectedAgent && (
