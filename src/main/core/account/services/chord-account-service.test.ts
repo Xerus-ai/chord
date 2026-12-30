@@ -148,6 +148,7 @@ describe('ChordAccountService', () => {
     it('a second sign-in ends the first, and cancel then ends the second', async () => {
       mockSignInWithWorkOS.mockImplementation(waitForAbort);
       const first = settled(service.signIn());
+      await vi.waitFor(() => expect(mockSignInWithWorkOS).toHaveBeenCalledTimes(1));
       const second = settled(service.signIn());
       expect(await first).toBe('SignInCancelled');
       // the first one's ending must not leave the second without an owner
@@ -189,6 +190,7 @@ describe('ChordAccountService', () => {
     it('signing out ends a sign-in that is waiting for the browser', async () => {
       mockSignInWithWorkOS.mockImplementation(waitForAbort);
       const waiting = settled(service.signIn());
+      await vi.waitFor(() => expect(mockSignInWithWorkOS).toHaveBeenCalledTimes(1));
       await service.signOut();
       expect(await waiting).toBe('SignInCancelled');
     });

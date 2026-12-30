@@ -18,6 +18,8 @@ type Answer =
 
 let answerSignIn: ((answer: Answer) => void) | null = null;
 let failSignIn: ((error: Error) => void) | null = null;
+/** Main's answer to a cancel that arrives after the sign-in is past the browser: it goes on. */
+let pastTheBrowser = false;
 const cancelled: Answer = { success: false, cancelled: true, error: 'Sign-in was cancelled.' };
 
 Object.assign(window, {
@@ -34,7 +36,8 @@ Object.assign(window, {
           answerSignIn = resolve;
           failSignIn = reject;
         });
-      if (channel === 'account.cancelSignIn') return answerSignIn?.(cancelled);
+      if (channel === 'account.cancelSignIn')
+        return pastTheBrowser ? undefined : answerSignIn?.(cancelled);
       throw new Error(`the screen asked the main process for ${channel}`);
     },
     eventOn: () => () => {},
@@ -51,6 +54,7 @@ const onAuthenticated = vi.fn();
 beforeEach(() => {
   answerSignIn = null;
   failSignIn = null;
+  pastTheBrowser = false;
   onAuthenticated.mockClear();
 });
 
@@ -76,10 +80,12 @@ const alertText = (view: HTMLElement) =>
 describe('waiting for the browser', () => {
   it('says to finish in the browser, with Cancel under the keyboard', async () => {
     const view = await waitingScreen();
-    await vi.waitFor(() =>
-      expect(view.querySelector('[role="status"]')?.textContent).toMatch(/finish.*browser/i)
-    );
-    expect(document.activeElement).toBe(button(view, /^Cancel$/));
+    await vi.waitFor(() => expect(document.activeElement).toBe(button(view, /^Cancel$/)));
+    // read out with the focused control, so it is heard however busy the screen reader is
+    await expect
+      .element(page.getByRole('button', { name: 'Cancel', exact: true }))
+      .toHaveAccessibleDescription(/finish.*browser/i);
+    expect(view.textContent).toMatch(/finish.*browser/i);
   });
 
   it('Cancel brings back a pressable, focused Sign in and shows no error', async () => {
@@ -92,10 +98,13 @@ describe('waiting for the browser', () => {
     expect(view.textContent).not.toMatch(/cancelled|finish.*browser/i);
   });
 
-  // Enter held on Sign in repeats into Cancel once the focus has moved there.
-  it('a held Enter does not press Cancel', async () => {
+  // Enter held on one of the two repeats into the other once the focus has moved there.
+  it.each(['Cancel', 'Sign in'])('a held Enter does not press %s', async (name) => {
     const view = await waitingScreen();
-    await vi.waitFor(() => expect(document.activeElement).toBe(button(view, /^Cancel$/)));
+    if (name === 'Sign in') answerSignIn!(cancelled);
+    await vi.waitFor(() =>
+      expect(document.activeElement).toBe(button(view, new RegExp(`^${name}$`)))
+    );
     const press = (repeat: boolean) =>
       document.activeElement!.dispatchEvent(
         new KeyboardEvent('keydown', { key: 'Enter', repeat, bubbles: true, cancelable: true })
@@ -115,6 +124,8 @@ describe('waiting for the browser', () => {
 
   it('a sign-in that landed before Cancel reached it still signs the person in', async () => {
     await waitingScreen();
+    pastTheBrowser = true;
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     answerSignIn!({ success: true, user: { username: 'ada' } });
     await vi.waitFor(() => expect(onAuthenticated).toHaveBeenCalledTimes(1));
   });

@@ -139,7 +139,7 @@ async function main() {
   await withSignInScreen('chord-sign-in-wait', {}, async ({ app, page, server }) => {
     await page.screenshot({ path: shot('signed-out') });
     await signIn(page).click();
-    const line = page.getByRole('status').filter({ hasText: /finish.*browser/i });
+    const line = page.getByText(/finish.*browser/i);
     await line.waitFor({ timeout: 5_000 });
     await page.screenshot({ path: shot('waiting') });
     const opened = await app.evaluate(() => globalThis.openedUrls);

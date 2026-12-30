@@ -14,7 +14,9 @@ vi.mock('electron', () => ({ app: {} }));
 
 const { ACCOUNT_CONFIG } = await import('../config');
 const { POLL_LIMITS, pollForAuthCode } = await import('./auth-code-poll');
-const { AuthServerUnreachable, SignInCancelled } = await import('./sign-in-errors');
+const { AuthServerUnreachable, describeSignInFailure, SignInCancelled } = await import(
+  './sign-in-errors'
+);
 
 const LIMITS = {
   intervalMs: POLL_LIMITS.intervalMs / 10,
@@ -84,7 +86,12 @@ describe('gives up on a server that does not answer', () => {
 
   it('that answers every request with 503', async () => {
     await answering(FAILS);
-    expect(await orStillWaiting(poll(), 3_000)).toBeInstanceOf(AuthServerUnreachable);
+    const error = await orStillWaiting(poll(), 3_000);
+    expect(error).toBeInstanceOf(AuthServerUnreachable);
+    // the log is where to tell a broken server from a missing network
+    expect(
+      describeSignInFailure(error as InstanceType<typeof AuthServerUnreachable>)
+    ).toMatchObject({ cause: { status: 503 } });
   });
 
   // A hotel or airport network answers every address with its own page.
@@ -115,6 +122,19 @@ describe('keeps waiting', () => {
     expect(await orStillWaiting(outcome, 1_000)).toBe('still waiting');
     expect(count()).toBeGreaterThan(3);
   });
+});
+
+// The lid closed on a request: it fails on waking, and two more while the network comes back.
+it('a sleep inside a request is not failing time', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  let requests = 0;
+  ACCOUNT_CONFIG.authServer.baseUrl = await listen((_req, res) => {
+    requests += 1;
+    if (requests === 1) vi.setSystemTime(Date.now() + 60_000);
+    res.statusCode = requests <= 3 ? 503 : 200;
+    res.end('{"code":"code-1"}');
+  });
+  expect(await orStillWaiting(poll(), 3_000)).toBe('code-1');
 });
 
 it('ends with the code once the browser brought it', async () => {

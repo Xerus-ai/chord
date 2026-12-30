@@ -6,7 +6,7 @@ import { events } from '@main/lib/events';
 import { log } from '@main/lib/logger';
 import { ACCOUNT_CONFIG } from '../config';
 import { accountCredentialStore } from './credential-store';
-import { SignInCancelled } from './sign-in-errors';
+import { SignInAttempt } from './sign-in-attempt';
 import { refreshWorkOSToken, signInWithWorkOS, type WorkOSTokens } from './workos-auth-service';
 
 export interface AccountUser {
@@ -55,14 +55,18 @@ function tokenExpiresWithin(token: string, marginSeconds: number): boolean {
   }
 }
 
+function toAccountUser(profile: CachedProfile): AccountUser {
+  const { userId, username, avatarUrl, email, orgId } = profile;
+  return { userId, username, avatarUrl, email, orgId };
+}
+
 export class ChordAccountService {
   private cachedProfile: CachedProfile | null = null;
   private sessionToken: string | null = null;
   private refreshToken: string | null = null;
   private refreshPromise: Promise<void> | null = null;
   private initialLoadPromise: Promise<void> | null = null;
-  /** The latest sign-in, waiting or landing. Main has one at a time, whoever asked for it. */
-  private signInAttempt: { controller: AbortController; done: Promise<SignInResult> } | null = null;
+  private readonly signInAttempt = new SignInAttempt((signal) => this.runSignIn(signal));
   // Sticky "cloud calls cannot succeed until the user signs in again" flag —
   // the one fact getAccessToken used to know but only whisper into the log.
   private reauthRequired = false;
@@ -115,16 +119,7 @@ export class ChordAccountService {
     const hasAccount = this.cachedProfile?.hasAccount === true;
     const isSignedIn = hasAccount && this.sessionToken !== null;
     return {
-      user:
-        isSignedIn && this.cachedProfile
-          ? {
-              userId: this.cachedProfile.userId,
-              username: this.cachedProfile.username,
-              avatarUrl: this.cachedProfile.avatarUrl,
-              email: this.cachedProfile.email,
-              orgId: this.cachedProfile.orgId,
-            }
-          : null,
+      user: isSignedIn && this.cachedProfile ? toAccountUser(this.cachedProfile) : null,
       isSignedIn,
       hasAccount,
       authState: this.getAuthState(),
@@ -171,28 +166,13 @@ export class ChordAccountService {
     return this.sessionToken;
   }
 
-  /** Starts a sign-in in place of one still waiting for the browser, which ends as cancelled. */
   signIn(): Promise<SignInResult> {
-    const previousEnded = this.endSignIn();
-    const controller = new AbortController();
-    const done = previousEnded.then(() => {
-      controller.signal.throwIfAborted();
-      return this.runSignIn(controller.signal);
-    });
-    this.signInAttempt = { controller, done };
-    return done;
+    return this.signInAttempt.start();
   }
 
   /** Ends a sign-in that is waiting for the browser. One that is already landing goes on. */
   cancelSignIn(): void {
-    this.signInAttempt?.controller.abort(new SignInCancelled());
-  }
-
-  /** Cancels the sign-in and waits until it has stopped writing, if it was already landing. */
-  private async endSignIn(): Promise<void> {
-    const attempt = this.signInAttempt;
-    this.cancelSignIn();
-    await Promise.allSettled([attempt?.done]);
+    this.signInAttempt.cancel();
   }
 
   private async runSignIn(signal: AbortSignal): Promise<SignInResult> {
@@ -225,18 +205,10 @@ export class ChordAccountService {
 
     await this.syncProfileToCloud(profile);
 
-    const user: AccountUser = {
-      userId: profile.userId,
-      username: profile.username,
-      avatarUrl: profile.avatarUrl,
-      email: profile.email,
-      orgId: profile.orgId,
-    };
-
     this.reauthRequired = false;
     this.emitAuthStateIfChanged();
 
-    return { user };
+    return { user: toAccountUser(profile) };
   }
 
   /**
@@ -303,17 +275,8 @@ export class ChordAccountService {
   }
 
   async signOut(): Promise<void> {
-    await this.endSignIn();
-    this.sessionToken = null;
-    this.refreshToken = null;
-    this.reauthRequired = false;
-    await accountCredentialStore.clear();
-    await accountKV.set('refreshToken', '');
-    if (this.cachedProfile) {
-      this.cachedProfile.hasAccount = false;
-      await accountKV.set('profile', this.cachedProfile);
-    }
-    this.emitAuthStateIfChanged();
+    await this.signInAttempt.end();
+    await this.clearSession();
   }
 
   async checkServerHealth(): Promise<boolean> {

@@ -25,7 +25,11 @@ async function askForAuthCode(
   });
   // The limit is per address, which an office shares: the server is up, and the next turn may pass.
   if (res.status === 429) return null;
-  if (!res.ok) throw new Error(`the sign-in server answered ${res.status}`);
+  if (!res.ok) {
+    throw Object.assign(new Error(`the sign-in server answered ${res.status}`), {
+      status: res.status,
+    });
+  }
   const { code } = (await res.json()) as { code: string | null };
   return code;
 }
@@ -53,12 +57,16 @@ export async function pollForAuthCode(
       failures = 0;
     } catch (error) {
       signal.throwIfAborted();
-      if (failures === 0 || askedAt - lastFailureAt > limits.sleptAfterMs) {
+      const failedAt = Date.now();
+      // Time asleep is not failing time, whether the machine slept in this request or before it.
+      const sleptInRequest = failedAt - askedAt > limits.sleptAfterMs;
+      const sleptBefore = askedAt - lastFailureAt > limits.sleptAfterMs;
+      if (failures === 0 || sleptInRequest || sleptBefore) {
         failures = 0;
-        failingSince = askedAt;
+        failingSince = sleptInRequest ? failedAt : askedAt;
       }
       failures += 1;
-      lastFailureAt = Date.now();
+      lastFailureAt = failedAt;
       if (
         failures >= limits.unreachableAfterFailures &&
         lastFailureAt - failingSince >= limits.unreachableAfterMs

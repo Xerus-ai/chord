@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { Loader2 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { useDesktopCompatibility } from '@renderer/features/update-required/use-desktop-compatibility';
 import { rpc } from '@renderer/lib/ipc';
 import { Button } from '@renderer/lib/ui/button';
@@ -86,6 +86,11 @@ function LegalLink({ label, url }: { label: string; url: string | undefined }) {
   );
 }
 
+/** Sign in and Cancel take the focus from each other, so a held Enter would press both in turn. */
+function ignoreHeldKey(e: KeyboardEvent) {
+  if (e.repeat) e.preventDefault();
+}
+
 export function AuthGate({ onAuthenticated }: { onAuthenticated: () => void }) {
   const phase = useBootPhase();
   const [signingIn, setSigningIn] = useState(false);
@@ -103,6 +108,7 @@ export function AuthGate({ onAuthenticated }: { onAuthenticated: () => void }) {
   const signInRef = useRef<HTMLButtonElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const cancelHadFocus = useRef(false);
+  const waitLineId = useId();
 
   // The control under the keyboard goes away at both ends of the wait: Sign in is disabled, then
   // Cancel is removed. Focus follows, except when the person has moved it elsewhere meanwhile.
@@ -221,6 +227,7 @@ export function AuthGate({ onAuthenticated }: { onAuthenticated: () => void }) {
                 <button
                   ref={signInRef}
                   onClick={handleSignIn}
+                  onKeyDown={ignoreHeldKey}
                   disabled={!ready || signingIn}
                   className={cn(
                     'inline-flex h-11 items-center gap-2 rounded-lg px-6 text-body tracking-body font-semibold',
@@ -248,10 +255,8 @@ export function AuthGate({ onAuthenticated }: { onAuthenticated: () => void }) {
                     ref={cancelRef}
                     variant="ghost"
                     onClick={() => void rpc.account.cancelSignIn()}
-                    // Enter held on Sign in repeats, and the focus is here by then.
-                    onKeyDown={(e) => {
-                      if (e.repeat) e.preventDefault();
-                    }}
+                    onKeyDown={ignoreHeldKey}
+                    aria-describedby={waitLineId}
                   >
                     Cancel
                   </Button>
@@ -268,11 +273,13 @@ export function AuthGate({ onAuthenticated }: { onAuthenticated: () => void }) {
                 </p>
               )}
               {signingIn && (
+                // Read out as Cancel's description when the focus lands there: a live region
+                // would compete with that move and could go unheard.
                 <p
-                  role="status"
+                  id={waitLineId}
                   className="mt-4 max-w-[320px] text-tiny tracking-tiny text-text-muted"
                 >
-                  Finish signing in in your browser, then come back here.
+                  Finish signing in with your browser, then come back here.
                 </p>
               )}
               {serverUnreachable && !error && !signingIn && (

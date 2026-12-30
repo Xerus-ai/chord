@@ -60,7 +60,7 @@ export function handleProtocolUrl(url: string): void {
 
 /**
  * Runs one step of a sign-in. A cancel ends it at once, whatever the step is still doing; any
- * other failure is said as `failure`, unless the step already threw words of its own.
+ * other failure is said as `failure`.
  */
 async function runSignInStep<T>(
   step: () => Promise<T>,
@@ -72,7 +72,6 @@ async function runSignInStep<T>(
     return await withAbort(step(), signal);
   } catch (cause) {
     signal.throwIfAborted();
-    if (cause instanceof SignInError) throw cause;
     throw new SignInError(failure, { cause });
   }
 }
@@ -112,11 +111,8 @@ export async function signInWithWorkOS(
     'Chord could not open your browser to sign in. Try again.'
   );
 
-  const code = await runSignInStep(
-    () => pollForAuthCode(state, signal),
-    signal,
-    'Chord could not hear back from your browser. Try again.'
-  );
+  // It fails in words of its own; anything else it threw is a bug, and is logged whole.
+  const code = await withAbort(pollForAuthCode(state, signal), signal);
 
   const authResponse = await runSignInStep(
     () => workos.userManagement.authenticateWithCode({ clientId, code, codeVerifier }),

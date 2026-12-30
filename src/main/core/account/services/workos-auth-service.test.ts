@@ -9,22 +9,23 @@ import type { TestExternalOpener } from '@main/core/app/_testing/test-external-o
  * a vendor the person had never seen; and nothing could end the wait.
  *
  * Real HTTP on loopback for the sign-in server and for WorkOS (the SDK's one address is sent to
- * the local server). Electron's browser opener and the credential store, which needs the OS
- * keychain, are the only stand-ins.
+ * the local server), and the real credential store on a migrated database. Electron supplies
+ * only the test keychain and the test browser opener.
  */
 vi.mock('electron', async () => {
   const { testExternalOpener } = await import('@main/core/app/_testing/test-external-opener');
-  return { shell: testExternalOpener(), app: {}, clipboard: {} };
+  const { testSafeStorage } = await import('../_testing/test-keychain');
+  return {
+    shell: testExternalOpener(),
+    safeStorage: testSafeStorage(),
+    app: {},
+    clipboard: {},
+  };
 });
-
-const stored: string[] = [];
-vi.mock('./credential-store', () => ({
-  accountCredentialStore: {
-    set: async (token: string) => {
-      stored.push(token);
-    },
-  },
-}));
+vi.mock('@main/db/client', async () => {
+  const { createMigratedTestDb } = await import('@main/db/_testing/migrated-test-db');
+  return { db: createMigratedTestDb() };
+});
 
 let workosUrl = '';
 const realFetch = globalThis.fetch;
@@ -35,6 +36,7 @@ vi.stubGlobal('fetch', (input: string | URL | Request, init?: RequestInit) => {
 
 const { shell } = (await import('electron')) as unknown as { shell: TestExternalOpener };
 const { ACCOUNT_CONFIG } = await import('../config');
+const { accountCredentialStore } = await import('./credential-store');
 const { AuthServerUnreachable, SignInCancelled, SignInTimedOut } = await import('./sign-in-errors');
 const { signInWithWorkOS } = await import('./workos-auth-service');
 
@@ -72,9 +74,9 @@ function startSignIn(signal: AbortSignal): Promise<unknown> {
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-beforeEach(() => {
+beforeEach(async () => {
   shell.reset();
-  stored.length = 0;
+  await accountCredentialStore.clear();
   ACCOUNT_CONFIG.authServer.authTimeoutMs = FIVE_MINUTES;
 });
 
@@ -139,7 +141,7 @@ describe('cancelling', () => {
     expect(await outcome).toBeInstanceOf(SignInCancelled);
     answer();
     await pause(500);
-    expect(stored).toEqual([]);
+    expect(await accountCredentialStore.get()).toBeNull();
   });
 });
 
@@ -170,7 +172,7 @@ describe('what the person is told', () => {
     const error = (await startSignIn(new AbortController().signal)) as Error;
     expect(error.message).toMatch(/sign/i);
     expect(error.message).not.toMatch(/workos|invalid_grant|code-1/i);
-    expect(stored).toEqual([]);
+    expect(await accountCredentialStore.get()).toBeNull();
   });
 
   it('a browser that cannot be opened ends the sign-in, saying so', async () => {
@@ -205,5 +207,5 @@ it('a code from the browser signs the person in and stores the session', async (
   const { user, tokens } = await signInWithWorkOS(new AbortController().signal);
   expect(user).toMatchObject({ userId: 'user_1', name: 'Ada', orgId: 'org_1' });
   expect(tokens.refreshToken).toBe('refresh-token');
-  expect(stored).toEqual(['access-token']);
+  expect(await accountCredentialStore.get()).toBe('access-token');
 });
