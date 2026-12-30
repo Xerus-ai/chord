@@ -19,6 +19,7 @@ import {
   TooManyFilesChangedError,
   type IFileStatus,
 } from './status-parser';
+import { readUncommittedTotal } from './uncommitted-total';
 
 /** A rename is two rows, as in the Changes tab: a row can then be staged or discarded by its own path. */
 async function runStatusZ(ctx: IExecutionContext, parser: StatusParser): Promise<void> {
@@ -104,7 +105,9 @@ async function buildFullGitStatus(
   const totalAdded = staged.reduce((s, c) => s + c.additions, 0);
   const totalDeleted = staged.reduce((s, c) => s + c.deletions, 0);
 
-  return { staged, unstaged, untracked, currentBranch, totalAdded, totalDeleted };
+  const uncommitted = await readUncommittedTotal(ctx, { staged, unstaged, untracked });
+
+  return { staged, unstaged, untracked, currentBranch, totalAdded, totalDeleted, uncommitted };
 }
 
 export async function loadFullStatus(
@@ -151,6 +154,7 @@ export async function loadFullStatus(
       currentBranch: null,
       totalAdded: 0,
       totalDeleted: 0,
+      uncommitted: null,
     };
   }
 }

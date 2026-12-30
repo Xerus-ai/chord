@@ -100,13 +100,21 @@ export async function readGitStateInputs(repoPath: string): Promise<GitStateInpu
   return { branch, porcelain, numstat };
 }
 
-/** XY porcelain codes → wire status. Untracked/added → added; any delete → deleted. */
-function parsePorcelainStatuses(stdout: string): Map<string, CloudGitFileStatus> {
+/**
+ * XY porcelain codes → wire status. Untracked/added → added; any delete → deleted.
+ * A tracked file numstat does not name is on disk as HEAD has it, a staged edit
+ * undone: no change, and not a new file whose every line counts (devstation-eu3h.1).
+ */
+function parsePorcelainStatuses(
+  stdout: string,
+  changedSinceHead: ReadonlyMap<string, unknown>
+): Map<string, CloudGitFileStatus> {
   const statuses = new Map<string, CloudGitFileStatus>();
   for (const entry of stdout.split('\0')) {
     if (entry.length < 4) continue;
     const xy = entry.slice(0, 2);
     const path = entry.slice(3);
+    if (xy !== '??' && !changedSinceHead.has(path)) continue;
     if (xy === '??' || xy.includes('A')) statuses.set(path, 'added');
     else if (xy.includes('D')) statuses.set(path, 'deleted');
     else statuses.set(path, 'modified');
@@ -151,8 +159,9 @@ export async function buildGitStateSnapshot(
   confirmed: ReadonlyMap<string, string> | undefined
 ): Promise<{ body: CloudGitStatePutBody; contentHashes: Map<string, string> }> {
   // A binary file's contents are never shipped.
-  const entries = [...parseNumstat(numstat)].map(([path, counts]) => ({ path, ...counts }));
-  const statuses = parsePorcelainStatuses(porcelain);
+  const changedSinceHead = parseNumstat(numstat);
+  const entries = [...changedSinceHead].map(([path, counts]) => ({ path, ...counts }));
+  const statuses = parsePorcelainStatuses(porcelain, changedSinceHead);
 
   // Untracked files appear in porcelain but NOT in numstat. Add them so the
   // participant's Changes tab mirrors the owner's, counted as numstat would
