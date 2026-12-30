@@ -55,6 +55,7 @@ describe('buildGitStateSnapshot over a conflict with no difference from HEAD', (
     git('config', 'user.name', 'Chord Test');
     git('config', 'commit.gpgsign', 'false');
     git('config', 'core.autocrlf', 'false');
+    git('config', 'merge.conflictStyle', 'merge');
     write('base\n');
     git('add', '-A');
     git('commit', '-q', '-m', 'base');
@@ -98,5 +99,16 @@ describe('buildGitStateSnapshot over a conflict with no difference from HEAD', (
     expect(git('status', '--porcelain')).toBe('DU clash.txt\n');
 
     expect(await captureFiles()).toEqual(listedWithoutLines);
+  });
+
+  it('lists a conflict with its markers on disk once', async () => {
+    conflict(
+      () => write('ours\n'),
+      () => write('theirs\n')
+    );
+
+    expect(await captureFiles()).toEqual([
+      { file: 'clash.txt', status: 'modified', additions: 4, deletions: 0 },
+    ]);
   });
 });

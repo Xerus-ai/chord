@@ -10,8 +10,7 @@ import { QUEUED_TIMEOUT_MS, ranOutOfTime, within } from '../bounded-git';
 import { assertInsideCheckout } from '../checkout-path';
 import { queueIndexOp } from '../git-index-queue';
 import type { NumstatCounts } from '../numstat';
-import { countAddedLines, countFileAddedLines } from '../untracked-line-counts';
-import { mapStatus, MAX_DIFF_CONTENT_BYTES } from './git-utils';
+import { mapStatus } from './git-utils';
 import {
   MAX_STATUS_FILES,
   StatusParser,
@@ -19,6 +18,7 @@ import {
   type IFileStatus,
 } from './status-parser';
 import { readNumstat, readUncommittedTotal } from './uncommitted-total';
+import { readUntrackedAdditions } from './untracked-additions';
 
 /** A rename is two rows, as in the Changes tab: a row can then be staged or discarded by its own path. */
 async function runStatusZ(ctx: IExecutionContext, parser: StatusParser): Promise<void> {
@@ -31,17 +31,6 @@ async function runStatusZ(ctx: IExecutionContext, parser: StatusParser): Promise
     }
   );
   if (parser.tooManyFiles) throw new TooManyFilesChangedError();
-}
-
-/** The lines a new file adds, counted by the rule the Changes tab and the sidebar use. */
-async function readUntrackedAdditions(
-  ctx: IExecutionContext,
-  fs: FileSystemProvider,
-  filePath: string
-): Promise<number> {
-  if (ctx.supportsLocalSpawn) return countFileAddedLines(path.resolve(ctx.root ?? '', filePath));
-  const result = await fs.read(filePath, MAX_DIFF_CONTENT_BYTES);
-  return result.truncated ? 0 : countAddedLines(Buffer.from(result.content));
 }
 
 async function buildFullGitStatus(

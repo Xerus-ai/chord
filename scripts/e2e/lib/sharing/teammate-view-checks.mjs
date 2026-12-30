@@ -212,6 +212,8 @@ export async function runChangesTotalChecks({ author, mate, stamp, cleanup, resu
         'user.email=e2e@chord.test',
         '-c',
         'user.name=Chord e2e',
+        '-c',
+        'merge.conflictStyle=merge',
         '-C',
         item.repoPath,
         ...args,
