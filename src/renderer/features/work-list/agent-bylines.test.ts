@@ -113,4 +113,26 @@ describe('findAgentBylines', () => {
       [3, 'Codex'],
     ]);
   });
+
+  it('does not take turns stored without their agent for a second agent', () => {
+    expect(
+      bylines([turn('t1', 'Chord Agent'), turn('t2', 'Agent'), turn('t3', 'Claude Code')])
+    ).toEqual([]);
+  });
+
+  it('keeps such a turn from reading as the agent before it, where two are known', () => {
+    expect(
+      bylines([
+        turn('t1', 'Claude Code'),
+        turn('t2', 'Chord Agent'),
+        turn('t3', 'Claude Code'),
+        turn('t4', 'Codex'),
+      ])
+    ).toEqual([
+      [0, 'Claude Code'],
+      [1, 'Chord Agent'],
+      [2, 'Claude Code'],
+      [3, 'Codex'],
+    ]);
+  });
 });
