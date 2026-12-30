@@ -201,7 +201,7 @@
   },
   "src/main/core/git/impl/git-status-ops.ts": {
     "chord/no-silent-catch": {
-      "count": 3
+      "count": 1
     }
   },
   "src/main/core/git/repository-service.ts": {

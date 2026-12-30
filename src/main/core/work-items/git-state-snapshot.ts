@@ -11,6 +11,7 @@ import {
   type CloudGitFileStatus,
   type CloudGitStatePutBody,
 } from '@chord/protocol';
+import { mapStatus } from '@main/core/git/impl/git-utils';
 import { parseNumstat } from '@main/core/git/numstat';
 import { countAddedLines, isBinaryContent } from '@main/core/git/untracked-line-counts';
 import { WORKING_TREE_DIFF } from '@main/core/git/working-tree-diff';
@@ -123,6 +124,21 @@ function parsePorcelainStatuses(
 }
 
 /**
+ * The conflicts whose file reads as HEAD has it: nothing to count or show, but
+ * unresolved until added, and listed by the owner's Changes tab.
+ */
+function conflictsWithoutLines(
+  stdout: string,
+  changedSinceHead: ReadonlyMap<string, unknown>
+): string[] {
+  return stdout
+    .split('\0')
+    .filter((entry) => entry.length >= 4 && mapStatus(entry.slice(0, 2)) === 'conflicted')
+    .map((entry) => entry.slice(3))
+    .filter((path) => !changedSinceHead.has(path));
+}
+
+/**
  * Owner-side snapshot capture for the participant Changes tab: a main-process
  * interval running ONLY for shared items (a work-item member, or
  * general_access 'team') — every private local repo's diffs must
@@ -185,7 +201,13 @@ export async function buildGitStateSnapshot(
     bytes: number;
   }
 
-  const candidates: Candidate[] = [];
+  const candidates: Candidate[] = conflictsWithoutLines(porcelain, changedSinceHead).map(
+    (path) => ({
+      meta: { path, status: 'modified', additions: 0, deletions: 0, content_omitted: true },
+      content: null,
+      bytes: 0,
+    })
+  );
   for (const entry of entries) {
     const status = statuses.get(entry.path) ?? 'modified';
     const meta: CloudGitFileMeta = {

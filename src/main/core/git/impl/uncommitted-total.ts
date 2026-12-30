@@ -2,7 +2,7 @@ import type { GitChange, LineTotal } from '@shared/git';
 import type { IExecutionContext } from '@main/core/execution-context/types';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
 import { log } from '@main/lib/logger';
-import { parseNumstat } from '../numstat';
+import { parseNumstat, type NumstatCounts } from '../numstat';
 import { EMPTY_TREE, WORKING_TREE_DIFF } from '../working-tree-diff';
 
 interface ChangeLists {
@@ -20,13 +20,34 @@ function sumLines(changes: Iterable<{ additions: number; deletions: number }>): 
   return total;
 }
 
-async function hasCommit(ctx: IExecutionContext): Promise<boolean> {
+/** The lines `git diff <range>` changes, by path. Null, logged, when git could not read them. */
+export async function readNumstat(
+  ctx: IExecutionContext,
+  range: string[]
+): Promise<Map<string, NumstatCounts> | null> {
+  try {
+    const { stdout } = await ctx.exec(GIT_EXECUTABLE, [
+      ...WORKING_TREE_DIFF,
+      '--numstat',
+      '--no-renames',
+      ...range,
+    ]);
+    return parseNumstat(stdout);
+  } catch (error) {
+    log.warn('[git] could not count the changed lines', { range, error: String(error) });
+    return null;
+  }
+}
+
+/** What a checkout's files are compared with. Null, logged, when git could not say. */
+async function readLastCommit(ctx: IExecutionContext): Promise<string | null> {
   try {
     await ctx.exec(GIT_EXECUTABLE, ['rev-parse', '--verify', '--quiet', 'HEAD']);
-    return true;
+    return 'HEAD';
   } catch (error) {
-    if ((error as { code?: unknown }).code === 1) return false;
-    throw error;
+    if ((error as { code?: unknown }).code === 1) return EMPTY_TREE;
+    log.warn('[git] could not read the last commit', { error: String(error) });
+    return null;
   }
 }
 
@@ -46,17 +67,7 @@ export async function readUncommittedTotal(
   if (!unstaged.some((change) => stagedPaths.has(change.path))) {
     return sumLines([...staged, ...unstaged, ...untracked]);
   }
-  try {
-    const base = (await hasCommit(ctx)) ? 'HEAD' : EMPTY_TREE;
-    const { stdout } = await ctx.exec(GIT_EXECUTABLE, [
-      ...WORKING_TREE_DIFF,
-      '--numstat',
-      '--no-renames',
-      base,
-    ]);
-    return sumLines([...parseNumstat(stdout).values(), ...untracked]);
-  } catch (error) {
-    log.warn('[git] could not count the uncommitted lines', { error: String(error) });
-    return null;
-  }
+  const lastCommit = await readLastCommit(ctx);
+  const tracked = lastCommit && (await readNumstat(ctx, [lastCommit]));
+  return tracked ? sumLines([...tracked.values(), ...untracked]) : null;
 }
