@@ -64,7 +64,7 @@ it('an error nobody wrote for the person is not shown to them as it is', async (
   expect(error).not.toMatch(/secret storage/i);
 });
 
-it('the log names what WorkOS answered without the token in its answer', async () => {
+it('a refused sign-in is answered in its own words, and logged without the token in its answer', async () => {
   const logged: string[] = [];
   vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
     logged.push(formatWithOptions({ depth: 10 }, ...args));
@@ -83,7 +83,11 @@ it('the log names what WorkOS answered without the token in its answer', async (
       )
     )
   );
-  expect(await accountController.signIn()).toMatchObject({ success: false, cancelled: false });
+  expect(await accountController.signIn()).toEqual({
+    success: false,
+    cancelled: false,
+    error: 'Chord could not finish signing you in. Try again.',
+  });
   const text = logged.join('\n');
   expect(text).toMatch(/403|organization_selection_required/);
   expect(text).not.toMatch(/secret-pending-token|ada@example\.com/);

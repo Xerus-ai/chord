@@ -40,10 +40,10 @@ async function answering(...answers: [number, string][]): Promise<{ count: () =>
 const attempts: AbortController[] = [];
 
 /** Polls until it ends; settles to the code or the error. */
-function poll(): Promise<unknown> {
+function poll(limits = LIMITS): Promise<unknown> {
   const attempt = new AbortController();
   attempts.push(attempt);
-  return pollForAuthCode('state-1', attempt.signal, LIMITS).catch((error: unknown) => error);
+  return pollForAuthCode('state-1', attempt.signal, limits).catch((error: unknown) => error);
 }
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -68,7 +68,9 @@ describe('gives up on a server that does not answer', () => {
 
   it('that accepts the request and says nothing', async () => {
     ACCOUNT_CONFIG.authServer.baseUrl = await startServer(() => {});
-    expect(await orStillWaiting(poll(), 4_000)).toBeInstanceOf(AuthServerUnreachable);
+    // Its failures come furthest apart: a sleep limit under that gap would restart each count.
+    const limits = { ...LIMITS, sleptAfterMs: POLL_LIMITS.sleptAfterMs / 10 };
+    expect(await orStillWaiting(poll(limits), 4_000)).toBeInstanceOf(AuthServerUnreachable);
   });
 
   it('that answers every request with 503', async () => {
@@ -139,11 +141,12 @@ it.each([
     requests += 1;
     if (answer) res.end(answer[1]);
   });
-  const outcome = poll();
+  // A request left to its own timeout would keep the cancel waiting for longer than the test does.
+  const outcome = poll({ ...LIMITS, requestTimeoutMs: 5_000 });
   await vi.waitFor(() => expect(requests).toBe(1), { interval: 5 });
   await pause(50); // an answer is in by now, and the next request is not out
   const cancel = new SignInCancelled();
   attempts[0]!.abort(cancel);
-  expect(await outcome).toBe(cancel);
+  expect(await orStillWaiting(outcome, 1_000)).toBe(cancel);
   expect(requests).toBe(1);
 });

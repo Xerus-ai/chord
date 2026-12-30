@@ -50,6 +50,7 @@ Object.assign(window, {
 });
 
 const { AuthGate } = await import('@renderer/features/auth/auth-gate');
+const { Toaster } = await import('@renderer/lib/ui/toaster');
 const { AccountTab } = await import('@renderer/features/settings/components/AccountTab');
 
 const onAuthenticated = vi.fn();
@@ -159,6 +160,9 @@ describe('a sign-in that failed', () => {
     answerSignIn!({ success: false, cancelled: false, error: 'The sign-in server is silent.' });
     await vi.waitFor(() => expect(alertText(view)).toBe('The sign-in server is silent.'));
     expect(document.activeElement).toBe(button(view, /^Sign in$/));
+    // the alert may go unheard while the person is still in the browser; the button says it again
+    const signIn = page.getByRole('button', { name: 'Sign in', exact: true });
+    await expect.element(signIn).toHaveAccessibleDescription('The sign-in server is silent.');
 
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await vi.waitFor(() => expect(alertText(view)).toBe(''));
@@ -174,6 +178,9 @@ describe('a sign-in that failed', () => {
 
 it('Settings says why a sign-in failed, and nothing about one that was cancelled', async () => {
   const view = mount(<AccountTab />);
+  mount(<Toaster />);
+  const toasts = () =>
+    [...document.querySelectorAll('[data-sonner-toast]')].map((toast) => toast.textContent);
   const signIn = async (answer: Answer) => {
     answerSignIn = null;
     await vi.waitFor(() => expect(button(view, /^sign in/i)?.disabled).toBe(false));
@@ -182,8 +189,11 @@ it('Settings says why a sign-in failed, and nothing about one that was cancelled
     answerSignIn!(answer);
     await vi.waitFor(() => expect(button(view, /^sign in/i)?.disabled).toBe(false));
   };
+  // The cancel comes first: a toast of its own would stand beside the failure's.
+  await signIn(cancelled);
   await signIn({ success: false, cancelled: false, error: 'The sign-in server is silent.' });
-  await vi.waitFor(() => expect(view.textContent).toContain('The sign-in server is silent.'));
+  await vi.waitFor(() => expect(toasts()).toEqual([expect.stringContaining('Sign in failed')]));
+  expect(view.textContent).toContain('The sign-in server is silent.');
 
   await signIn(cancelled);
   expect(view.textContent).not.toMatch(/silent|failed|cancelled/i);

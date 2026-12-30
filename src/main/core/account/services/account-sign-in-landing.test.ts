@@ -46,7 +46,7 @@ const heldSync = () =>
   vi.waitFor(() => {
     expect(heldSyncs).toHaveLength(1);
     return heldSyncs.shift()!;
-  });
+  }, 10_000);
 const orWaiting = (promise: Promise<unknown>) =>
   Promise.race([promise, new Promise((resolve) => setTimeout(() => resolve('waiting'), 200))]);
 

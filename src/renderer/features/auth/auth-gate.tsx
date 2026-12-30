@@ -109,6 +109,7 @@ export function AuthGate({ onAuthenticated }: { onAuthenticated: () => void }) {
   const cancelRef = useRef<HTMLButtonElement>(null);
   const cancelHadFocus = useRef(false);
   const waitLineId = useId();
+  const errorId = useId();
 
   // The control under the keyboard goes away at both ends of the wait: Sign in is disabled, then
   // Cancel is removed. Focus follows, except when the person has moved it elsewhere meanwhile.
@@ -240,6 +241,8 @@ export function AuthGate({ onAuthenticated }: { onAuthenticated: () => void }) {
                   onClick={handleSignIn}
                   onKeyDown={ignoreHeldKey}
                   disabled={!ready || signingIn}
+                  // The alert may come while the person is in the browser; focus is here on return.
+                  aria-describedby={error ? errorId : undefined}
                   className={cn(
                     'inline-flex h-11 items-center gap-2 rounded-lg px-6 text-body tracking-body font-semibold',
                     'bg-action-bg text-action-fg',
@@ -277,6 +280,7 @@ export function AuthGate({ onAuthenticated }: { onAuthenticated: () => void }) {
               {/* One message at a time: the error, else the wait, else the sync-server note. */}
               {error && (
                 <p
+                  id={errorId}
                   role="alert"
                   className="mt-4 max-w-[320px] text-tiny tracking-tiny text-status-err"
                 >
