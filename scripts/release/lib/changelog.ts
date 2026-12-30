@@ -37,8 +37,11 @@ function headingOf(version: string): RegExp {
   return new RegExp(`^## ${version.replace(/\./g, '\\.')} \\(`, 'm');
 }
 
-/** The non-merge commit subjects of `from..to`, oldest first: parents before children, not by date. */
-export function readRangeSubjects(from: string, to: string, cwd: string): string[] {
+/**
+ * The non-merge commit subjects of `from..to`, oldest first: parents before children, not by date.
+ * Without a `from`, every commit `to` holds.
+ */
+export function readRangeSubjects(from: string | null, to: string, cwd: string): string[] {
   // --end-of-options: a ref starting with '-' is a revision, never a git log option.
   const args = [
     'log',
@@ -47,7 +50,7 @@ export function readRangeSubjects(from: string, to: string, cwd: string): string
     '--reverse',
     '--format=%s',
     '--end-of-options',
-    `${from}..${to}`,
+    from === null ? to : `${from}..${to}`,
   ];
   const out = execFileSync('git', args, {
     cwd,
@@ -56,7 +59,18 @@ export function readRangeSubjects(from: string, to: string, cwd: string): string
   return out.split('\n').filter((line) => line.trim() !== '');
 }
 
-/** A release's section: its commits grouped by type, under `## <version> (<date>)`. */
+/** A commit's type and its line in a section, or null for a subject that breaks the commit rule. */
+function parseEntry(subject: string): { type: string; line: string } | null {
+  const parts = SUBJECT_PATTERN.exec(subject);
+  if (!parts) return null;
+  const [, type, , scope, description] = parts;
+  return { type, line: scope ? `- **${scope}:** ${description}` : `- ${description}` };
+}
+
+/**
+ * A release's section: its commits grouped by type, under `## <version> (<date>)`. Commits with the
+ * same line are listed once: a repeat tells a reader nothing.
+ */
 export function buildSection(version: string, date: string, subjects: string[]): string {
   assertVersion(version);
   if (!DATE.test(date)) throw new Error(`not a date (YYYY-MM-DD): ${date}`);
@@ -68,14 +82,12 @@ export function buildSection(version: string, date: string, subjects: string[]):
     );
   }
   if (changes.length === 0) throw new Error(`no commits to release in ${version}`);
+  const parsed = changes.flatMap((subject) => parseEntry(subject) ?? []);
   const lines = [`## ${version} (${date})`, ''];
   for (const group of GROUPS) {
-    const entries = changes.flatMap((subject) => {
-      const [, type, , scope, description] = SUBJECT_PATTERN.exec(subject) ?? [];
-      if (!group.types.includes(type)) return [];
-      return [scope ? `- **${scope}:** ${description}` : `- ${description}`];
-    });
-    if (entries.length > 0) lines.push(`### ${group.title}`, '', ...entries, '');
+    const ofGroup = parsed.filter((entry) => group.types.includes(entry.type));
+    const entries = new Set(ofGroup.map((entry) => entry.line));
+    if (entries.size > 0) lines.push(`### ${group.title}`, '', ...entries, '');
   }
   return lines.join('\n');
 }
@@ -99,4 +111,19 @@ export function extractSection(changelog: string, version: string): string {
   const body = changelog.slice(start.index).split('\n').slice(1).join('\n');
   const end = body.search(/^## /m);
   return `${(end === -1 ? body : body.slice(0, end)).trim()}\n`;
+}
+
+/**
+ * The entries of `version`'s section that an earlier section already lists and none of `subjects`
+ * (the commits of its range) brings: changes an earlier release shipped, told again as new.
+ */
+export function repeatedEntries(changelog: string, version: string, subjects: string[]): string[] {
+  const start = headingOf(version).exec(changelog);
+  if (!start) throw new Error(`CHANGELOG.md has no section for ${version}`);
+  // The text from the version's heading on: nothing, its own section, then the earlier ones.
+  const [, section, ...earlier] = changelog.slice(start.index).split(/^## /m);
+  const entriesOf = (text: string) => text.split('\n').filter((line) => line.startsWith('- '));
+  const listed = new Set(earlier.flatMap(entriesOf));
+  const own = new Set(subjects.map((subject) => parseEntry(subject)?.line));
+  return entriesOf(section).filter((line) => listed.has(line) && !own.has(line));
 }

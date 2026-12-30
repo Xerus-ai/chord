@@ -2,10 +2,11 @@ import { execFileSync } from 'node:child_process';
 import { SUBJECT_PATTERN } from './changelog.ts';
 
 /**
- * What the next release carries (devstation-g98j, C3): the commits since the last stable tag,
- * each held to the commit rule, and the version they add up to. The first release is v1.0.0;
- * after it a feature bumps the minor and anything else the patch. A major bump is refused: it
- * needs a mission (D12). The release gate's notes phase reads this through release-plan.ts.
+ * What the next release carries (devstation-g98j, C3): the commits since `readRangeStart`, each held
+ * to the commit rule, and the version the commits since the last stable tag add up to. The first
+ * release is v1.0.0; after it a feature bumps the minor and anything else the patch. A major bump
+ * is refused: it needs a mission (D12). The release gate's notes phase reads this through
+ * release-plan.ts.
  */
 
 export interface ReleaseTagParts {
@@ -21,7 +22,7 @@ export interface ReleaseCommit {
 }
 
 export interface ReleasePlan {
-  /** The last stable tag the range starts after, or null before the first release. */
+  /** The release the range starts after (`readRangeStart`), or null before the first one. */
   from: string | null;
   tag: string;
   commits: ReleaseCommit[];
@@ -60,24 +61,46 @@ export function nextReleaseTag(previous: string | null, messages: string[]): str
 
 const git = (cwd: string, args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' });
 
-/** The highest stable release tag HEAD contains, or null. */
-function readLastStableTag(cwd: string): string | null {
-  const stable = git(cwd, ['tag', '--merged', 'HEAD', '--list', 'v*'])
-    .split('\n')
-    .map((tag) => tag.trim())
-    .filter((tag) => RELEASE_TAG.test(tag) && parseReleaseTag(tag).canary === null);
-  const rank = (tag: string) => {
-    const { major, minor, patch } = parseReleaseTag(tag);
-    return [major, minor, patch];
-  };
-  stable.sort((a, b) => {
-    const [x, y] = [rank(a), rank(b)];
-    return x[0] - y[0] || x[1] - y[1] || x[2] - y[2];
-  });
-  return stable.at(-1) ?? null;
+export type ReleaseChannel = 'stable' | 'canary';
+
+/** Release tags rank by version; a canary sorts below its stable release. */
+function rank(tag: string): number[] {
+  const { major, minor, patch, canary } = parseReleaseTag(tag);
+  return [major, minor, patch, canary ?? Number.MAX_SAFE_INTEGER];
 }
 
-export type ReleaseChannel = 'stable' | 'canary';
+/**
+ * The newest release tag `ref` holds that a release of `channel` counts from, or null: any release
+ * for a canary, only a stable one for a stable release. `except` is the tag being released, which
+ * `ref` holds already when a release runs again.
+ */
+export function readNewestTag(
+  cwd: string,
+  ref: string,
+  channel: ReleaseChannel,
+  except?: string
+): string | null {
+  const tags = git(cwd, ['tag', '--merged', ref, '--list', 'v*'])
+    .split('\n')
+    .map((tag) => tag.trim())
+    .filter((tag) => RELEASE_TAG.test(tag) && tag !== except)
+    .filter((tag) => channel === 'canary' || parseReleaseTag(tag).canary === null);
+  tags.sort((a, b) => {
+    const [x, y] = [rank(a), rank(b)];
+    return x[0] - y[0] || x[1] - y[1] || x[2] - y[2] || x[3] - y[3];
+  });
+  return tags.at(-1) ?? null;
+}
+
+/**
+ * Where the range of the release `tag` starts, for `ref`: the one answer its plan, its CHANGELOG
+ * section and the preflight's check of that section share. A canary tells what is new since the
+ * release before it, canary or stable; a stable release, what is new since the last stable one.
+ */
+export function readRangeStart(cwd: string, tag: string, ref: string): string | null {
+  const channel = parseReleaseTag(tag).canary === null ? 'stable' : 'canary';
+  return readNewestTag(cwd, ref, channel, tag);
+}
 
 /** The canary tag after every existing canary of `stable`'s version (a tag name is global). */
 function nextCanaryTag(cwd: string, stable: string): string {
@@ -89,12 +112,8 @@ function nextCanaryTag(cwd: string, stable: string): string {
   return `${stable}-canary.${Math.max(0, ...taken) + 1}`;
 }
 
-/**
- * The release plan for the repository at `cwd`; throws naming every commit that breaks the rule.
- * A canary carries the same range as the stable release it precedes, and never moves its base.
- */
-export function readReleasePlan(cwd: string, channel: ReleaseChannel = 'stable'): ReleasePlan {
-  const from = readLastStableTag(cwd);
+/** The non-merge commits of `from..HEAD` (null: all of HEAD), oldest first; throws naming every one that breaks the rule. */
+function readCommits(cwd: string, from: string | null): (ReleaseCommit & { message: string })[] {
   // %x1f between sha and message, %x1e after each commit: neither occurs in a commit message.
   const out = git(cwd, [
     'log',
@@ -118,13 +137,23 @@ export function readReleasePlan(cwd: string, channel: ReleaseChannel = 'stable')
     const lines = breakers.map((commit) => `${commit.sha.slice(0, 12)} ${commit.subject}`);
     throw new Error(`these commits break the commit rule:\n${lines.join('\n')}`);
   }
+  return commits;
+}
+
+/**
+ * The release plan for the repository at `cwd`. The version is always counted from the last stable
+ * tag, so a canary keeps the version of the stable release it precedes; its own range is shorter.
+ */
+export function readReleasePlan(cwd: string, channel: ReleaseChannel = 'stable'): ReleasePlan {
+  const lastStable = readNewestTag(cwd, 'HEAD', 'stable');
+  const sinceStable = readCommits(cwd, lastStable);
   const stable = nextReleaseTag(
-    from,
-    commits.map((commit) => commit.message)
+    lastStable,
+    sinceStable.map((commit) => commit.message)
   );
-  return {
-    from,
-    tag: channel === 'canary' ? nextCanaryTag(cwd, stable) : stable,
-    commits: commits.map(({ sha, subject }) => ({ sha, subject })),
-  };
+  const tag = channel === 'canary' ? nextCanaryTag(cwd, stable) : stable;
+  const from = readRangeStart(cwd, tag, 'HEAD');
+  const commits = from === lastStable ? sinceStable : readCommits(cwd, from);
+  if (commits.length === 0) throw new Error(`no commits since ${from}: nothing to release`);
+  return { from, tag, commits: commits.map(({ sha, subject }) => ({ sha, subject })) };
 }
