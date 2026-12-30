@@ -123,18 +123,24 @@ function parsePorcelainStatuses(
 }
 
 /**
- * The conflicts whose file reads as HEAD has it: nothing to count or show, but
- * unresolved until added, and listed by the owner's Changes tab.
+ * The files the owner's Changes tab lists although HEAD and the disk do not
+ * differ: a conflict whose file reads as HEAD has it, unresolved until added,
+ * and a file staged as new that is not on disk (`AD`). Nothing to count or show.
  */
-function conflictsWithoutLines(
+function changesWithoutLines(
   stdout: string,
   changedSinceHead: ReadonlyMap<string, unknown>
-): string[] {
-  return stdout
-    .split('\0')
-    .filter((entry) => entry.length >= 4 && mapStatus(entry.slice(0, 2)) === 'conflicted')
-    .map((entry) => entry.slice(3))
-    .filter((path) => !changedSinceHead.has(path));
+): Map<string, CloudGitFileStatus> {
+  const statuses = new Map<string, CloudGitFileStatus>();
+  for (const entry of stdout.split('\0')) {
+    if (entry.length < 4) continue;
+    const xy = entry.slice(0, 2);
+    const path = entry.slice(3);
+    if (changedSinceHead.has(path)) continue;
+    if (xy === 'AD') statuses.set(path, 'added');
+    else if (mapStatus(xy) === 'conflicted') statuses.set(path, 'modified');
+  }
+  return statuses;
 }
 
 /**
@@ -200,9 +206,9 @@ export async function buildGitStateSnapshot(
     bytes: number;
   }
 
-  const candidates: Candidate[] = conflictsWithoutLines(porcelain, changedSinceHead).map(
-    (path) => ({
-      meta: { path, status: 'modified', additions: 0, deletions: 0, content_omitted: true },
+  const candidates: Candidate[] = [...changesWithoutLines(porcelain, changedSinceHead)].map(
+    ([path, status]) => ({
+      meta: { path, status, additions: 0, deletions: 0, content_omitted: true },
       content: null,
       bytes: 0,
     })
