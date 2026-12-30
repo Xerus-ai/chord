@@ -47,8 +47,12 @@ export function CreateWorkItemInput({
         // getAll only ever resolves Ok — a real failure arrives as a rejected
         // IPC promise, so the catch is the whole error path.
         .then((result) => {
-          setRepos(result.data.repos);
-          if (result.data.repos.length > 0) setSelectedRepoId(result.data.repos[0]!.id);
+          const listed = result.data.repos;
+          setRepos(listed);
+          // A reload keeps the choice: the repository just added is not always first.
+          setSelectedRepoId((current) =>
+            listed.some((repo) => repo.id === current) ? current : (listed[0]?.id ?? null)
+          );
         })
         .catch((e: unknown) => setError(describeThrownFailure('Load repositories', e)));
 
@@ -61,7 +65,7 @@ export function CreateWorkItemInput({
   }, []);
 
   const handleRepoAdded = useCallback((repo: RepoRow) => {
-    setRepos((prev) => [...prev, repo]);
+    setRepos((prev) => [...prev.filter((known) => known.id !== repo.id), repo]);
     setSelectedRepoId(repo.id);
   }, []);
   const handleBrowseRepo = useAddRepoFromFolder({

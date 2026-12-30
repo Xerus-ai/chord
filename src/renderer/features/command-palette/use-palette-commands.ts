@@ -88,7 +88,7 @@ export function usePaletteCommands(): CommandGroupSpec[] {
       notifyReposChanged();
       toast({
         title: 'Repository added',
-        description: `${alias} is ready to use for new work items.`,
+        description: `${result.data.repo.alias} is ready to use for new work items.`,
       });
       navigate('work-list');
     } catch (error) {

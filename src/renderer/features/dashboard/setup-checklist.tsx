@@ -1,10 +1,10 @@
 import { AlertTriangle } from 'lucide-react';
-import { useState } from 'react';
 import {
   listOpenSteps,
   type SetupStep,
   type SetupStepId,
 } from '@renderer/features/setup/setup-steps';
+import { useStepRetry } from '@renderer/features/setup/use-step-retry';
 import { FOCUS_RING } from '@renderer/lib/ui/focus-ring';
 import { cn } from '@renderer/utils/utils';
 
@@ -51,17 +51,8 @@ export function SetupChecklist({
 
 function ChecklistItem({ step, onAction }: { step: SetupStep; onAction: () => void }) {
   const unknown = step.state === 'unknown';
-  const [isRetrying, setIsRetrying] = useState(false);
+  const { isRetrying, runRetry } = useStepRetry(step);
   const titleId = `setup-step-${step.id}`;
-
-  const handleRetry = async () => {
-    setIsRetrying(true);
-    try {
-      await step.retry?.();
-    } finally {
-      setIsRetrying(false);
-    }
-  };
 
   return (
     <li className="flex min-h-9 items-center gap-3 rounded-lg px-3 py-1.5 transition-colors hover:bg-surface-hover">
@@ -89,7 +80,7 @@ function ChecklistItem({ step, onAction }: { step: SetupStep; onAction: () => vo
         type="button"
         aria-describedby={titleId}
         disabled={isRetrying}
-        onClick={() => (unknown ? void handleRetry() : onAction())}
+        onClick={unknown ? runRetry : onAction}
         className={cn(
           'h-6 shrink-0 whitespace-nowrap rounded-md border border-border px-2.5 text-tiny tracking-tiny font-medium text-text-muted transition-colors hover:bg-surface-hover hover:text-text disabled:cursor-default disabled:text-text-disabled',
           FOCUS_RING

@@ -1,6 +1,7 @@
 import { AlertTriangle, Check, Clock } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { SetupStep } from '@renderer/features/setup/setup-steps';
+import { useStepRetry } from '@renderer/features/setup/use-step-retry';
 import { cn } from '@renderer/utils/utils';
 
 /**
@@ -166,12 +167,21 @@ export function SectionFooter({
 }
 
 /** Quiet inline action at the end of a footer line ("Keep it", "Retry"). */
-export function FooterAction({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+export function FooterAction({
+  onClick,
+  disabled,
+  children,
+}: {
+  onClick: () => void;
+  disabled?: boolean;
+  children: ReactNode;
+}) {
   return (
     <button
       type="button"
+      disabled={disabled}
       onClick={onClick}
-      className="ml-auto shrink-0 rounded-xs font-medium text-text-muted transition-colors hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-selected-border"
+      className="ml-auto shrink-0 rounded-xs font-medium text-text-muted transition-colors hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-selected-border disabled:cursor-default disabled:text-text-disabled"
     >
       {children}
     </button>
@@ -180,15 +190,17 @@ export function FooterAction({ onClick, children }: { onClick: () => void; child
 
 /** Runs a failed check again, where that could help. */
 export function RetryAction({ step, onClick }: { step: SetupStep; onClick?: () => void }) {
+  const { isRetrying, runRetry } = useStepRetry(step);
   if (!step.retry) return null;
   return (
     <FooterAction
+      disabled={isRetrying}
       onClick={() => {
         onClick?.();
-        void step.retry?.();
+        runRetry();
       }}
     >
-      Retry
+      {isRetrying ? 'Checking…' : 'Retry'}
     </FooterAction>
   );
 }

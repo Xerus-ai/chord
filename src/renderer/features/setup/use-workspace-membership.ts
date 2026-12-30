@@ -16,14 +16,16 @@ export function useWorkspaceMembership() {
     queryKey: ['organizations', 'memberships'],
     queryFn: () => cloudTeamApi.getOrgs(),
     enabled: !!orgId && !needsSignIn,
-    staleTime: 30_000,
+    // A list without this workspace was read for the account signed in before.
+    staleTime: ({ state }) => (state.data?.some((m) => m.org_id === orgId) ? 30_000 : 0),
   });
+  const membership = query.data?.find((m) => m.org_id === orgId) ?? null;
 
   return {
     orgId,
     email: user?.email ?? null,
-    membership: query.data?.find((m) => m.org_id === orgId) ?? null,
-    isRead: query.data !== undefined,
+    membership,
+    isRead: membership !== null || (query.isSuccess && !query.isFetching),
     hasFailed: query.errorUpdateCount > 0,
     needsSignIn,
     refetch: query.refetch,

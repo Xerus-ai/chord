@@ -1,9 +1,10 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { Loader2, Mail } from 'lucide-react';
 import { useCallback, useState } from 'react';
+import { canInviteToWorkspace } from '@renderer/features/setup/setup-steps';
 import { workspacePeopleKey } from '@renderer/features/setup/use-setup-steps';
+import { useWorkspaceMembership } from '@renderer/features/setup/use-workspace-membership';
 import { cloudTeamApi } from '@renderer/lib/cloud-team-api';
-import { useAccountSession } from '@renderer/lib/hooks/useAccount';
 import { Button } from '@renderer/lib/ui/button';
 import { Input } from '@renderer/lib/ui/input';
 import {
@@ -23,8 +24,10 @@ import { SECTION_STATES } from './onboarding-state';
  */
 export function OnboardingInviteSection({ index, isNext, step }: OnboardingStepProps) {
   const queryClient = useQueryClient();
-  const { data: session } = useAccountSession();
-  const orgId = (session?.user as { orgId?: string | null } | undefined)?.orgId ?? null;
+  const { orgId, membership, isRead } = useWorkspaceMembership();
+  const isOwner = canInviteToWorkspace(membership);
+  // The step asks nothing more of these accounts, but nobody was invited either.
+  const notTheirs = orgId === null || (isRead && !isOwner);
 
   const [email, setEmail] = useState('');
   const [sending, setSending] = useState(false);
@@ -58,7 +61,7 @@ export function OnboardingInviteSection({ index, isNext, step }: OnboardingStepP
       title={step.title}
       meta={{ kind: 'label', label: 'Optional' }}
       description="Teammates see your work items as they run and can pick up where your agent left off."
-      state={error ? 'error' : SECTION_STATES[step.state]}
+      state={error ? 'error' : notTheirs ? 'todo' : SECTION_STATES[step.state]}
       answer={
         sent.length > 0 && (
           <>
@@ -72,10 +75,12 @@ export function OnboardingInviteSection({ index, isNext, step }: OnboardingStepP
             {error}
             {!sendError && <RetryAction step={step} />}
           </SectionFooter>
-        ) : !orgId ? (
+        ) : orgId === null ? (
           <SectionFooter>
             Your account isn't part of a team yet, so there's nobody to invite.
           </SectionFooter>
+        ) : notTheirs ? (
+          <SectionFooter>Only the workspace owner can invite people.</SectionFooter>
         ) : undefined
       }
     >
@@ -91,7 +96,7 @@ export function OnboardingInviteSection({ index, isNext, step }: OnboardingStepP
                 aria-label="Teammate email"
                 placeholder="name@company.com"
                 value={email}
-                disabled={!orgId || sending}
+                disabled={!isOwner || sending}
                 onChange={(e) => {
                   setEmail(e.target.value);
                   setSendError(null);
@@ -109,7 +114,7 @@ export function OnboardingInviteSection({ index, isNext, step }: OnboardingStepP
               variant="outline"
               size="sm"
               onClick={() => void handleInvite()}
-              disabled={!orgId || !email.trim() || sending}
+              disabled={!isOwner || !email.trim() || sending}
             >
               {sending && <Loader2 className="animate-spin" />}
               Invite
