@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
+import { buildSection } from './lib/changelog.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const temps: string[] = [];
@@ -20,7 +21,10 @@ function runScript(script: string, args: string[], cwd: string) {
   return { code: r.status, out: r.stdout, err: r.stderr };
 }
 
-/** A git repo with one commit per subject; `tags` maps a subject's index to a release tag. */
+/**
+ * A git repo with one commit per subject; `tags` maps a subject's index to a release tag, whose
+ * section lists every commit up to it.
+ */
 function createRepo(subjects: string[], tags: Record<number, string> = {}): { repo: string } {
   const repo = mkdtempSync(join(tmpdir(), 'changelog-cli-'));
   temps.push(repo);
@@ -31,6 +35,10 @@ function createRepo(subjects: string[], tags: Record<number, string> = {}): { re
   git('config', 'user.email', 'changelog-test@chord.invalid');
   subjects.forEach((subject, i) => {
     writeFileSync(join(repo, `f${i}.txt`), subject);
+    if (tags[i]) {
+      const section = buildSection(tags[i], '2026-10-18', subjects.slice(0, i + 1));
+      writeFileSync(join(repo, 'CHANGELOG.md'), `# Changelog\n\n${section}`);
+    }
     git('add', '.');
     git('commit', '-q', '-m', subject);
     if (tags[i]) git('tag', '-a', tags[i], '-m', tags[i]);
@@ -49,7 +57,8 @@ describe('changelog.ts', () => {
     expect(r.code).toBe(0);
     const today = new Date().toISOString().slice(0, 10);
     expect(readFileSync(join(repo, 'CHANGELOG.md'), 'utf8')).toBe(
-      `# Changelog\n\n## v1.0.1 (${today})\n\n### Fixes\n\n- **main:** a fix (devstation-cd34)\n`
+      `# Changelog\n\n## v1.0.1 (${today})\n\n### Fixes\n\n- **main:** a fix (devstation-cd34)\n` +
+        '\n## v1.0.0 (2026-10-18)\n\n### Other\n\n- seed (devstation-ab12)\n'
     );
   });
 
@@ -59,7 +68,7 @@ describe('changelog.ts', () => {
     });
     const written = (version: string) => {
       expect(runScript('changelog.ts', ['--version', version], repo).code).toBe(0);
-      return readFileSync(join(repo, 'CHANGELOG.md'), 'utf8');
+      return readFileSync(join(repo, 'CHANGELOG.md'), 'utf8').split(/^## /m)[1];
     };
 
     const canary = written('v1.0.0-canary.2');

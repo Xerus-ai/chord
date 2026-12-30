@@ -34,9 +34,13 @@ function releaseBranch(commits: [string, Record<string, string>][]) {
   };
   return { ...r, trial };
 }
+const SECTION = '## v1.1.0 (2026-11-19)\n\n### Features\n\n- **renderer:** a (t-2)\n';
 const VERSION_COMMIT: [string, Record<string, string>] = [
   RELEASE('v1.1.0'),
-  releaseFiles('1.1.0', ['v1.1.0', 'v1.0.0']),
+  {
+    ...releaseFiles('1.1.0'),
+    'CHANGELOG.md': `# Changelog\n\n${SECTION}\n## v1.0.0 (2026-11-18)\n`,
+  },
 ];
 
 describe('release-preflight.ts --trial', () => {

@@ -1,9 +1,15 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { nextReleaseTag, parseReleaseTag, readReleasePlan } from './release-plan.ts';
+import { buildSection } from './changelog.ts';
+import {
+  nextReleaseTag,
+  parseReleaseTag,
+  readReleaseCommits,
+  readReleasePlan,
+} from './release-plan.ts';
 
 /**
  * The release plan (devstation-g98j, C3): which commits a release carries, the version they
@@ -14,7 +20,10 @@ afterEach(() => {
   for (const dir of temps.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-/** A repo whose commits carry `subjects` in turn; `tags` maps a subject's index to a tag. */
+/**
+ * A repo whose commits carry `subjects` in turn; `tags` maps a subject's index to a release tag,
+ * whose section lists every commit up to it.
+ */
 function createRepo(subjects: string[], tags: Record<number, string> = {}) {
   const repo = mkdtempSync(join(tmpdir(), 'release-plan-'));
   temps.push(repo);
@@ -25,6 +34,10 @@ function createRepo(subjects: string[], tags: Record<number, string> = {}) {
   git('config', 'user.email', 'test@example.com');
   for (const [i, subject] of subjects.entries()) {
     writeFileSync(join(repo, `f${i}.txt`), `${i}\n`);
+    if (tags[i]) {
+      const section = buildSection(tags[i], '2026-10-31', subjects.slice(0, i + 1));
+      writeFileSync(join(repo, 'CHANGELOG.md'), `# Changelog\n\n${section}`);
+    }
     git('add', '-A');
     git('commit', '-q', '-m', subject);
     if (tags[i]) git('tag', '-a', tags[i], '-m', tags[i]);
@@ -197,6 +210,34 @@ describe('a canary release', () => {
 
     expect(readReleasePlan(repo, 'canary').tag).toBe('v1.3.0-canary.1');
     expect(readReleasePlan(repo).tag).toBe('v1.3.0');
+  });
+});
+
+describe('readReleaseCommits', () => {
+  it("reads a merged PR's commits, parents before children, without the merge commit", () => {
+    const { repo, git } = createRepo(['chore: seed (t-1)', 'fix(main): one (t-2)'], {
+      0: 'v1.0.0',
+    });
+    git('checkout', '-q', '-b', 'topic');
+    git('commit', '-q', '--allow-empty', '-m', 'feat(renderer): two (t-3)');
+    git('checkout', '-q', 'main');
+    git('merge', '-q', '--no-ff', '-m', 'Merge pull request #1 from topic', 'topic');
+
+    const { commits } = readReleaseCommits(repo, 'v1.1.0', 'HEAD');
+
+    expect(commits.map((c) => c.subject)).toEqual([
+      'fix(main): one (t-2)',
+      'feat(renderer): two (t-3)',
+    ]);
+  });
+
+  it('reads a ref that looks like an option as a revision, not as a git option', () => {
+    const { repo } = createRepo(['chore: seed (t-1)']);
+    const before = readdirSync(repo).sort();
+
+    const ref = `--output=${join(repo, 'leak')}`;
+    expect(() => readReleaseCommits(repo, 'v1.0.0', ref)).toThrow();
+    expect(readdirSync(repo).sort()).toEqual(before);
   });
 });
 
