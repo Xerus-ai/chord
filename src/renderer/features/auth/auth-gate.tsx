@@ -3,7 +3,9 @@ import { Loader2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useDesktopCompatibility } from '@renderer/features/update-required/use-desktop-compatibility';
 import { rpc } from '@renderer/lib/ipc';
+import { Button } from '@renderer/lib/ui/button';
 import { FOCUS_RING } from '@renderer/lib/ui/focus-ring';
+import { log } from '@renderer/utils/logger';
 import { cn } from '@renderer/utils/utils';
 import { AuthFlowTrack } from './auth-flow-track';
 import { AuthPreviewPanel } from './auth-preview-panel';
@@ -98,6 +100,21 @@ export function AuthGate({ onAuthenticated }: { onAuthenticated: () => void }) {
     staleTime: Infinity,
   });
 
+  const signInRef = useRef<HTMLButtonElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const cancelHadFocus = useRef(false);
+
+  // The control under the keyboard goes away at both ends of the wait: Sign in is disabled, then
+  // Cancel is removed. Focus follows, except when the person has moved it elsewhere meanwhile.
+  useEffect(() => {
+    if (signingIn) {
+      cancelRef.current?.focus();
+    } else if (cancelHadFocus.current) {
+      cancelHadFocus.current = false;
+      signInRef.current?.focus();
+    }
+  }, [signingIn]);
+
   const handleSignIn = useCallback(async () => {
     setSigningIn(true);
     setError(null);
@@ -105,12 +122,15 @@ export function AuthGate({ onAuthenticated }: { onAuthenticated: () => void }) {
       const result = await rpc.account.signIn();
       if (result.success) {
         onAuthenticated();
-      } else {
-        setError(result.error ?? 'Sign-in failed. Please try again.');
+      } else if (!result.cancelled) {
+        setError(result.error);
       }
-    } catch {
-      setError('Unable to connect. Check your internet and try again.');
+    } catch (e) {
+      // Main answers every failed sign-in, so this is the call itself failing.
+      log.error('[auth] the sign-in call failed', e);
+      setError('Sign-in failed. Try again.');
     } finally {
+      cancelHadFocus.current = document.activeElement === cancelRef.current;
       setSigningIn(false);
     }
   }, [onAuthenticated]);
@@ -197,37 +217,65 @@ export function AuthGate({ onAuthenticated }: { onAuthenticated: () => void }) {
 
               <AuthFlowTrack drawn={shown('flow')} sourcesShown={shown('reveal')} />
 
-              <button
-                onClick={handleSignIn}
-                disabled={!ready || signingIn}
-                className={cn(
-                  'mt-12 inline-flex items-center gap-2 rounded-lg px-6 py-2.5 text-body tracking-body font-semibold xl:mt-[74px]',
-                  'bg-action-bg text-action-fg',
-                  stage,
-                  FOCUS_RING,
-                  ready
-                    ? 'translate-y-0 opacity-100'
-                    : 'pointer-events-none translate-y-2 opacity-0',
-                  ready && !signingIn && 'hover:bg-action-bg-hover hover:-translate-y-px',
-                  signingIn && 'cursor-wait opacity-70'
+              <div className="mt-12 flex items-center gap-2 xl:mt-[74px]">
+                <button
+                  ref={signInRef}
+                  onClick={handleSignIn}
+                  disabled={!ready || signingIn}
+                  className={cn(
+                    'inline-flex h-11 items-center gap-2 rounded-lg px-6 text-body tracking-body font-semibold',
+                    'bg-action-bg text-action-fg',
+                    stage,
+                    FOCUS_RING,
+                    ready
+                      ? 'translate-y-0 opacity-100'
+                      : 'pointer-events-none translate-y-2 opacity-0',
+                    ready && !signingIn && 'hover:bg-action-bg-hover hover:-translate-y-px',
+                    signingIn && 'cursor-wait opacity-70'
+                  )}
+                >
+                  {signingIn ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
+                      Waiting for your browser…
+                    </>
+                  ) : (
+                    'Sign in'
+                  )}
+                </button>
+                {signingIn && (
+                  <Button
+                    ref={cancelRef}
+                    variant="ghost"
+                    onClick={() => void rpc.account.cancelSignIn()}
+                    // Enter held on Sign in repeats, and the focus is here by then.
+                    onKeyDown={(e) => {
+                      if (e.repeat) e.preventDefault();
+                    }}
+                  >
+                    Cancel
+                  </Button>
                 )}
-              >
-                {signingIn ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    Connecting...
-                  </>
-                ) : (
-                  'Sign in'
-                )}
-              </button>
+              </div>
 
+              {/* One message at a time: the error, else the wait, else the sync-server note. */}
               {error && (
-                <p className="mt-4 max-w-[320px] text-tiny tracking-tiny text-status-err">
+                <p
+                  role="alert"
+                  className="mt-4 max-w-[320px] text-tiny tracking-tiny text-status-err"
+                >
                   {error}
                 </p>
               )}
-              {serverUnreachable && !error && (
+              {signingIn && (
+                <p
+                  role="status"
+                  className="mt-4 max-w-[320px] text-tiny tracking-tiny text-text-muted"
+                >
+                  Finish signing in in your browser, then come back here.
+                </p>
+              )}
+              {serverUnreachable && !error && !signingIn && (
                 // It belongs with the Sign in button, so it enters when the button does.
                 <p
                   role="status"

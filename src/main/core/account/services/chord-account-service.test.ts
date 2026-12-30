@@ -133,6 +133,77 @@ describe('ChordAccountService', () => {
       );
       expect(result.user.email).toBe('test@example.com');
     });
+
+    /** Stands for a sign-in waiting on the browser: it ends only when its signal is aborted. */
+    const waitForAbort = (signal: AbortSignal) =>
+      new Promise<never>((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason as Error));
+      });
+    const settled = (promise: Promise<unknown>) =>
+      promise.then(
+        () => 'signed in',
+        (error: Error) => error.name
+      );
+
+    it('a second sign-in ends the first, and cancel then ends the second', async () => {
+      mockSignInWithWorkOS.mockImplementation(waitForAbort);
+      const first = settled(service.signIn());
+      const second = settled(service.signIn());
+      expect(await first).toBe('SignInCancelled');
+      // the first one's ending must not leave the second without an owner
+      expect(await Promise.race([second, Promise.resolve('waiting')])).toBe('waiting');
+      service.cancelSignIn();
+      expect(await second).toBe('SignInCancelled');
+    });
+
+    it('a sign-in that already landed is stored whole before the next one starts', async () => {
+      const signedInAs = (userId: string) => ({
+        user: { userId, email: `${userId}@b.com`, name: userId, avatarUrl: '', orgId: 'org_1' },
+        tokens: { accessToken: `at-${userId}`, refreshToken: `rt-${userId}` },
+      });
+      // the first is past the browser, writing its profile to the sign-in server
+      let finishProfileSync = (_response: { ok: boolean }) => {};
+      mockFetch.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishProfileSync = resolve;
+          })
+      );
+      mockFetch.mockResolvedValue({ ok: false, status: 500 });
+      mockSignInWithWorkOS.mockResolvedValueOnce(signedInAs('ada'));
+      mockSignInWithWorkOS.mockResolvedValueOnce(signedInAs('grace'));
+      const first = service.signIn();
+      await vi.waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(1));
+
+      const second = service.signIn();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(mockSignInWithWorkOS).toHaveBeenCalledTimes(1);
+
+      finishProfileSync({ ok: false });
+      expect((await first).user.userId).toBe('ada');
+      expect((await second).user.userId).toBe('grace');
+      const profiles = mockKvSet.mock.calls.filter(([key]) => key === 'profile');
+      expect(profiles.at(-1)![1]).toMatchObject({ userId: 'grace' });
+    });
+
+    it('signing out ends a sign-in that is waiting for the browser', async () => {
+      mockSignInWithWorkOS.mockImplementation(waitForAbort);
+      const waiting = settled(service.signIn());
+      await service.signOut();
+      expect(await waiting).toBe('SignInCancelled');
+    });
+
+    it('a cancel with nothing waiting does not end the next sign-in', async () => {
+      service.cancelSignIn();
+      mockSignInWithWorkOS.mockImplementation(async (signal: AbortSignal) => {
+        signal.throwIfAborted();
+        return {
+          user: { userId: 'u1', email: 'a@b.com', name: 'Test', avatarUrl: '', orgId: null },
+          tokens: { accessToken: 'at', refreshToken: 'rt' },
+        };
+      });
+      expect(await settled(service.signIn())).toBe('signed in');
+    });
   });
 
   describe('signOut()', () => {

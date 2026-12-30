@@ -6,6 +6,7 @@ import { events } from '@main/lib/events';
 import { log } from '@main/lib/logger';
 import { ACCOUNT_CONFIG } from '../config';
 import { accountCredentialStore } from './credential-store';
+import { SignInCancelled } from './sign-in-errors';
 import { refreshWorkOSToken, signInWithWorkOS, type WorkOSTokens } from './workos-auth-service';
 
 export interface AccountUser {
@@ -60,6 +61,8 @@ export class ChordAccountService {
   private refreshToken: string | null = null;
   private refreshPromise: Promise<void> | null = null;
   private initialLoadPromise: Promise<void> | null = null;
+  /** The latest sign-in, waiting or landing. Main has one at a time, whoever asked for it. */
+  private signInAttempt: { controller: AbortController; done: Promise<SignInResult> } | null = null;
   // Sticky "cloud calls cannot succeed until the user signs in again" flag —
   // the one fact getAccessToken used to know but only whisper into the log.
   private reauthRequired = false;
@@ -168,8 +171,32 @@ export class ChordAccountService {
     return this.sessionToken;
   }
 
-  async signIn(): Promise<SignInResult> {
-    const { user: workosUser, tokens } = await signInWithWorkOS();
+  /** Starts a sign-in in place of one still waiting for the browser, which ends as cancelled. */
+  signIn(): Promise<SignInResult> {
+    const previousEnded = this.endSignIn();
+    const controller = new AbortController();
+    const done = previousEnded.then(() => {
+      controller.signal.throwIfAborted();
+      return this.runSignIn(controller.signal);
+    });
+    this.signInAttempt = { controller, done };
+    return done;
+  }
+
+  /** Ends a sign-in that is waiting for the browser. One that is already landing goes on. */
+  cancelSignIn(): void {
+    this.signInAttempt?.controller.abort(new SignInCancelled());
+  }
+
+  /** Cancels the sign-in and waits until it has stopped writing, if it was already landing. */
+  private async endSignIn(): Promise<void> {
+    const attempt = this.signInAttempt;
+    this.cancelSignIn();
+    await Promise.allSettled([attempt?.done]);
+  }
+
+  private async runSignIn(signal: AbortSignal): Promise<SignInResult> {
+    const { user: workosUser, tokens } = await signInWithWorkOS(signal);
 
     this.sessionToken = tokens.accessToken;
     this.refreshToken = tokens.refreshToken;
@@ -276,6 +303,7 @@ export class ChordAccountService {
   }
 
   async signOut(): Promise<void> {
+    await this.endSignIn();
     this.sessionToken = null;
     this.refreshToken = null;
     this.reauthRequired = false;
