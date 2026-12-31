@@ -10,6 +10,7 @@ import '@renderer/index.css';
 import { mount, unmountAll } from './mount';
 
 const saved: unknown[][] = [];
+const asked: string[] = [];
 let storedDefault = 'gemini';
 
 const ANSWERS: Record<string, (...args: unknown[]) => unknown> = {
@@ -31,6 +32,7 @@ const ANSWERS: Record<string, (...args: unknown[]) => unknown> = {
 Object.assign(window, {
   electronAPI: {
     invoke: async (channel: string, ...args: unknown[]) => {
+      asked.push(channel);
       const answer = ANSWERS[channel];
       if (!answer) throw new Error(`the page asked the main process for ${channel}`);
       return answer(...args);
@@ -65,6 +67,7 @@ describe('an old terminal of a retired agent', () => {
       .toBeVisible();
     await expect.element(page.getByText(/files on this computer are untouched/)).toBeVisible();
     expect(page.getByText('Terminal failed to connect').query()).toBeNull();
+    expect(asked.filter((channel) => /^(agentSessions|pty)\./.test(channel))).toEqual([]);
   });
 });
 
