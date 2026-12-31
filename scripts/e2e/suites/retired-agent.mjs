@@ -26,7 +26,6 @@
 // e2e-proves: src/renderer/features/create-work-item/create-work-item-dialog.tsx
 // e2e-proves: src/renderer/utils/agentConfig.ts, src/renderer/lib/providers/meta.ts
 // e2e-proves: src/renderer/features/settings/components/DefaultAgentSettingsCard.tsx
-// e2e-proves: src/renderer/features/settings/settings-cards.ts
 // e2e-needs: neon
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
