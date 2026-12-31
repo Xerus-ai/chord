@@ -1,6 +1,7 @@
 import z from 'zod';
 import { AGENT_PROVIDER_IDS } from '@shared/agent-provider-registry';
 import { AGENT_PROVIDERS } from '@shared/agent-providers';
+import type { AppSettingsKey } from '@shared/app-settings';
 import { PREFERRED_ARTIFACT_FORMATS } from '@shared/artifact-formats';
 import { CONFLUENCE_UPDATE_MODES } from '@shared/confluence';
 import { gitAiSettingsSchema } from '@shared/git-ai';
@@ -259,3 +260,5 @@ export const appSettingsSchema = z.object({
   desktopCompatibility: desktopCompatibilitySettingsSchema,
   featureFlags: featureFlagsSettingsSchema,
 });
+
+export const AppSettingsKeys = Object.keys(appSettingsSchema.shape) as AppSettingsKey[];

@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { isValidProviderId, type AgentProviderId } from '@shared/agent-provider-registry';
 import { getProvider } from '@shared/agent-providers';
-import type { AgentSessionRow } from '@main/db/schema-work-items';
+import type { AgentSessionRow } from '@shared/work-item-rows';
 import { useWatchArtifactSourceDrift } from '@renderer/features/artifacts/use-artifact-source-drift';
 import { invalidateWorkItemArtifacts } from '@renderer/features/artifacts/use-work-item-artifacts';
 import { useLocalSharingAvailabilityOf } from '@renderer/features/sharing/use-local-sharing-availability';

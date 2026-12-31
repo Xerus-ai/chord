@@ -1,7 +1,7 @@
 import { ChevronDown } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { isValidProviderId, type AgentProviderId } from '@shared/agent-provider-registry';
-import type { RepoRow } from '@main/db/schema-work-items';
+import type { RepoRow } from '@shared/work-item-rows';
 import { REPOS_CHANGED_EVENT } from '@renderer/features/settings/create-repository';
 import { useAppSettingsKey } from '@renderer/features/settings/use-app-settings-key';
 import { AgentPillSelector } from '@renderer/features/work-list/agent-pill-selector';
