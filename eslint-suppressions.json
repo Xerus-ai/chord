@@ -444,111 +444,13 @@
       "count": 1
     }
   },
-  "src/renderer/features/app-sidebar/use-sidebar-items.ts": {
-    "chord/process-boundary": {
-      "count": 1
-    }
-  },
-  "src/renderer/features/command-palette/command-palette.tsx": {
-    "chord/process-boundary": {
-      "count": 1
-    }
-  },
-  "src/renderer/features/create-work-item/create-work-item-dialog.tsx": {
-    "chord/process-boundary": {
-      "count": 1
-    }
-  },
-  "src/renderer/features/dashboard/dashboard-sections.tsx": {
-    "chord/process-boundary": {
-      "count": 1
-    }
-  },
-  "src/renderer/features/right-rail/band/band-policy.ts": {
-    "chord/process-boundary": {
-      "count": 1
-    }
-  },
-  "src/renderer/features/right-rail/band/use-band-model.ts": {
-    "chord/process-boundary": {
-      "count": 3
-    }
-  },
-  "src/renderer/features/right-rail/checks-pr/panel.tsx": {
-    "chord/process-boundary": {
-      "count": 1
-    }
-  },
-  "src/renderer/features/right-rail/local-rail.tsx": {
-    "chord/process-boundary": {
-      "count": 1
-    }
-  },
-  "src/renderer/features/right-rail/work-item/panel.tsx": {
-    "chord/process-boundary": {
-      "count": 1
-    }
-  },
-  "src/renderer/features/right-rail/work-item/session-row-presentation.test.ts": {
-    "chord/process-boundary": {
-      "count": 1
-    }
-  },
-  "src/renderer/features/right-rail/work-item/session-row-presentation.ts": {
-    "chord/process-boundary": {
-      "count": 1
-    }
-  },
-  "src/renderer/features/right-rail/work-item/worktree-group.tsx": {
-    "chord/process-boundary": {
-      "count": 2
-    }
-  },
-  "src/renderer/features/settings/repo-page/trust-items.ts": {
-    "chord/process-boundary": {
-      "count": 1
-    }
-  },
-  "src/renderer/features/sharing/sharing-availability.ts": {
-    "chord/process-boundary": {
-      "count": 1
-    }
-  },
-  "src/renderer/features/sharing/use-local-sharing-availability.ts": {
-    "chord/process-boundary": {
-      "count": 1
-    }
-  },
   "src/renderer/features/work-list/chat-message-transform.ts": {
     "chord/no-silent-catch": {
       "count": 1
     }
   },
-  "src/renderer/features/work-list/create-work-item-input.tsx": {
-    "chord/process-boundary": {
-      "count": 1
-    }
-  },
   "src/renderer/features/work-list/local-work-item-view.tsx": {
     "chord/no-silent-catch": {
-      "count": 1
-    },
-    "chord/process-boundary": {
-      "count": 1
-    }
-  },
-  "src/renderer/features/work-list/pane-host.test.ts": {
-    "chord/process-boundary": {
-      "count": 1
-    }
-  },
-  "src/renderer/features/work-list/repo-selector.tsx": {
-    "chord/process-boundary": {
-      "count": 1
-    }
-  },
-  "src/renderer/features/work-list/session-panel.tsx": {
-    "chord/process-boundary": {
       "count": 1
     }
   },
@@ -562,44 +464,13 @@
       "count": 1
     }
   },
-  "src/renderer/features/work-list/use-git-actions.ts": {
-    "chord/process-boundary": {
-      "count": 1
-    }
-  },
   "src/renderer/features/work-list/use-owner-palette-listeners.ts": {
     "chord/no-silent-catch": {
-      "count": 1
-    },
-    "chord/process-boundary": {
-      "count": 1
-    }
-  },
-  "src/renderer/features/work-list/use-turn-history.ts": {
-    "chord/process-boundary": {
-      "count": 1
-    }
-  },
-  "src/renderer/features/work-list/use-work-item-resolution.ts": {
-    "chord/process-boundary": {
       "count": 1
     }
   },
   "src/renderer/features/work-list/use-work-item-sessions.ts": {
     "chord/no-silent-catch": {
-      "count": 1
-    },
-    "chord/process-boundary": {
-      "count": 1
-    }
-  },
-  "src/renderer/features/work-list/work-item-resolution-state.test.ts": {
-    "chord/process-boundary": {
-      "count": 1
-    }
-  },
-  "src/renderer/features/work-list/work-item-resolution-state.ts": {
-    "chord/process-boundary": {
       "count": 1
     }
   },
@@ -615,11 +486,6 @@
   },
   "src/renderer/lib/error-tracking/error-tracking.ts": {
     "chord/no-silent-catch": {
-      "count": 1
-    }
-  },
-  "src/renderer/lib/hooks/use-work-items.ts": {
-    "chord/process-boundary": {
       "count": 1
     }
   },
@@ -658,16 +524,6 @@
       "count": 3
     }
   },
-  "src/renderer/lib/work-item-order.test.ts": {
-    "chord/process-boundary": {
-      "count": 1
-    }
-  },
-  "src/renderer/lib/work-item-order.ts": {
-    "chord/process-boundary": {
-      "count": 1
-    }
-  },
   "src/renderer/utils/soundPlayer.ts": {
     "chord/no-silent-catch": {
       "count": 2
@@ -676,11 +532,6 @@
   "src/renderer/utils/telemetryClient.ts": {
     "chord/no-silent-catch": {
       "count": 3
-    }
-  },
-  "src/shared/app-settings.ts": {
-    "chord/process-boundary": {
-      "count": 1
     }
   },
   "src/shared/ipc/events.ts": {
