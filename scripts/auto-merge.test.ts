@@ -377,7 +377,12 @@ describe('auto-merge of a low-tier PR (devstation-4x42.57)', () => {
 
   it('the workflow decides from the default branch and holds a new head', () => {
     const text = readFileSync(WORKFLOW, 'utf8');
-    const triggers = ['status:', 'workflow_run:', 'workflows: [CI]', 'types: [completed]'];
+    const triggers = [
+      'status:',
+      'workflow_run:',
+      'workflows: [CI, Verifier]',
+      'types: [completed]',
+    ];
     for (const trigger of [...triggers, 'pull_request_target:', 'types: [synchronize]'])
       expect(text, trigger).toContain(trigger);
     // No PR code runs: the checkout is the default branch's, and nothing names the PR's ref.
