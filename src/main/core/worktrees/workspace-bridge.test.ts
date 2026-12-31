@@ -204,17 +204,22 @@ describe('a lane that goes while it is being read', () => {
 });
 
 describe('a registration that fails', () => {
-  const moveRepoRow = (repoPath: string) =>
+  /** A lane from before target refs were kept asks its repository for the default, which is gone. */
+  function setRepository(repoPath: string, targetRef: string | null): void {
     db.update(repos).set({ path: repoPath }).where(eq(repos.id, REPO_ID)).run();
+    db.update(workItemWorktrees).set({ targetRef }).where(eq(workItemWorktrees.id, LAST)).run();
+  }
+  const breakRepository = () => setRepository(path.join(repo.root, 'gone'), null);
+  const mendRepository = () => setRepository(repo.repoDir, 'main');
 
   it('is not repeated on the next reads, and is tried again a minute later', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
-    moveRepoRow(path.join(repo.root, 'gone'));
+    breakRepository();
     const first = await readRefusal(LAST);
     expect(first.message).toMatch(/^Chord could not open its folder: /);
 
     // The cause is gone, so a read that went through would have tried again.
-    moveRepoRow(repo.repoDir);
+    mendRepository();
     expect(await readRefusal(LAST)).toEqual(first);
 
     vi.setSystemTime(Date.now() + 61_000);
@@ -222,9 +227,9 @@ describe('a registration that fails', () => {
   });
 
   it('is forgotten once the lane is registered another way', async () => {
-    moveRepoRow(path.join(repo.root, 'gone'));
+    breakRepository();
     await readRefusal(LAST);
-    moveRepoRow(repo.repoDir);
+    mendRepository();
 
     await acquireWorktreeWorkspace(readLaneRow(LAST));
     await releaseWorktreeWorkspace(LAST);

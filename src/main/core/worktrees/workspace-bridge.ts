@@ -1,4 +1,5 @@
 import { eq } from 'drizzle-orm';
+import { err, ok, type Result } from '@shared/result';
 import { releaseLaneRuns } from '@main/core/lane-runs/lane-run-registry';
 import { repoIsOnDisk } from '@main/core/work-items/repo-on-disk';
 import { askScriptApproval } from '@main/core/workspaces/ask-script-approval';
@@ -36,10 +37,111 @@ const projectIdByWorktreeId = new Map<string, string>();
 
 const acquiringByWorktreeId = new Map<string, Promise<Workspace>>();
 
+/** Lanes whose checkout is being taken away (`withLanesGoing`), each with how many callers do so. */
+const goingWorktreeIds = new Map<string, number>();
+
+/** The last registration a read asked for that failed, so the next polls do not repeat it. */
+const failedByWorktreeId = new Map<string, { message: string; at: number }>();
+const FAILED_REGISTRATION_KEPT_MS = 60_000;
+
+class LaneFolderMissingError extends Error {
+  constructor(folder: string) {
+    super(`Its folder is missing: ${folder}`);
+  }
+}
+
+export type ResolveWorkspaceError =
+  /** The lane has no checkout to read: gone, archived, not created yet, or its folder is missing. */
+  | { type: 'not_found'; message: string }
+  /** It has one, and Chord could not open it. */
+  | { type: 'workspace_failed'; message: string };
+
+/**
+ * The workspace a lane's `git.*` and `fs.*` calls are served from. A lane not
+ * registered yet (the boot pass has not come to it) is registered here and
+ * waited for, so the lane a person opens goes first (devstation-i3y5.39).
+ *
+ * One that must not be registered is refused in words. Nothing is awaited
+ * between reading its state and starting the registration, so a removal either
+ * is seen here or finds the registration to wait for (`releaseWorktreeWorkspace`).
+ */
+export async function resolveWorkspace(
+  worktreeId: string
+): Promise<Result<Workspace, ResolveWorkspaceError>> {
+  const held = workspaceRegistry.get(worktreeId);
+  if (held) return ok(held);
+  if (goingWorktreeIds.has(worktreeId)) return notFound('This branch is being removed.');
+
+  let registration = acquiringByWorktreeId.get(worktreeId);
+  if (!registration) {
+    const lane = db
+      .select({ row: workItemWorktrees, provisionStatus: workItems.provisionStatus })
+      .from(workItemWorktrees)
+      .innerJoin(workItems, eq(workItemWorktrees.workItemId, workItems.id))
+      .where(eq(workItemWorktrees.id, worktreeId))
+      .limit(1)
+      .all()[0];
+    if (!lane) return notFound('This branch no longer exists.');
+    if (lane.row.archivedAt !== null) {
+      return notFound('This branch is archived. Restore it to see its files and commits.');
+    }
+    // Until then its row points at the user's own repository, not at a checkout.
+    if (lane.provisionStatus !== 'ready') {
+      return notFound(
+        lane.provisionStatus === 'failed'
+          ? 'This branch could not be created, so it has no folder.'
+          : 'This branch is still being created.'
+      );
+    }
+    const failed = failedByWorktreeId.get(worktreeId);
+    if (failed && Date.now() - failed.at < FAILED_REGISTRATION_KEPT_MS) {
+      return err({ type: 'workspace_failed' as const, message: failed.message });
+    }
+    registration = acquireWorktreeWorkspace(lane.row);
+  }
+
+  try {
+    return ok(await registration);
+  } catch (error) {
+    // Looked at again on every read: it costs one file access, and the folder may come back.
+    if (error instanceof LaneFolderMissingError) return notFound(error.message);
+    const cause = error instanceof Error ? error.message : String(error);
+    const message = `Chord could not open its folder: ${cause}`;
+    log.warn('[worktrees] failed to register a lane', { worktreeId, error: cause });
+    failedByWorktreeId.set(worktreeId, { message, at: Date.now() });
+    return err({ type: 'workspace_failed' as const, message });
+  }
+}
+
+function notFound(message: string) {
+  return err({ type: 'not_found' as const, message });
+}
+
+/**
+ * Runs `remove`, which releases these lanes, takes their checkouts away and
+ * records that in the database. Until it is done no read registers them again:
+ * the rail keeps polling a lane while it goes, and a workspace opened on it
+ * now would outlive it.
+ */
+export async function withLanesGoing<T>(
+  worktreeIds: string[],
+  remove: () => Promise<T>
+): Promise<T> {
+  for (const id of worktreeIds) goingWorktreeIds.set(id, (goingWorktreeIds.get(id) ?? 0) + 1);
+  try {
+    return await remove();
+  } finally {
+    for (const id of worktreeIds) {
+      const left = (goingWorktreeIds.get(id) ?? 1) - 1;
+      if (left > 0) goingWorktreeIds.set(id, left);
+      else goingWorktreeIds.delete(id);
+    }
+  }
+}
+
 /**
  * Acquires the workspace registry entry a worktree's `git.*`/`fs.*`/`repository.*`
- * RPC calls are served from (`resolveWorkspace` in `projects/utils.ts` is a
- * plain `workspaceRegistry.get(workspaceId)`, keyed by worktree id).
+ * RPC calls are served from (`resolveWorkspace`), keyed by worktree id.
  *
  * The bridge owns exactly one registry ref per worktree: if one is already
  * held (another caller raced this one, or boot already acquired it), this
@@ -56,6 +158,7 @@ export async function acquireWorktreeWorkspace(row: WorkItemWorktreeRow): Promis
   const pending = acquiringByWorktreeId.get(row.id);
   if (pending) return pending;
 
+  failedByWorktreeId.delete(row.id);
   const acquisition = acquireWorktreeWorkspaceOnce(row).finally(() => {
     acquiringByWorktreeId.delete(row.id);
   });
@@ -64,6 +167,7 @@ export async function acquireWorktreeWorkspace(row: WorkItemWorktreeRow): Promis
 }
 
 async function acquireWorktreeWorkspaceOnce(row: WorkItemWorktreeRow): Promise<Workspace> {
+  if (!(await repoIsOnDisk(row.path))) throw new LaneFolderMissingError(row.path);
   const [workItem] = await db
     .select()
     .from(workItems)
@@ -159,16 +263,27 @@ async function askAboutUnapprovedTeardown(worktreeId: string): Promise<void> {
  * are stopped (awaited): every path that removes or re-points a checkout
  * comes through here, and a checkout is never removed under a running
  * process — nor a teardown run beside one.
+ *
+ * A registration still in flight is waited for: it would finish after this
+ * and leave a workspace on a checkout that is gone.
  */
 export async function releaseWorktreeWorkspace(worktreeId: string): Promise<void> {
   await releaseLaneRuns(worktreeId);
+  // Settled either way; whoever started it reports its failure.
+  await Promise.allSettled([acquiringByWorktreeId.get(worktreeId)]);
+  failedByWorktreeId.delete(worktreeId);
   if (!workspaceRegistry.get(worktreeId)) return;
 
   await askAboutUnapprovedTeardown(worktreeId);
-  await workspaceRegistry.release(worktreeId, 'terminate');
-
+  // Taken before the release: a lane pointed at another folder can be
+  // registered again while its old workspace is still being torn down.
   const projectId = projectIdByWorktreeId.get(worktreeId);
   projectIdByWorktreeId.delete(worktreeId);
+  try {
+    await workspaceRegistry.release(worktreeId, 'terminate');
+  } finally {
+    if (projectId) repoFetchRegistry.release(projectId);
+  }
   if (!projectId) {
     log.warn(
       '[worktrees] released a workspace with no recorded projectId; fetch-service refcount unchanged',
@@ -176,9 +291,7 @@ export async function releaseWorktreeWorkspace(worktreeId: string): Promise<void
         worktreeId,
       }
     );
-    return;
   }
-  repoFetchRegistry.release(projectId);
 }
 
 /**
@@ -192,6 +305,9 @@ export async function releaseWorktreeWorkspace(worktreeId: string): Promise<void
  * stale row must not take down every other item's Explorer or Source
  * Control, so a row with no `.git` is skipped, and any other failure is
  * logged and the loop continues.
+ *
+ * Each lane goes through `resolveWorkspace` by its id: a lane somebody opened
+ * meanwhile is not registered twice, and one archived meanwhile is left alone.
  */
 export async function acquireActiveWorktreeWorkspaces(): Promise<BootAcquisitionSummary> {
   const rows = await db
@@ -211,31 +327,23 @@ export async function acquireActiveWorktreeWorkspaces(): Promise<BootAcquisition
       archivedAt: r.worktree.archivedAt,
       workItemStatus: r.workItemStatus,
       provisionStatus: r.provisionStatus,
-      row: r.worktree,
     }))
   );
 
   const summary: BootAcquisitionSummary = { acquired: 0, skipped: 0, failed: 0 };
 
   for (const candidate of eligible) {
-    try {
-      if (!(await repoIsOnDisk(candidate.path))) {
-        log.warn('[worktrees] skipping boot acquisition: no .git at worktree path', {
-          worktreeId: candidate.worktreeId,
-          path: candidate.path,
-        });
-        summary.skipped += 1;
-        continue;
-      }
-
-      await acquireWorktreeWorkspace(candidate.row);
+    const lane = await resolveWorkspace(candidate.worktreeId);
+    if (lane.success) {
       summary.acquired += 1;
-    } catch (error) {
-      log.warn('[worktrees] failed to acquire workspace at boot; continuing with other worktrees', {
+    } else if (lane.error.type === 'not_found') {
+      log.warn('[worktrees] skipping boot acquisition', {
         worktreeId: candidate.worktreeId,
-        workItemId: candidate.workItemId,
-        error: String(error),
+        path: candidate.path,
+        reason: lane.error.message,
       });
+      summary.skipped += 1;
+    } else {
       summary.failed += 1;
     }
   }

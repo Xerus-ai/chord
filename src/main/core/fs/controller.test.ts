@@ -10,6 +10,8 @@ vi.mock('@main/db/client', async () => {
   return { db: createMigratedTestDb() };
 });
 
+const { db } = await import('@main/db/client');
+const { repos, workItems, workItemWorktrees } = await import('@main/db/schema-work-items');
 const fixture = await import('@main/core/lane-runs/_testing/lane-run-fixture');
 const { releaseWorktreeWorkspace } = await import('@main/core/worktrees/workspace-bridge');
 const { workspaceRegistry } = await import('@main/core/workspaces/workspace-registry');
@@ -50,6 +52,9 @@ describe('watching a lane that is still being registered (devstation-i3y5.39)', 
     vi.restoreAllMocks();
     await filesController.watchStop(fixture.REPO_ID, LANE_ID, 'explorer');
     await releaseWorktreeWorkspace(LANE_ID);
+    db.delete(workItemWorktrees).run();
+    db.delete(workItems).run();
+    db.delete(repos).run();
     await fixture.removeLaneRepo(repo);
   });
 
