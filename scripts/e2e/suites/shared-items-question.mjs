@@ -3,7 +3,8 @@
  * Two real accounts: while the owner's agent has an open question, the
  * teammate's chat says it waits for the owner (devstation-eu3h.3).
  *
- *   1. The owner's agent asks; the owner sees the question card.
+ *   1. The owner's agent asks; the owner sees the question card, and the
+ *      sidebar, grouped by Status, says "Question to answer" on the item.
  *   2. The teammate sees "Waiting for the owner to answer a question", and
  *      nothing of the question: not in their window, not in the request row.
  *   3. The owner answers: the notice goes.
@@ -19,6 +20,7 @@
  */
 // e2e-proves: src/shared/question-notice.ts, src/renderer/features/cloud-source/cloud-approval-cards.tsx
 // e2e-proves: src/main/core/commands/permission-publication-service.ts, src/main/core/agent-sessions/respond-to-question.ts
+// e2e-proves: src/renderer/features/app-sidebar/needs-you-label.ts
 // e2e-needs: second-instance
 import 'dotenv/config';
 import { mkdirSync } from 'node:fs';
@@ -79,6 +81,10 @@ try {
     .getByText(NOTICE, { exact: true })
     .and(matePage.locator(':not([role="status"])'))
     .filter({ visible: true });
+  // Only the Status grouping words what an item waits for.
+  await ownerPage.getByRole('tab', { name: 'Status', exact: true }).click();
+  const ownerRow = ownerPage.locator('[data-sidebar-row]').filter({ hasText: workItem.name });
+  const asksOwner = ownerRow.getByText('Question to answer', { exact: true });
   // A live region is only read out if it was there before its text arrived.
   const status = matePage.locator('[data-testid="question-status"]');
   check(
@@ -101,7 +107,9 @@ try {
     await author.call('chatMessages.sendToAgent', { workItemId: workItem.id, content: PROMPT });
     const skip = ownerPage.getByRole('button', { name: 'Skip', exact: true });
     await skip.waitFor({ timeout: 180_000 });
+    const worded = await settles(asksOwner.first().waitFor({ timeout: 45_000 }));
     await shot(author, `${round}-1-owner-asked`);
+    check(`${round}: the owner's sidebar says there is a question to answer`, worded);
 
     const shown = await settles(notice.first().waitFor({ timeout: 45_000 }));
     await shot(mate, `${round}-2-teammate-notice`);
@@ -143,6 +151,10 @@ try {
       )
     );
     check(`${round}: the live region empties once the owner chose ${action}`, emptied);
+    const unworded = await settles(
+      waitFor(async () => (await asksOwner.count()) === 0, 45_000, 'the sidebar label to go')
+    );
+    check(`${round}: the sidebar's label goes once the owner chose ${action}`, unworded);
     check(`${round}: no request is left pending`, (await pendingRows()).length === 0);
     await waitFor(
       async () => {
