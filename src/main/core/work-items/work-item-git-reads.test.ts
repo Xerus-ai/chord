@@ -192,4 +192,116 @@ describe('readFileDiff', () => {
       modified: 'edited\n',
     });
   });
+
+  // devstation-tv8n.262: git records a link as its target's path and never looks
+  // past one, so neither may the side read from disk.
+  describe('links', () => {
+    let outside: string;
+
+    beforeEach(() => {
+      outside = fs.mkdtempSync(path.join(os.tmpdir(), 'chord-git-diff-outside-'));
+      write(outside, 'secret.txt', 'secret\n');
+    });
+
+    afterEach(() => {
+      removeDirSync(outside);
+    });
+
+    it.skipIf(process.platform === 'win32')(
+      'shows where a link leads, not the file outside the checkout it leads to',
+      async () => {
+        const secret = path.join(outside, 'secret.txt');
+        fs.symlinkSync(secret, path.join(repo, 'link.txt'));
+
+        expect(await readFileDiff(repo, 'link.txt')).toEqual({ original: '', modified: secret });
+      }
+    );
+
+    it.skipIf(process.platform === 'win32')(
+      'shows both targets of a committed link that was pointed elsewhere',
+      async () => {
+        const link = path.join(repo, 'link.txt');
+        fs.symlinkSync('base.txt', link);
+        git(repo, 'add', '-A');
+        git(repo, 'commit', '-m', 'link');
+        fs.rmSync(link);
+        fs.symlinkSync('missing.txt', link);
+
+        expect(await readFileDiff(repo, 'link.txt')).toEqual({
+          original: 'base.txt',
+          modified: 'missing.txt',
+        });
+      }
+    );
+
+    it('reads the files of a folder replaced by a link as deleted, and the link as its target', async () => {
+      write(repo, 'docs/secret.txt', 'committed\n');
+      git(repo, 'add', '-A');
+      git(repo, 'commit', '-m', 'docs');
+      fs.rmSync(path.join(repo, 'docs'), { recursive: true });
+      // 'junction' needs no privilege on Windows and is a plain symlink elsewhere.
+      fs.symlinkSync(outside, path.join(repo, 'docs'), 'junction');
+
+      expect(await readFileDiff(repo, 'docs/secret.txt')).toEqual({
+        original: 'committed\n',
+        modified: '',
+      });
+      const { modified } = await readFileDiff(repo, 'docs');
+      // Windows gives a junction's target a trailing separator.
+      expect(path.resolve(modified)).toBe(path.resolve(outside));
+    });
+
+    it('has no old text for a link that took the place of a folder', async () => {
+      write(repo, 'docs/guide.md', 'committed\n');
+      git(repo, 'add', '-A');
+      git(repo, 'commit', '-m', 'docs');
+      fs.rmSync(path.join(repo, 'docs'), { recursive: true });
+      fs.symlinkSync(outside, path.join(repo, 'docs'), 'junction');
+
+      expect((await readFileDiff(repo, 'docs')).original).toBe('');
+    });
+  });
+
+  it('reads a file whose folder became a file as deleted', async () => {
+    write(repo, 'docs/guide.md', 'committed\n');
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-m', 'docs');
+    fs.rmSync(path.join(repo, 'docs'), { recursive: true });
+    write(repo, 'docs', 'now a file\n');
+
+    expect(await readFileDiff(repo, 'docs/guide.md')).toEqual({
+      original: 'committed\n',
+      modified: '',
+    });
+  });
+
+  it('fails on a side it cannot read instead of showing the file as deleted', async () => {
+    fs.rmSync(path.join(repo, 'base.txt'));
+    fs.mkdirSync(path.join(repo, 'base.txt'));
+
+    await expect(readFileDiff(repo, 'base.txt')).rejects.toThrow('EISDIR');
+  });
+
+  it('refuses a path outside the checkout however it is spelled', async () => {
+    const outside = `${repo}-outside.txt`;
+    fs.writeFileSync(outside, 'secret\n');
+    try {
+      for (const spelled of [outside, `sub/../../${path.basename(outside)}`]) {
+        await expect(readFileDiff(repo, spelled)).rejects.toThrow('outside the checkout');
+      }
+    } finally {
+      fs.rmSync(outside);
+    }
+  });
+
+  it('refuses a path that climbs out of the checkout', async () => {
+    const outside = `${repo}-outside.txt`;
+    fs.writeFileSync(outside, 'secret\n');
+    try {
+      const climbing = `../${path.basename(outside)}`;
+      await expect(readFileDiff(repo, climbing)).rejects.toThrow('outside the checkout');
+    } finally {
+      fs.rmSync(outside);
+    }
+  });
 });

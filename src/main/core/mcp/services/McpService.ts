@@ -13,7 +13,12 @@ import { adaptForward, adaptReverse } from '../utils/adapters';
 import { loadCatalog } from '../utils/catalog';
 import { readServers, updateServers } from '../utils/config-io';
 import { getAgentMcpMeta, getAllMcpAgentIds } from '../utils/config-paths';
-import { mcpServerToRaw, rawEntryToMcpFields, rawToMcpServer } from '../utils/conversion';
+import {
+  keepUnmodelledFields,
+  mcpServerToRaw,
+  rawEntryToMcpFields,
+  rawToMcpServer,
+} from '../utils/conversion';
 
 export class McpService {
   constructor(private readonly homeDir: string) {}
@@ -112,7 +117,15 @@ export class McpService {
               `edit ${meta.configPath} yourself`
           );
         }
-        return { ...servers, [server.name]: adaptedEntry };
+        const storedTransport = storedServer(meta, servers, server.name)?.transport;
+        const entry = storedTransport
+          ? keepUnmodelledFields(
+              servers[server.name],
+              adaptedEntry,
+              storedTransport === server.transport
+            )
+          : adaptedEntry;
+        return { ...servers, [server.name]: entry };
       });
     });
   }
@@ -151,6 +164,13 @@ export class McpService {
   }
 }
 
+/** The agent's entry of that name as an `McpServer`; undefined when it has none. */
+function storedServer(meta: AgentMcpMeta, servers: ServerMap, name: string): McpServer | undefined {
+  if (!Object.hasOwn(servers, name)) return undefined;
+  const canonical = adaptReverse(meta.adapter, { [name]: servers[name] })[name];
+  return rawToMcpServer(name, canonical, new Set());
+}
+
 /**
  * Whether everything the agent's entry of that name states matches the wanted server. A field it
  * does not state is no conflict: Codex keeps an HTTP server's auth in keys of its own.
@@ -161,10 +181,11 @@ function storedAgrees(
   name: string,
   wanted: RawServerEntry
 ): boolean {
-  if (!Object.hasOwn(servers, name)) return false;
-  const canonical = adaptReverse(meta.adapter, { [name]: servers[name] })[name];
-  const stored = mcpServerToRaw(rawToMcpServer(name, canonical, new Set()));
-  return Object.entries(stored).every(([key, value]) => isDeepStrictEqual(value, wanted[key]));
+  const stored = storedServer(meta, servers, name);
+  if (!stored) return false;
+  return Object.entries(mcpServerToRaw(stored)).every(([key, value]) =>
+    isDeepStrictEqual(value, wanted[key])
+  );
 }
 
 function removeEntry(servers: ServerMap, name: string): ServerMap | null {

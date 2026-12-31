@@ -31,6 +31,12 @@ export interface LaneRuntimeConfig {
   tmux: boolean;
 }
 
+/** What a caller already found out about a lane, so that it is not asked of git again. */
+export interface KnownLaneSource {
+  sourcePath: string;
+  targetRef: string;
+}
+
 export interface ApprovedLaneScripts {
   shellSetup?: string;
   /** By script id; empty when there is nothing to run. */
@@ -40,7 +46,8 @@ export interface ApprovedLaneScripts {
 }
 
 export async function resolveLaneRuntimeConfig(
-  row: WorkItemWorktreeRow
+  row: WorkItemWorktreeRow,
+  known?: KnownLaneSource
 ): Promise<LaneRuntimeConfig> {
   const [workItem] = db
     .select()
@@ -50,8 +57,8 @@ export async function resolveLaneRuntimeConfig(
     .all();
   if (!workItem) throw new Error(`Lane ${row.id} references missing work item ${row.workItemId}`);
 
-  const sourcePath = await resolveMainRepoPathForWorkItem(workItem, row);
-  let targetRef = row.targetRef;
+  const sourcePath = known?.sourcePath ?? (await resolveMainRepoPathForWorkItem(workItem, row));
+  let targetRef = known?.targetRef ?? row.targetRef;
   if (!targetRef) {
     const resolved = await resolveDefaultBaseRef(sourcePath);
     if (!resolved.success) throw new Error(resolved.error.message);

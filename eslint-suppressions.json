@@ -284,11 +284,6 @@
       "count": 1
     }
   },
-  "src/main/core/repo-config/resolve-lane-base.ts": {
-    "chord/no-silent-catch": {
-      "count": 2
-    }
-  },
   "src/main/core/repos/detect-repo-icon-file.ts": {
     "chord/no-silent-catch": {
       "count": 1
