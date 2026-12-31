@@ -19,7 +19,12 @@
  * Screenshots: <e2e out>/screenshots/retired-agent-NN-*.png.
  */
 // e2e-proves: src/shared/retired-agents.ts, src/main/core/settings/default-agent.ts
-// e2e-proves: src/renderer/features/work-list/retired-agent-session.tsx
+// e2e-proves: src/renderer/features/work-list/retired-agent-session.tsx, src/renderer/features/work-list/session-panel.tsx
+// e2e-proves: src/renderer/features/work-list/session-strip-tab.tsx, src/renderer/features/work-list/transcript-rows.ts
+// e2e-proves: src/renderer/features/right-rail/work-item/worktree-group.tsx
+// e2e-proves: src/renderer/features/right-rail/work-item/session-row-presentation.ts
+// e2e-proves: src/renderer/features/create-work-item/create-work-item-dialog.tsx
+// e2e-proves: src/renderer/utils/agentConfig.ts, src/renderer/lib/providers/meta.ts
 // e2e-proves: src/renderer/features/settings/components/DefaultAgentSettingsCard.tsx
 // e2e-needs: neon
 import { execFileSync } from 'node:child_process';
@@ -177,6 +182,20 @@ async function checkNothingOffersIt(page) {
   await page.keyboard.press('Escape');
 }
 
+/** The create dialog names the agent new work gets, while the stored default is still Gemini. */
+async function checkCreateDialog(page) {
+  await page.getByRole('button', { name: /^New work item(?! in )/ }).click();
+  const dialog = page.getByRole('dialog');
+  const agent = dialog.getByRole('button', { name: /^Agent: / });
+  await agent.waitFor({ timeout: 15_000 });
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: shot('create-dialog') });
+  const label = await agent.getAttribute('aria-label');
+  verdict('the create dialog starts with Claude Code', label === 'Agent: Claude Code', label);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached', timeout: 15_000 });
+}
+
 async function checkSettings(page) {
   await page.getByTitle('Settings', { exact: true }).click();
   await page.getByRole('button', { name: 'Back to app' }).waitFor({ timeout: 15_000 });
@@ -251,6 +270,7 @@ async function main() {
         next.agentProvider === 'claude',
         `agent ${next.agentProvider}`
       );
+      await checkCreateDialog(page);
       await checkSettings(page);
       await checkStillThere(page);
     } catch (error) {
