@@ -168,8 +168,8 @@ function CommitPanelBody({
  * `git.*` RPCs take `(projectId, workspaceId)`. `resolveWorkspace` looks the
  * workspace up by `workspaceId` alone, and `worktrees/workspace-bridge.ts`
  * registers each worktree's workspace under its worktree id, so `worktreeId`
- * is what selects the checkout; a `not_found` means that worktree has none to
- * read (archived, being removed, or its folder is missing). `projectId` is the key the
+ * is what selects the checkout; a `not_found` means that worktree's workspace
+ * is not acquired (archived or not yet booted). `projectId` is the key the
  * bridge acquired it under (`repoId ?? mainRepoPath`), resolved in main by
  * `worktrees.getProjectId` since only git knows a repo-less item's main repo.
  */
