@@ -7,9 +7,12 @@
  *   2. From the click on, the right rail never shows a failed read, nor the raw code.
  *   3. Its commits show, and its files, without waiting for the lanes before it.
  *
+ * Then a third work item, whose folder was moved away while the app was closed: it says so in
+ * words, and once the folder is back Files fills by itself and shows a file made afterwards.
+ *
  * The lanes in line are real checkouts of one scratch repository, their rows written into the run's
  * own throw-away profile while the app is closed: making each through the app takes seconds. They
- * belong to a first work item. Both work items are deleted in the app at the end.
+ * belong to a first work item. The work items are deleted in the app at the end.
  *
  *   CHORD_E2E_VIDEO=1 node scripts/e2e/suites/open-after-restart.mjs
  *
@@ -17,10 +20,11 @@
  */
 // e2e-proves: src/main/core/worktrees/workspace-bridge.ts
 // e2e-proves: src/main/core/git/controller.ts, src/main/core/fs/controller.ts
+// e2e-proves: src/renderer/features/right-rail/lane-read-recovery.ts
 // e2e-needs: neon
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -178,6 +182,39 @@ async function openAndWatch(account, item) {
   }
 }
 
+/** `folder` is the item's checkout, moved to `<folder>-away` before this launch. */
+async function openWithFolderAway(account, item, folder) {
+  const { page } = account.instance;
+  await page.getByText(item.name, { exact: true }).first().click();
+  await page.getByRole('tab', { name: 'Files' }).click();
+  const missing = page.getByText(/^List files failed: Its folder is missing/).first();
+  await missing.waitFor({ timeout: 30_000 });
+  await page.screenshot({ path: shot('folder-missing') });
+  verdict('a lane whose folder is missing says so in words', true, await missing.innerText());
+
+  renameSync(`${folder}-away`, folder);
+  const back = Date.now();
+  const listed = (name) => page.getByText(name, { exact: true }).filter({ visible: true }).first();
+  const shows = (name) =>
+    listed(name)
+      .waitFor({ timeout: 40_000 })
+      .then(
+        () => true,
+        () => false
+      );
+  const filled = await shows('README.md');
+  await page.screenshot({ path: shot('folder-back') });
+  verdict(
+    'Files fills by itself once the folder is back',
+    filled && (await missing.count()) === 0,
+    filled ? `${Date.now() - back} ms after it` : 'still empty after 40 s'
+  );
+  writeFileSync(join(folder, 'made-later.md'), 'later\n');
+  const refreshed = await shows('made-later.md');
+  await page.screenshot({ path: shot('file-made-later') });
+  verdict('Files shows a file made afterwards', refreshed, refreshed ? 'listed' : 'not listed');
+}
+
 async function main() {
   await assertServerHealthy();
   const scratch = createScratchRepo();
@@ -192,9 +229,14 @@ async function main() {
     made.push(busy.id);
     const last = await createItem(account, `Opened first ${Date.now()}`, repo.id);
     made.push(last.id);
+    const away = await createItem(account, `Folder away ${Date.now()}`, repo.id);
+    made.push(away.id);
+    const { worktrees } = await account.call('worktrees.list', away.id);
+    const awayFolder = worktrees.find((w) => w.isPrimary).path;
     const { profileDir } = account.instance;
     await account.close({ keepProfile: true });
     putLanesInLine(profileDir, scratch, busy.id, last.id);
+    renameSync(awayFolder, `${awayFolder}-away`);
 
     account = await launchAccount({
       seedProfile: SEED,
@@ -203,6 +245,7 @@ async function main() {
     });
     try {
       await openAndWatch(account, last);
+      await openWithFolderAway(account, away, awayFolder);
     } catch (error) {
       // What the user was looking at when a check could not go on.
       await account.instance.page.screenshot({ path: shot('failure') });
