@@ -7,7 +7,7 @@ import { getRetiredAgentName, resolveDefaultAgent } from './retired-agents';
 import { agentTargets, skillScanPaths } from './skills/agentTargets';
 
 /**
- * Chord ran Gemini until 2026-12. Rows stored then still hold its id: nothing offers it any more,
+ * Chord once ran Gemini. Rows stored then still hold its id: nothing offers it any more,
  * and what those rows show still has its name.
  */
 describe('a retired agent', () => {

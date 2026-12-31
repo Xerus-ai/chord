@@ -160,7 +160,10 @@ async function main() {
     const unable = page.getByText(/can't be imported/).first();
     verdict(
       'agents that cannot list sessions are named',
-      (await unable.isVisible()) && /^Sessions from \w/.test(await unable.innerText()),
+      (await unable.isVisible()) &&
+        /^Sessions from .*(Cursor|Droid|Amp|Devin|Auggie|Kimi|Cline|Kiro)/.test(
+          await unable.innerText()
+        ),
       (await unable.innerText()).replace(/\s+/g, ' ')
     );
 

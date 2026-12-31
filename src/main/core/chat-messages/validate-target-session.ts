@@ -1,12 +1,14 @@
 import { err, ok, type Result } from '@shared/result';
+import { describeRetiredAgent, getRetiredAgentName } from '@shared/retired-agents';
 import type { AgentSessionRow } from '@main/db/schema-work-items';
 
 /**
  * Pure guard for an explicitly-requested chat session (`sendMessageToAgent`'s
  * `sessionId` argument): it must exist, belong to the work item the caller is
- * acting on, be a `chat` session (not `terminal`), and not be retired.
+ * acting on, be a `chat` session (not `terminal`), not have ended, and run an
+ * agent Chord still runs: another agent must not answer in its place.
  *
- * Kept in its own file with NO runtime imports beyond `@shared/result` (the
+ * Kept in its own file with NO runtime imports beyond `@shared` (the
  * `AgentSessionRow` import is type-only and erased at compile time) so it can
  * be unit tested under plain Node — `resolve-chat-session.ts`, where the rest
  * of this task's decision logic lives, pulls in `@main/db/client` at module
@@ -24,6 +26,7 @@ import type { AgentSessionRow } from '@main/db/schema-work-items';
 export type TargetSessionError =
   | { type: 'session_not_found'; message: string }
   | { type: 'session_not_chat'; message: string }
+  | { type: 'agent_retired'; message: string }
   | { type: 'session_done'; message: string };
 
 export function validateTargetSession(
@@ -36,6 +39,8 @@ export function validateTargetSession(
   if (row.kind !== 'chat') {
     return err({ type: 'session_not_chat', message: 'That session is a terminal, not a chat.' });
   }
+  const retiredAgent = getRetiredAgentName(row.agentProviderId);
+  if (retiredAgent) return err(describeRetiredAgent(retiredAgent));
   if (row.status === 'done') {
     return err({ type: 'session_done', message: 'That session has ended.' });
   }

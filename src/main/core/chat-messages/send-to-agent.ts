@@ -193,9 +193,6 @@ export async function sendMessageToAgent(args: {
     return err({ type: 'workspace_not_ready' as const, provisionStatus: item.provisionStatus });
   }
 
-  // A thread answers with its own agent or not at all: another one would reply inside it.
-  const retiredThread = getRetiredAgentName(targetRow?.agentProviderId);
-  if (retiredThread) return err(describeRetiredAgent(retiredThread));
   const providerId = resolveSendProvider({
     targetRowProvider: targetRow?.agentProviderId,
     requestedProvider: args.agentProviderId,

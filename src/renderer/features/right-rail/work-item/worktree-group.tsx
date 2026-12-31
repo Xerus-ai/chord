@@ -1,5 +1,6 @@
 import { GitPullRequest, MessageSquare, Play, Terminal } from 'lucide-react';
 import { labelAgentSession } from '@shared/agent-session-label';
+import { getRetiredAgentName } from '@shared/retired-agents';
 import { describeCheckoutState, type CheckoutState } from '@shared/work-item-checkout-state';
 import type { Worktree } from '@shared/worktrees';
 import type { SessionRowSummary } from '@main/core/agent-sessions/session-row-summaries';
@@ -225,6 +226,7 @@ function SessionKid({
 }) {
   const { live, word, signal, showAge } = sessionRowStatus(session);
   const label = labelAgentSession(session);
+  const resumable = !live && !getRetiredAgentName(session.agentProviderId);
 
   return (
     <button
@@ -246,14 +248,15 @@ function SessionKid({
         <span className="min-w-0 flex-1 truncate text-list-meta text-text-muted">{label}</span>
         <span
           className={cn(
-            'flex shrink-0 items-center gap-1 rounded-xs border px-1.5 py-px text-list-badge font-medium group-hover/kid:hidden',
+            'flex shrink-0 items-center gap-1 rounded-xs border px-1.5 py-px text-list-badge font-medium',
+            (live || resumable) && 'group-hover/kid:hidden',
             sessionStatusPillClass(word, signal)
           )}
         >
           {live && <span className="size-1.5 animate-pulse rounded-full bg-status-running" />}
           {word}
         </span>
-        {!live && (
+        {resumable && (
           <span
             className="hidden shrink-0 items-center rounded px-1 text-list-meta text-text-muted group-hover/kid:flex"
             aria-hidden

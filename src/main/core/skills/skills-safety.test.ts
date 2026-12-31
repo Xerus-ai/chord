@@ -264,7 +264,7 @@ describe('uninstalling a skill deletes only a folder inside ~/.agentskills', () 
     expect(fs.lstatSync(agentLink, { throwIfNoEntry: false })).toBeUndefined();
   });
 
-  // Chord linked skills into ~/.gemini until it stopped supporting Gemini (2026-12).
+  // Chord linked skills into ~/.gemini while it ran Gemini.
   it('removes its own old link from Gemini’s folder, nothing else there, and adds none', async () => {
     const settings = writeFile(path.join('.gemini', 'settings.json'), '{"mine":true}');
     const theirs = writeFile(path.join('.gemini', 'skills', 'kept', 'SKILL.md'), '# kept');

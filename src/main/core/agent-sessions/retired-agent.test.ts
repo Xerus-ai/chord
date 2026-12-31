@@ -1,4 +1,5 @@
 import path from 'node:path';
+import type { CloudCommand } from '@chord/protocol';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -20,6 +21,8 @@ const { agentSessions, chatMessages, repos, workItems, workItemWorktrees } = awa
 );
 const { agentSessionsController } = await import('./controller');
 const { resumeAgentSession } = await import('./resume-agent-session');
+const { executePrompt } = await import('@main/core/commands/command-executors');
+const { commandLedger } = await import('@main/db/schema-sync');
 const { sendMessageToAgent } = await import('@main/core/chat-messages/send-to-agent');
 
 const LANE = path.resolve('repo');
@@ -74,12 +77,29 @@ describe('a session of an agent Chord no longer runs', () => {
 
   it('is not resumed', async () => {
     expect(await resumeAgentSession('old-terminal')).toEqual(REFUSED);
+    expect(await resumeAgentSession('old-chat')).toEqual(REFUSED);
   });
 
   it('takes no message, though the work item has an agent that could answer', async () => {
     expect(await send({ sessionId: 'old-chat' })).toEqual(REFUSED);
     expect(await send({ sessionId: 'old-chat', agentProviderId: 'codex' })).toEqual(REFUSED);
     expect(db.select().from(chatMessages).all()).toEqual([]);
+  });
+
+  // Parked, it would wait for a session that never starts, and its sender would never be told.
+  it('fails a teammate’s prompt with the reason instead of keeping it waiting', () => {
+    const prompt = {
+      id: 'command-1',
+      kind: 'prompt',
+      work_item_id: 'item-1',
+      session_id: 'old-chat',
+      issuer_id: 'teammate',
+      work_item_creator_id: 'owner',
+      work_item_approval_policy: 'participants',
+      payload: { content: 'go on' },
+    } as unknown as CloudCommand;
+    expect(() => executePrompt(prompt, false)).toThrow(REFUSED.error.message);
+    expect(db.select().from(commandLedger).all()).toEqual([]);
   });
 });
 

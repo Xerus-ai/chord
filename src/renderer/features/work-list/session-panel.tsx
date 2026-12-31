@@ -42,6 +42,7 @@ import { useMentionShare } from './use-mention-share';
 import { useParticipants } from './use-participants';
 import { useSessionChatMessages } from './use-session-chat-messages';
 import { useThreadReveal } from './use-thread-reveal';
+import { useTurnHistory } from './use-turn-history';
 import { useTypingSender } from './use-typing-indicators';
 import { useWorkItemWorktrees } from './use-work-item-worktrees';
 import { useWorkItemSource } from './work-item-source';
@@ -205,7 +206,8 @@ function LocalChatThread({
 
   const lastItemCount = latestTurn?.items.length ?? 0;
   const workspaceRoot = findSessionWorktree(worktrees, session.worktreeId)?.path ?? null;
-  const transcriptSource = useLocalTranscriptSource(workItemId, workspaceRoot);
+  const onOpenArtifact = useLocalTranscriptSource(workItemId, workspaceRoot);
+  const checkpoints = useTurnHistory(workItemId);
 
   return (
     <MentionRosterProvider participants={roster}>
@@ -217,8 +219,8 @@ function LocalChatThread({
             workItemId={workItemId}
             workspaceRoot={workspaceRoot}
             followKey={`${items.length}:${lastItemCount}`}
-            onOpenArtifact={transcriptSource.onOpenArtifact}
-            checkpoints={transcriptSource.checkpoints}
+            onOpenArtifact={onOpenArtifact}
+            checkpoints={checkpoints}
             header={
               threadReveal.notFound ? <RevealNotice onDismiss={threadReveal.dismissNotice} /> : null
             }

@@ -1,5 +1,5 @@
 /**
- * An agent Chord no longer runs (Gemini, removed 2026-12-31), as a person who used it meets it
+ * An agent Chord no longer runs (Gemini), as a person who used it meets it
  * after the update, in the real built app:
  *
  *   1. A work item from before: made with Gemini, holding a Gemini chat with history and a Gemini
@@ -65,11 +65,11 @@ function writeOldRows(profileDir, workItemId, lane) {
     db.prepare('UPDATE work_items SET agent_provider = ? WHERE id = ?').run('gemini', workItemId);
     const session = db.prepare(
       `INSERT INTO agent_sessions
-         (id, work_item_id, kind, agent_provider_id, communication, cwd, status, worktree_id, created_at, last_active_at)
-       VALUES (?, ?, ?, 'gemini', 'pty', ?, 'suspended', ?, ?, ?)`
+         (id, work_item_id, kind, agent_provider_id, communication, external_session_id, cwd, status, worktree_id, created_at, last_active_at)
+       VALUES (?, ?, ?, 'gemini', 'pty', ?, ?, 'suspended', ?, ?, ?)`
     );
     for (const kind of ['chat', 'terminal'])
-      session.run(ids[kind], workItemId, kind, lane.path, lane.id, then, then);
+      session.run(ids[kind], workItemId, kind, randomUUID(), lane.path, lane.id, then, then);
     // As the bridge of an agent that ran in a terminal wrote them: replies are text, not turns.
     const message = db.prepare(
       `INSERT INTO chat_messages
@@ -106,14 +106,16 @@ async function createItem(account, name, repoId) {
   return ready;
 }
 
-/** A session's row in the rail's Work item map, where a person finds an old one. */
-const railRow = (page, state) =>
-  page.getByRole('button', { name: new RegExp(`Gemini[\\s\\S]*${state}`, 'i') }).first();
+/** An old session's row in the rail's Work item map, where a person finds it. */
+const railRow = (page, saying) =>
+  page
+    .getByRole('button', { name: /Gemini[\s\S]*ended/i })
+    .filter(saying)
+    .first();
 
 async function checkOldSessions(page, item) {
   await page.getByText(item.name, { exact: true }).first().click();
-  // Chord ends a chat with no conversation to resume when it starts; it still opens to read.
-  await railRow(page, 'ended').click();
+  await railRow(page, { hasText: PROMPT }).click();
   const notice = page.getByText(/^Gemini is no longer supported in Chord/);
   await notice.waitFor({ timeout: 30_000 });
   // Inside the chat: the rail shows the question too, as the work item's brief.
@@ -136,7 +138,7 @@ async function checkOldSessions(page, item) {
     await notice.innerText()
   );
 
-  await railRow(page, 'suspended').click();
+  await railRow(page, { hasNotText: PROMPT }).click();
   const card = page.getByRole('heading', { name: 'Gemini is no longer supported' });
   await card.waitFor({ timeout: 30_000 });
   await page.waitForTimeout(500);

@@ -82,5 +82,7 @@ describe('a retired default agent in Settings', () => {
 
     await expect.poll(() => saved).toEqual([['defaultAgent', 'claude']]);
     await expect.poll(() => note.query()).toBeNull();
+    // The pressed button is gone; the keyboard is on the choice it settled.
+    await expect.element(page.getByRole('combobox', { name: 'Default agent' })).toHaveFocus();
   });
 });
