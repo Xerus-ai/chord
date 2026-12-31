@@ -98,6 +98,11 @@ describe('deleting a work item whose lane a process still holds', () => {
 
     if (process.platform === 'win32') expect(folderHeld).toBe(true);
     expect(existsSync(lane)).toBe(false);
-    expect(listGitWorktrees(scratch.repo)).not.toContain(`held-${run}`);
+    // Whole folder names: the scratch root is `chord-delete-held-<random>`.
+    const registered = listGitWorktrees(scratch.repo)
+      .split('\n')
+      .filter((line) => line.startsWith('worktree '))
+      .map((line) => path.basename(line));
+    expect(registered).toEqual(['repo']);
   }, 30_000);
 });

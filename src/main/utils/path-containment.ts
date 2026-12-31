@@ -1,5 +1,6 @@
 import { lstatSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, posix, resolve, win32 } from 'node:path';
+import { isMissingPath } from '@main/core/utils/real-path';
 
 /**
  * Whether a path is inside a root: the one place main decides it.
@@ -57,25 +58,26 @@ export function isRealPathInside(root: string, candidate: string): boolean {
   return isPathInside(realpathSync.native(root), realpathSync.native(candidate));
 }
 
-function isMissing(error: unknown): boolean {
+/** A link that leads to itself, or a name longer than the disk allows: nothing can be at such a path. */
+function isImpossiblePath(error: unknown): boolean {
   const { code } = error as NodeJS.ErrnoException;
-  return code === 'ENOENT' || code === 'ENOTDIR';
+  return code === 'ELOOP' || code === 'ENAMETOOLONG';
 }
 
 function isLink(path: string): boolean {
   try {
     return lstatSync(path).isSymbolicLink();
   } catch (error) {
-    if (isMissing(error)) return false;
+    if (isMissingPath(error)) return false;
     throw error;
   }
 }
 
 /**
  * Where a path that may not exist yet would land: the links on the part that
- * exists resolved, the rest appended. Null when that cannot be told, because a
- * link on the way has no target or a folder cannot be read; a caller treats
- * such a path as outside.
+ * exists resolved, the rest appended. Null when it lands nowhere, because a link
+ * on the way has no target or nothing can be at the path; a caller treats such a
+ * path as outside. A folder that cannot be read throws the disk's own error.
  */
 export function resolveRealTarget(path: string): string | null {
   const missing: string[] = [];
@@ -84,7 +86,8 @@ export function resolveRealTarget(path: string): string | null {
     try {
       return join(realpathSync.native(current), ...missing);
     } catch (error) {
-      if (!isMissing(error)) return null;
+      if (isImpossiblePath(error)) return null;
+      if (!isMissingPath(error)) throw error;
     }
     if (isLink(current)) return null;
     const parent = dirname(current);

@@ -8,7 +8,7 @@ const ALL = [
   provider('claude'),
   provider('codex'),
   provider('cursor'),
-  provider('gemini'),
+  provider('droid'),
   provider('opencode'),
 ];
 
@@ -18,7 +18,7 @@ describe('partitionAgents', () => {
   it('puts detected providers on the machine side and the rest under installable', () => {
     const { onMachine, installable } = partitionAgents([provider('claude')], ALL);
     expect(ids(onMachine)).toEqual(['claude']);
-    expect(ids(installable)).toEqual(['codex', 'cursor', 'gemini', 'opencode']);
+    expect(ids(installable)).toEqual(['codex', 'cursor', 'droid', 'opencode']);
   });
 
   it('leaves the machine group empty when nothing is detected', () => {
@@ -28,8 +28,8 @@ describe('partitionAgents', () => {
   });
 
   it('never lists a detected provider under installable as well', () => {
-    const { installable } = partitionAgents([provider('cursor'), provider('gemini')], ALL);
-    expect(installable.some((p) => p.id === 'cursor' || p.id === 'gemini')).toBe(false);
+    const { installable } = partitionAgents([provider('cursor'), provider('droid')], ALL);
+    expect(installable.some((p) => p.id === 'cursor' || p.id === 'droid')).toBe(false);
   });
 
   it('keeps a harness-only agent on the machine side even though the registry also lists it', () => {
@@ -40,12 +40,12 @@ describe('partitionAgents', () => {
       ALL
     );
     expect(ids(onMachine)).toEqual(['claude', 'opencode']);
-    expect(ids(installable)).toEqual(['codex', 'cursor', 'gemini']);
+    expect(ids(installable)).toEqual(['codex', 'cursor', 'droid']);
   });
 
   it('preserves the order of the detected list', () => {
-    const { onMachine } = partitionAgents([provider('gemini'), provider('claude')], ALL);
-    expect(ids(onMachine)).toEqual(['gemini', 'claude']);
+    const { onMachine } = partitionAgents([provider('droid'), provider('claude')], ALL);
+    expect(ids(onMachine)).toEqual(['droid', 'claude']);
   });
 });
 

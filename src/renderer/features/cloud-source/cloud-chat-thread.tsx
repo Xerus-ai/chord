@@ -2,6 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo } from 'react';
 import { isValidProviderId } from '@shared/agent-provider-registry';
 import { getProvider } from '@shared/agent-providers';
+import { getRetiredAgentName } from '@shared/retired-agents';
 import {
   artifactPathTab,
   ITEM_CHAT_TAB,
@@ -13,6 +14,7 @@ import { ChatThreadView } from '@renderer/features/work-list/chat-thread-view';
 import { mentionKindsFor } from '@renderer/features/work-list/composer-access';
 import { MentionRosterProvider } from '@renderer/features/work-list/mention-roster';
 import type { MessageRevealRequest } from '@renderer/features/work-list/message-reveal-request';
+import { RetiredAgentNotice } from '@renderer/features/work-list/retired-agent-session';
 import { RevealNotice } from '@renderer/features/work-list/reveal-notice';
 import {
   TranscriptList,
@@ -86,6 +88,7 @@ export function CloudChatThread({ sessionId }: { sessionId: string | null }) {
   const agentLabel = isValidProviderId(item.agent_provider)
     ? (getProvider(item.agent_provider)?.name ?? 'Agent')
     : 'Agent';
+  const retiredAgent = getRetiredAgentName(published?.agent_provider_id);
   const ownerAgent = published && {
     agentProviderId: published.agent_provider_id,
     modelLabel: published.model_label,
@@ -97,8 +100,8 @@ export function CloudChatThread({ sessionId }: { sessionId: string | null }) {
   const { messages, pendingIds, failedIds } = feed;
 
   const items = useMemo(
-    () => buildCloudTranscript(selectThreadMessages(messages, sessionId)),
-    [messages, sessionId]
+    () => buildCloudTranscript(selectThreadMessages(messages, sessionId), item.sessions ?? []),
+    [messages, sessionId, item.sessions]
   );
 
   // A notification's message (step 5): page the item's feed back to it.
@@ -191,20 +194,24 @@ export function CloudChatThread({ sessionId }: { sessionId: string | null }) {
           />
         }
         composer={
-          <ChatInput
-            workItemId={item.id}
-            participants={roster}
-            mentionRoster={mentionRoster ?? undefined}
-            mentionKinds={mentionKindsFor(capabilities)}
-            agentLabel={agentLabel}
-            untaggedAudience={composer.untaggedAudience}
-            access={composer.access}
-            onSend={composer.onSend}
-            onDraftChange={composer.onDraftChange}
-            onBlur={composer.onBlur}
-            errorNotice={composer.errorNotice}
-            ownerAgent={ownerAgent}
-          />
+          retiredAgent ? (
+            <RetiredAgentNotice agentName={retiredAgent} viewer="member" />
+          ) : (
+            <ChatInput
+              workItemId={item.id}
+              participants={roster}
+              mentionRoster={mentionRoster ?? undefined}
+              mentionKinds={mentionKindsFor(capabilities)}
+              agentLabel={agentLabel}
+              untaggedAudience={composer.untaggedAudience}
+              access={composer.access}
+              onSend={composer.onSend}
+              onDraftChange={composer.onDraftChange}
+              onBlur={composer.onBlur}
+              errorNotice={composer.errorNotice}
+              ownerAgent={ownerAgent}
+            />
+          )
         }
       />
     </MentionRosterProvider>

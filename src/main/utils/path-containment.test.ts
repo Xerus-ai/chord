@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { removeDirSync } from '@main/lib/remove-dir-sync';
+import { CAN_DENY_FOLDER, denyFolder } from './_testing/deny-folder';
 import { isPathInside, isRealPathInside, relativeInside, resolvesInside } from './path-containment';
 
 const win = String.raw;
@@ -84,6 +85,23 @@ describe('containment through links', () => {
     const linkedRoot = join(temp, 'root-link');
     expect(resolvesInside(linkedRoot, join(linkedRoot, 'real', 'new.md'))).toBe(true);
     expect(resolvesInside(linkedRoot, join(linkedRoot, 'out', 'secret.md'))).toBe(false);
+  });
+
+  it('takes a link that leads to itself as outside: nothing can be there', () => {
+    symlinkSync(join(root, 'loop'), join(root, 'loop'), 'junction');
+    expect(resolvesInside(root, join(root, 'loop', 'x.md'))).toBe(false);
+  });
+
+  // "Outside the project" would send the user looking for a link when the folder is only locked.
+  it.runIf(CAN_DENY_FOLDER)('fails with the disk error on a folder it cannot read', () => {
+    const locked = join(root, 'locked');
+    mkdirSync(join(locked, 'docs'), { recursive: true });
+    const restore = denyFolder(locked);
+    try {
+      expect(() => resolvesInside(root, join(locked, 'docs'))).toThrow(/EPERM|EACCES/);
+    } finally {
+      restore();
+    }
   });
 
   it('isRealPathInside reports a missing file as ENOENT for the caller to map', () => {

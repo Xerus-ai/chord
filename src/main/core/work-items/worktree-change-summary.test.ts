@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
 import { removeDirSync } from '@main/lib/remove-dir-sync';
 import { readWorktreeBranchState, readWorktreeChangeSummary } from './worktree-change-summary';
@@ -100,16 +100,70 @@ describe('readWorktreeChangeSummary', () => {
     });
   });
 
-  it('reports a folder git refuses as unreadable, with git’s reason', async () => {
-    const notARepo = fs.mkdtempSync(path.join(os.tmpdir(), 'chord-not-a-repo-'));
-    try {
+  describe('a folder git refuses', () => {
+    const NOT_A_REPOSITORY =
+      'the folder is not in a Git repository. If its repository was moved or renamed, put it back where it was.';
+    let notARepo: string;
+    let logged: string[];
+
+    beforeEach(() => {
+      notARepo = fs.mkdtempSync(path.join(os.tmpdir(), 'chord-not-a-repo-'));
+      logged = [];
+      vi.spyOn(console, 'warn').mockImplementation((...input: unknown[]) => {
+        logged.push(JSON.stringify(input));
+      });
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      removeDirSync(notARepo);
+    });
+
+    it('is unreadable with a plain reason, and git’s own text is in the log', async () => {
       const branch = await readWorktreeBranchState(notARepo);
 
-      expect(branch.kind).toBe('unreadable');
-      if (branch.kind !== 'unreadable') return;
-      expect(branch.message.startsWith(`Git could not read ${notARepo}`)).toBe(true);
-    } finally {
-      removeDirSync(notARepo);
-    }
+      expect(branch).toEqual({
+        kind: 'unreadable',
+        message: `Git could not read ${notARepo}: ${NOT_A_REPOSITORY}`,
+      });
+      expect(logged).toHaveLength(1);
+      expect(logged[0]).toContain('fatal: not a git repository');
+      expect(logged[0]).toContain(JSON.stringify(notARepo));
+    });
+
+    it('gives a compare base git cannot read the same plain reason, and logs git’s text', async () => {
+      const summary = await readWorktreeChangeSummary(
+        { path: notARepo, branchName: 'chord/kept', targetRef: 'origin/main' },
+        { kind: 'readable', info: { currentBranch: 'chord/kept', defaultBranch: 'main' } },
+        'upstream'
+      );
+
+      expect(summary).toEqual({
+        compareBase: {
+          kind: 'unreadable',
+          message: `Could not read the compare base of chord/kept: ${NOT_A_REPOSITORY}`,
+        },
+        diffStats: null,
+      });
+      expect(logged).toHaveLength(1);
+      expect(logged[0]).toContain('fatal: not a git repository');
+      expect(logged[0]).toContain(JSON.stringify(notARepo));
+    });
+
+    it('names the branch of a lane whose branch was deleted or renamed', async () => {
+      const branch = await readWorktreeBranchState(kept);
+
+      const summary = await readWorktreeChangeSummary(
+        { path: kept, branchName: 'chord/renamed-away', targetRef: 'origin/main' },
+        branch,
+        'upstream'
+      );
+
+      expect(summary.compareBase).toEqual({
+        kind: 'unreadable',
+        message:
+          'Could not read the compare base of chord/renamed-away: the branch chord/renamed-away no longer exists. It was renamed or deleted outside Chord; create it again to compare against its upstream.',
+      });
+    });
   });
 });

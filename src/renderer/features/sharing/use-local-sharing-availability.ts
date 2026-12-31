@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from 'react';
 import { isOwnedByAnotherAccount } from '@shared/work-item-ownership';
-import type { WorkItemRow } from '@main/db/schema-work-items';
+import type { WorkItemRow } from '@shared/work-item-rows';
 import { useAccountSession, useAuthState } from '@renderer/lib/hooks/useAccount';
 import type { SharingPerson } from './sharing-api';
 import {

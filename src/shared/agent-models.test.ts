@@ -3,7 +3,6 @@ import { buildModelArgs, getStaticProviderControls } from './agent-models';
 
 describe('getStaticProviderControls', () => {
   it('serves per-provider catalogs for agents with a verified model flag', () => {
-    expect(getStaticProviderControls('gemini')?.models?.length).toBeGreaterThan(0);
     expect(getStaticProviderControls('cursor')?.models?.length).toBeGreaterThan(0);
   });
 
@@ -20,10 +19,6 @@ describe('getStaticProviderControls', () => {
 
 describe('buildModelArgs', () => {
   it('emits plain model flags for PTY providers', () => {
-    expect(buildModelArgs('gemini', { model: 'gemini-3-pro-preview', effort: null })).toEqual([
-      '-m',
-      'gemini-3-pro-preview',
-    ]);
     expect(buildModelArgs('cursor', { model: 'composer-2.5', effort: null })).toEqual([
       '--model',
       'composer-2.5',
@@ -38,7 +33,7 @@ describe('buildModelArgs', () => {
   });
 
   it('emits nothing for an empty selection or an uncataloged provider', () => {
-    expect(buildModelArgs('gemini', { model: null, effort: null })).toEqual([]);
+    expect(buildModelArgs('cursor', { model: null, effort: null })).toEqual([]);
     expect(buildModelArgs('codex', { model: 'gpt-5.5', effort: 'high' })).toEqual([]);
     expect(buildModelArgs('droid', { model: 'gpt-5.4', effort: 'high' })).toEqual([]);
     expect(buildModelArgs('claude', { model: 'sonnet', effort: 'high' })).toEqual([]);

@@ -264,6 +264,24 @@ describe('uninstalling a skill deletes only a folder inside ~/.agentskills', () 
     expect(fs.lstatSync(agentLink, { throwIfNoEntry: false })).toBeUndefined();
   });
 
+  // Chord linked skills into ~/.gemini while it ran Gemini.
+  it('removes its own old link from Gemini’s folder, nothing else there, and adds none', async () => {
+    const settings = writeFile(path.join('.gemini', 'settings.json'), '{"mine":true}');
+    const theirs = writeFile(path.join('.gemini', 'skills', 'kept', 'SKILL.md'), '# kept');
+    const skills = await loadSkills();
+    await skills.createSkill('mine', 'test');
+    await skills.createSkill('kept', 'test');
+    expect(fs.readdirSync(path.join(home, '.gemini', 'skills'))).toEqual(['kept']);
+    const oldLink = link(path.join('.gemini', 'skills', 'mine'), path.join(skillsRoot(), 'mine'));
+
+    await skills.uninstallSkill('mine');
+    await skills.uninstallSkill('kept');
+
+    expect(fs.lstatSync(oldLink, { throwIfNoEntry: false })).toBeUndefined();
+    expect(fs.readFileSync(theirs, 'utf-8')).toBe('# kept');
+    expect(fs.readFileSync(settings, 'utf-8')).toBe('{"mine":true}');
+  });
+
   it('uninstalls a folder the user named outside the create rules', async () => {
     writeFile(path.join('.agentskills', 'My_Skill v2', 'SKILL.md'), '---\nname: x\n---\n');
     const skills = await loadSkills();

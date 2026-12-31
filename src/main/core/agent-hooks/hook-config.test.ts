@@ -160,7 +160,7 @@ describe('prepareAgentHookLaunch — Pi', () => {
 
 describe('prepareAgentHookLaunch — agents without Chord hooks', () => {
   it('adds no flag and writes nothing', async () => {
-    const result = await launch('gemini');
+    const result = await launch('cursor');
 
     expect(result.args).toEqual([]);
     expect(existsSync(t.launchDir)).toBe(false);

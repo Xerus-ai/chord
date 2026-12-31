@@ -75,6 +75,17 @@ describe('a collab socket that has not signed in', () => {
     await gone;
   });
 
+  it('is closed at once for a frame that cannot be read, which names no document to count it for', async () => {
+    const socket = connect();
+    expect(await upgradeOutcome(socket)).toBe('open');
+    const reason = new Promise<string>((resolve) =>
+      socket.once('close', (_code, why: Buffer) => resolve(why.toString()))
+    );
+    // A length that never ends: the document's name cannot be decoded.
+    socket.send(new Uint8Array([0x80]));
+    expect(await reason).toBe('unreadable frame');
+  });
+
   it('is closed after many small frames for many documents', async () => {
     const socket = connect();
     expect(await upgradeOutcome(socket)).toBe('open');
