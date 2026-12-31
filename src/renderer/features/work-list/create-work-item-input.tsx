@@ -1,6 +1,7 @@
 import { Link2, Send } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { isValidProviderId, type AgentProviderId } from '@shared/agent-provider-registry';
+import type { AgentProviderId } from '@shared/agent-provider-registry';
+import { resolveDefaultAgent } from '@shared/retired-agents';
 import type { RepoRow } from '@main/db/schema-work-items';
 import {
   buildCreateWorkItemArgs,
@@ -30,7 +31,7 @@ export function CreateWorkItemInput({
   // pill reflects the `defaultAgent` setting rather than a literal of its own.
   const { value: defaultAgent } = useAppSettingsKey('defaultAgent');
   const [agentOverride, setAgentOverride] = useState<AgentProviderId | null>(null);
-  const agent = agentOverride ?? (isValidProviderId(defaultAgent) ? defaultAgent : null);
+  const agent = agentOverride ?? (defaultAgent ? resolveDefaultAgent(defaultAgent) : null);
   const [repos, setRepos] = useState<RepoPickerRow[]>([]);
   const [selectedRepoId, setSelectedRepoId] = useState<string | null>(null);
   const [ticketLink, setTicketLink] = useState('');

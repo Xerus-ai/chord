@@ -1,17 +1,14 @@
-import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { isValidProviderId, type AgentProviderId } from '@shared/agent-provider-registry';
 import { getProvider } from '@shared/agent-providers';
+import { getRetiredAgentName } from '@shared/retired-agents';
 import type { AgentSessionRow } from '@main/db/schema-work-items';
-import { useWatchArtifactSourceDrift } from '@renderer/features/artifacts/use-artifact-source-drift';
-import { invalidateWorkItemArtifacts } from '@renderer/features/artifacts/use-work-item-artifacts';
 import { useLocalSharingAvailabilityOf } from '@renderer/features/sharing/use-local-sharing-availability';
 import { StateCard } from '@renderer/lib/components/state-card';
 import { toast } from '@renderer/lib/hooks/use-toast';
 import { useWorkItems } from '@renderer/lib/hooks/use-work-items';
 import { rpc } from '@renderer/lib/ipc';
-import { artifactPathTab, type StripTab } from './center-tab';
-import { openCenterTab, type OpenTabOptions } from './center-tabs-store';
+import type { StripTab } from './center-tab';
 import { ChatInput } from './chat-input';
 import type { ResolvedRoute } from './chat-routing';
 import { ChatThreadView } from './chat-thread-view';
@@ -24,6 +21,7 @@ import { MentionShareBar } from './mention-share-bar';
 import type { MessageRevealRequest } from './message-reveal-request';
 import { PermissionCard } from './permission-card';
 import { QuestionCard } from './question-card';
+import { RetiredAgentSession } from './retired-agent-session';
 import { RevealNotice } from './reveal-notice';
 import { SendErrorStrip } from './send-error-strip';
 import { findSessionWorktree } from './session-tab-model';
@@ -38,6 +36,7 @@ import {
 import { useAgentTurns } from './turn-stream-context';
 import { useChatSend } from './use-chat-send';
 import { useComposerSettings } from './use-composer-settings';
+import { useLocalTranscriptSource } from './use-local-transcript-source';
 import { useMentionRoster } from './use-mention-roster';
 import { useMentionShare } from './use-mention-share';
 import { useParticipants } from './use-participants';
@@ -95,27 +94,6 @@ function useStopSession(workItemId: string, sessionId: string) {
       });
     });
   }, [workItemId, sessionId]);
-}
-
-/**
- * The owner's transcript parts: artifact chips open in the owner's layout
- * (refetching the local list, so a fresh artifact's tab is never judged
- * deleted), turn checkpoints, and the drift watcher, which measures artifacts
- * against files on this machine.
- */
-function useLocalTranscriptSource(workItemId: string, workspaceRoot: string | null) {
-  const queryClient = useQueryClient();
-  const { layoutKey } = useWorkItemSource();
-  const checkpoints = useTurnHistory(workItemId);
-  useWatchArtifactSourceDrift(workspaceRoot ? workItemId : null);
-  const onOpenArtifact = useCallback(
-    (artifactId: string, title: string, options?: OpenTabOptions) => {
-      openCenterTab(layoutKey, artifactPathTab(artifactId, title), options);
-      void invalidateWorkItemArtifacts(queryClient, workItemId);
-    },
-    [queryClient, layoutKey, workItemId]
-  );
-  return { onOpenArtifact, checkpoints };
 }
 
 /** The owner's chat thread: this machine's rows and turn stream, and the full composer. */
@@ -228,7 +206,8 @@ function LocalChatThread({
 
   const lastItemCount = latestTurn?.items.length ?? 0;
   const workspaceRoot = findSessionWorktree(worktrees, session.worktreeId)?.path ?? null;
-  const transcriptSource = useLocalTranscriptSource(workItemId, workspaceRoot);
+  const onOpenArtifact = useLocalTranscriptSource(workItemId, workspaceRoot);
+  const checkpoints = useTurnHistory(workItemId);
 
   return (
     <MentionRosterProvider participants={roster}>
@@ -240,8 +219,8 @@ function LocalChatThread({
             workItemId={workItemId}
             workspaceRoot={workspaceRoot}
             followKey={`${items.length}:${lastItemCount}`}
-            onOpenArtifact={transcriptSource.onOpenArtifact}
-            checkpoints={transcriptSource.checkpoints}
+            onOpenArtifact={onOpenArtifact}
+            checkpoints={checkpoints}
             header={
               threadReveal.notFound ? <RevealNotice onDismiss={threadReveal.dismissNotice} /> : null
             }
@@ -352,6 +331,10 @@ function LocalChatThread({
  * `WorkItemSourceProvider` for the work item.
  */
 export function SessionPanel({ session }: { session: AgentSessionRow }) {
+  const retiredAgent = getRetiredAgentName(session.agentProviderId);
+  if (retiredAgent) {
+    return <RetiredAgentSession key={session.id} session={session} agentName={retiredAgent} />;
+  }
   if (session.kind === 'terminal') {
     return <WorkItemTerminal key={session.id} sessionId={session.id} />;
   }

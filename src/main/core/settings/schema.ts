@@ -1,5 +1,5 @@
 import z from 'zod';
-import { AGENT_PROVIDER_IDS } from '@shared/agent-provider-registry';
+import { AGENT_PROVIDER_IDS, DEFAULT_AGENT_ID } from '@shared/agent-provider-registry';
 import { AGENT_PROVIDERS } from '@shared/agent-providers';
 import { PREFERRED_ARTIFACT_FORMATS } from '@shared/artifact-formats';
 import { CONFLUENCE_UPDATE_MODES } from '@shared/confluence';
@@ -7,7 +7,7 @@ import { gitAiSettingsSchema } from '@shared/git-ai';
 import { COMPARE_BASE_MODES, SOURCE_CONTROL_GROUP_ORDERS } from '@shared/git-settings';
 import { openInAppIdSchema } from '@shared/open-in-apps';
 import { WORKTREE_SOURCE_VISIBILITIES } from '@shared/worktree-sources';
-import { DEFAULT_AGENT_ID, DEFAULT_REVIEW_PROMPT } from './settings-registry';
+import { DEFAULT_REVIEW_PROMPT } from './settings-registry';
 
 export const localProjectSettingsSchema = z.object({
   defaultProjectsDirectory: z.string(),

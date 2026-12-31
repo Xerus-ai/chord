@@ -3,7 +3,7 @@ import type { WorkItemImportableSessions } from '@shared/session-import';
 import { selectFoundSessionsNotes } from './found-sessions-notes-model';
 
 /**
- * "Sessions from Gemini, Droid can't be imported…" sat under the Worktrees of
+ * "Sessions from Cursor, Droid can't be imported…" sat under the Worktrees of
  * every work item, a brand-new one included, and in every history-e2e
  * screenshot (devstation-6re). A note on what the import list leaves out
  * belongs where the list offers something; a source that failed to list is an
@@ -26,7 +26,7 @@ const offering: WorkItemImportableSessions = {
     },
   ],
 };
-const installed = new Set(['claude', 'gemini', 'droid']);
+const installed = new Set(['claude', 'cursor', 'droid']);
 
 describe('selectFoundSessionsNotes', () => {
   it('says nothing about agents that cannot import when nothing is offered', () => {
@@ -44,7 +44,7 @@ describe('selectFoundSessionsNotes', () => {
       installed
     );
 
-    expect(notes.terminalOnly).toEqual(expect.arrayContaining(['Gemini', 'Droid']));
+    expect(notes.terminalOnly).toEqual(expect.arrayContaining(['Cursor', 'Droid']));
     expect(notes.unsupported).toHaveLength(1);
   });
 

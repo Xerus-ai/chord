@@ -1,6 +1,7 @@
 import { ChevronDown } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { isValidProviderId, type AgentProviderId } from '@shared/agent-provider-registry';
+import type { AgentProviderId } from '@shared/agent-provider-registry';
+import { resolveDefaultAgent } from '@shared/retired-agents';
 import type { RepoRow } from '@main/db/schema-work-items';
 import { REPOS_CHANGED_EVENT } from '@renderer/features/settings/create-repository';
 import { useAppSettingsKey } from '@renderer/features/settings/use-app-settings-key';
@@ -79,7 +80,7 @@ export function CreateWorkItemDialog({ onSuccess, onClose, initialRepoId, initia
 
   const { value: defaultAgent } = useAppSettingsKey('defaultAgent');
   const [agentOverride, setAgentOverride] = useState<AgentProviderId | null>(null);
-  const agent = agentOverride ?? (isValidProviderId(defaultAgent) ? defaultAgent : null);
+  const agent = agentOverride ?? (defaultAgent ? resolveDefaultAgent(defaultAgent) : null);
 
   const smartRef = useRef<HTMLInputElement>(null);
   const promptRef = useRef<HTMLTextAreaElement>(null);
