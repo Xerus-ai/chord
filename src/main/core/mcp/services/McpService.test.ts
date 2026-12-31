@@ -1,6 +1,7 @@
 import * as fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import * as toml from 'smol-toml';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { McpServer } from '@shared/mcp/types';
 import { McpConfigParseError } from '../utils/config-io';
@@ -202,6 +203,149 @@ describe('McpService.saveServer', () => {
     await expect(service.saveServer(stdioServer('my server/hack', ['claude']))).rejects.toThrow(
       'Invalid server name'
     );
+  });
+});
+
+describe('McpService.saveServer on an entry the agent already has', () => {
+  const codexToml = () => path.join(home, '.codex', 'config.toml');
+  const opencodeJson = () => path.join(home, '.config', 'opencode', 'opencode.json');
+  const copilotJson = () => path.join(home, '.copilot', 'mcp-config.json');
+
+  async function write(file: string, content: string): Promise<void> {
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, content);
+  }
+
+  async function loadOne(): Promise<McpServer> {
+    const { installed } = await service.loadAll();
+    expect(installed).toHaveLength(1);
+    return installed[0];
+  }
+
+  const codexServers = async () => toml.parse(await fs.readFile(codexToml(), 'utf-8')).mcp_servers;
+
+  it('keeps a Codex server disabled, with its timeout', async () => {
+    await write(
+      codexToml(),
+      '[mcp_servers.docs]\ncommand = "npx"\nargs = ["old"]\nenabled = false\nstartup_timeout_sec = 90\n'
+    );
+
+    await service.saveServer({ ...(await loadOne()), args: ['new'] });
+
+    expect(await codexServers()).toEqual({
+      docs: { command: 'npx', args: ['new'], enabled: false, startup_timeout_sec: 90 },
+    });
+  });
+
+  it('keeps OpenCode servers disabled, local and remote', async () => {
+    const mcp = {
+      local: { type: 'local', command: ['npx', 'old'], enabled: false, timeout: 9000 },
+      remote: { type: 'remote', url: 'https://old.example.com', enabled: false, oauth: false },
+    };
+    await write(opencodeJson(), JSON.stringify({ mcp }));
+    const { installed } = await service.loadAll();
+    const byName = (name: string) => installed.find((server) => server.name === name)!;
+
+    await service.saveServer({ ...byName('local'), args: ['new'] });
+    await service.saveServer({ ...byName('remote'), url: 'https://new.example.com' });
+
+    expect((await readJson(opencodeJson())).mcp).toEqual({
+      local: { type: 'local', command: ['npx', 'new'], enabled: false, timeout: 9000 },
+      remote: {
+        type: 'remote',
+        url: 'https://new.example.com',
+        headers: { Accept: 'application/json, text/event-stream' },
+        enabled: false,
+        oauth: false,
+      },
+    });
+  });
+
+  it('does not widen the tools a Copilot server is limited to', async () => {
+    const docs = { type: 'local', command: 'npx', args: ['old'], tools: ['read'] };
+    await write(copilotJson(), JSON.stringify({ mcpServers: { docs } }));
+
+    await service.saveServer({ ...(await loadOne()), args: ['new'] });
+
+    expect((await readJson(copilotJson())).mcpServers).toEqual({
+      docs: { type: 'local', command: 'npx', args: ['new'], tools: ['read'] },
+    });
+  });
+
+  it('writes the new URL of a Qwen server beside its own fields', async () => {
+    const qwen = path.join(home, '.qwen', 'settings.json');
+    const docs = { httpUrl: 'https://old.example.com', timeout: 9000, trust: true };
+    await write(qwen, JSON.stringify({ mcpServers: { docs } }));
+
+    await service.saveServer({ ...(await loadOne()), url: 'https://new.example.com' });
+
+    const headers = { Accept: 'application/json, text/event-stream' };
+    expect((await readJson(qwen)).mcpServers).toEqual({
+      docs: { ...docs, httpUrl: 'https://new.example.com', headers },
+    });
+  });
+
+  it('removes the arguments, env and headers cleared in the form', async () => {
+    const local = { command: 'npx', args: ['a'], env: { KEY: 'k' }, timeout: 5 };
+    const hosted = { type: 'http', url: 'https://example.com', headers: { 'X-Key': 'k' } };
+    await write(claudeJson(), JSON.stringify({ mcpServers: { local, hosted } }));
+
+    await service.saveServer({
+      name: 'local',
+      transport: 'stdio',
+      command: 'npx',
+      providers: ['claude'],
+    });
+    await service.saveServer({
+      name: 'hosted',
+      transport: 'http',
+      url: 'https://example.com',
+      providers: ['claude'],
+    });
+
+    expect((await readJson(claudeJson())).mcpServers).toEqual({
+      local: { command: 'npx', timeout: 5 },
+      hosted: { type: 'http', url: 'https://example.com' },
+    });
+  });
+
+  it("does not copy one agent's own fields to another", async () => {
+    await write(codexToml(), '[mcp_servers.docs]\ncommand = "npx"\nenabled = false\n');
+
+    await service.saveServer({ ...(await loadOne()), providers: ['codex', 'claude'] });
+
+    expect((await readJson(claudeJson())).mcpServers).toEqual({ docs: { command: 'npx' } });
+    expect(await codexServers()).toEqual({ docs: { command: 'npx', enabled: false } });
+  });
+
+  // Codex refuses its whole config over an HTTP field on a stdio server.
+  it('drops the fields of the old transport when it changes, and stays disabled', async () => {
+    await write(
+      codexToml(),
+      '[mcp_servers.docs]\nurl = "https://example.com"\nbearer_token_env_var = "T"\n' +
+        'http_headers_helper = "/bin/token"\nhttp_headers_helper_env_vars = ["T"]\n' +
+        'enabled = false\ntool_timeout_sec = 30\n'
+    );
+    const docs = { type: 'stdio', command: 'npx', cwd: '/repo', disabled: true };
+    await write(cursorJson(), JSON.stringify({ mcpServers: { docs } }));
+
+    await service.saveServer(stdioServer('docs', ['codex', 'cursor']));
+    expect(await codexServers()).toEqual({
+      docs: { command: 'npx', args: ['-y', 'docs'], enabled: false, tool_timeout_sec: 30 },
+    });
+    expect((await readJson(cursorJson())).mcpServers).toEqual({
+      docs: { ...docs, args: ['-y', 'docs'] },
+    });
+
+    await service.saveServer({
+      name: 'docs',
+      transport: 'http',
+      url: 'https://example.com',
+      providers: ['cursor'],
+    });
+    expect((await readJson(cursorJson())).mcpServers).toEqual({
+      docs: { url: 'https://example.com', headers: {}, disabled: true },
+    });
   });
 });
 
