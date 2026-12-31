@@ -161,6 +161,28 @@ describe('McpService.saveServer', () => {
     expect(await fs.readFile(codexToml, 'utf-8')).toBe(original);
   });
 
+  // OpenCode names the variables `environment`; Chord used to write them as `env`.
+  it.each(['environment', 'env'])(
+    'keeps the credentials an OpenCode server holds under %s when it is saved unchanged',
+    async (key) => {
+      const opencodeJson = path.join(home, '.config', 'opencode', 'opencode.json');
+      const server = { type: 'local', command: ['npx', '-y', 'docs'], enabled: true };
+      await fs.mkdir(path.dirname(opencodeJson), { recursive: true });
+      await fs.writeFile(
+        opencodeJson,
+        JSON.stringify({ mcp: { docs: { ...server, [key]: { TOKEN: 't' } } } })
+      );
+
+      const [loaded] = (await service.loadAll()).installed;
+      expect(loaded.env).toEqual({ TOKEN: 't' });
+      await service.saveServer(loaded);
+
+      expect((await readJson(opencodeJson)).mcp).toEqual({
+        docs: { ...server, environment: { TOKEN: 't' } },
+      });
+    }
+  );
+
   it('rejects adding an HTTP server to an agent that cannot hold one', async () => {
     const save = service.saveServer({
       name: 'docs',
