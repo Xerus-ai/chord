@@ -24,11 +24,6 @@
       "count": 2
     }
   },
-  "src/main/core/account/services/workos-auth-service.ts": {
-    "chord/no-silent-catch": {
-      "count": 1
-    }
-  },
   "src/main/core/acp/acp-sdk-client.test.ts": {
     "chord/no-silent-catch": {
       "count": 2
