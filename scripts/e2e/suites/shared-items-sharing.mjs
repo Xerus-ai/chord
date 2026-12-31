@@ -31,9 +31,9 @@
  * teammate is in the Work item chat tab, and present (9d-9e), and that chat
  * names its agents only once it holds two (9i-9k, devstation-eu3h.6;
  * sharing/teammate-item-chat-checks.mjs); the teammate's @ menu offers a team
- * member not on the item only once it is open to the team (9g-9h,
- * sharing/teammate-mention-checks.mjs; needs a third team member); the owner in a chat rings for the
- * teammate, and in a split presence follows the focused pane (8j-8k, last,
+ * member not on the item only once it is open to the team (9g-9h, sharing/teammate-mention-checks.mjs;
+ * needs a third team member); both see one Changes total (9i-9l, sharing/teammate-view-checks.mjs); the owner
+ * in a chat rings for the teammate, and in a split presence follows the focused pane (8j-8k, last,
  * sharing/teammate-presence-checks.mjs).
  *
  *   node scripts/e2e/lib/build-e2e-app.mjs   # the app in .e2e-app/
@@ -66,6 +66,7 @@ import { runTeammateMentionChecks } from '../lib/sharing/teammate-mention-checks
 import { runTeammatePresenceChecks } from '../lib/sharing/teammate-presence-checks.mjs';
 import { findFrameWith, followLink, SHOT_DIR } from '../lib/sharing/teammate-ui-helpers.mjs';
 import {
+  runChangesTotalChecks,
   runScopedViewChecks,
   runTeammateViewChecks,
 } from '../lib/sharing/teammate-view-checks.mjs';
@@ -371,6 +372,7 @@ try {
     results,
     shot,
   });
+  await runChangesTotalChecks({ author, mate, stamp, cleanup, results, shot });
   const { org_id: orgId } = expectStatus(await author.api('GET', itemPath), 200, 'the work item');
   await runTeammateItemChatChecks({ author, mate, orgId, stamp, cleanup, results, shot });
   await runTeammateMentionChecks({ author, mate, orgId, stamp, cleanup, results, shot });
