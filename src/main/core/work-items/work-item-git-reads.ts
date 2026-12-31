@@ -1,10 +1,12 @@
 import { execFile } from 'node:child_process';
+import { resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { parseNumstat } from '@main/core/git/numstat';
-import { readWorkingTreeFile } from '@main/core/git/read-working-tree-file';
 import { readUntrackedLineCounts } from '@main/core/git/untracked-line-counts';
 import { WORKING_TREE_DIFF } from '@main/core/git/working-tree-diff';
+import { readWorkingTreeFile } from '@main/core/git/working-tree-file';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
+import { relativeInside } from '@main/utils/path-containment';
 import { existsInHead, getStagedPaths } from './file-revert';
 
 const execFileAsync = promisify(execFile);
@@ -100,6 +102,22 @@ export async function readGitLog(repoPath: string, maxCount: number): Promise<Gi
   });
 }
 
+/** A changed path's text on disk, '' when git would call it deleted. */
+async function readModifiedSide(repoPath: string, filePath: string): Promise<string> {
+  const relative = relativeInside(repoPath, resolve(repoPath, filePath));
+  if (!relative) throw new Error(`readFileDiff: ${filePath} is outside the checkout`);
+  try {
+    // Null: the file sits behind a linked folder, outside this checkout.
+    const content = await readWorkingTreeFile(repoPath, relative.split(sep).join('/'));
+    return content?.toString('utf8') ?? '';
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    // ENOTDIR: the folder it was in is a file now.
+    if (code === 'ENOENT' || code === 'ENOTDIR') return '';
+    throw error;
+  }
+}
+
 /**
  * The two sides the diff viewer renders. An empty side is a real state — a file
  * added since HEAD has no original, a deleted one has no current content — but
@@ -110,7 +128,7 @@ export async function readFileDiff(
   repoPath: string,
   filePath: string
 ): Promise<{ original: string; modified: string }> {
-  const modified = await readWorkingTreeFile(repoPath, filePath);
+  const modified = await readModifiedSide(repoPath, filePath);
   const original = (await existsInHead(repoPath, filePath))
     ? await runGit(repoPath, ['show', `HEAD:${filePath}`], DIFF_MAX_BUFFER)
     : '';

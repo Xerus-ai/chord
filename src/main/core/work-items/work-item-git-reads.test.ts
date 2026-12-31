@@ -207,8 +207,6 @@ describe('readFileDiff', () => {
       removeDirSync(outside);
     });
 
-    const asGitSpells = (target: string) => target.split(path.sep).join('/');
-
     it.skipIf(process.platform === 'win32')(
       'shows where a link leads, not the file outside the checkout it leads to',
       async () => {
@@ -249,7 +247,8 @@ describe('readFileDiff', () => {
         modified: '',
       });
       const { modified } = await readFileDiff(repo, 'docs');
-      expect(modified.replace(/\/$/, '')).toBe(asGitSpells(outside));
+      // Windows gives a junction's target a trailing separator.
+      expect(path.resolve(modified)).toBe(path.resolve(outside));
     });
 
     it('has no old text for a link that took the place of a folder', async () => {
