@@ -83,7 +83,12 @@ export class CollabSocketBudget {
       this.refuse('rate limit exceeded');
       return false;
     }
-    const { address, isSignIn } = readHeader(frame);
+    const header = readHeader(frame);
+    if (header === null) {
+      this.refuse('unreadable frame');
+      return false;
+    }
+    const { address, isSignIn } = header;
     // Hocuspocus's own routing: `name\0session` falls back to the plain name.
     const documentName = address.split('\0')[0]!;
     if (this.joined.has(address) || this.joined.has(documentName)) return true;
@@ -149,13 +154,13 @@ export class CollabSocketBudget {
   }
 }
 
-/** What a frame is for; no address when it is one Hocuspocus will not be able to read either. */
-function readHeader(frame: Uint8Array): { address: string; isSignIn: boolean } {
+/** What a frame is for; null when it cannot be decoded, which Hocuspocus could not do either. */
+function readHeader(frame: Uint8Array): { address: string; isSignIn: boolean } | null {
   try {
     const message = new IncomingMessage(frame);
     const address = message.readVarString();
     return { address, isSignIn: message.readVarUint() === MessageType.Auth };
   } catch {
-    return { address: '', isSignIn: false };
+    return null;
   }
 }

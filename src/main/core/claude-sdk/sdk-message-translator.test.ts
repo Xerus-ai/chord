@@ -171,6 +171,50 @@ describe('createSDKMessageTranslator', () => {
     expect(events.map((e) => e.type)).toEqual(['usage', 'turn_completed']);
   });
 
+  it('ends the turn after a result that failed', () => {
+    const events = createSDKMessageTranslator()(
+      sdk({
+        type: 'result',
+        subtype: 'error_during_execution',
+        errors: ['interrupted'],
+        session_id: 'sess',
+        uuid: 'uuid-result',
+      })
+    );
+
+    expect(events).toEqual([
+      { type: 'error', message: 'Session ended: interrupted' },
+      { type: 'turn_completed' },
+    ]);
+  });
+
+  it('counts cached input in the turn’s input tokens', () => {
+    // Reported by Claude Code 2.1.265 for one short turn. With prompt caching
+    // on, `input_tokens` is only what the cache did not cover.
+    const usage = {
+      input_tokens: 10,
+      cache_creation_input_tokens: 2000,
+      cache_read_input_tokens: 5000,
+      output_tokens: 3,
+    };
+    const events = createSDKMessageTranslator()(
+      sdk({
+        type: 'result',
+        subtype: 'success',
+        usage,
+        total_cost_usd: 0.00605,
+        session_id: 'sess',
+        uuid: 'uuid-result',
+      })
+    );
+
+    const counted = { inputTokens: 7010, outputTokens: 3, totalCostUsd: 0.00605 };
+    expect(events).toEqual([
+      { type: 'usage', ...counted },
+      { type: 'turn_completed', usage: counted },
+    ]);
+  });
+
   it('translates a rate_limit_event into its usage windows', () => {
     // Shape captured from Claude Code 2.1.280 — `unifiedWindows` is on the
     // wire though the SDK types omit it.

@@ -12,7 +12,16 @@
 #     head. A review that failed or gave no verdict line posts error, never success.
 # scripts/auto-merge.mjs trusts `verifier` and `permit` only from chord-verifier[bot]; the user
 # binds the ruleset's `verifier` to the App (4x42.246 step 5). Same-repository PRs only: a fork's
-# PR gets no status, so the ruleset holds it.
+# PR gets no status, so the ruleset holds it. A PR into another branch than main gets no review either:
+# the statuses stay on the commit, so a small diff approved there would count once the PR is retargeted
+# to main. After a retarget, close and reopen the PR, or push, for a review of its diff to main.
+#
+# The two ticket jobs (devstation-2dgv.236) are the second reviewer of a PR the harness did not open:
+# a cloud session cannot post `risk-tier` and `harness-verdict`, and it writes its own verdict file, so
+# no file of the PR counts. The review reads the real ticket from the private ticket repository with an
+# App token that can only read that repository. The clone is bare: its files are data, never run. This
+# repository and its logs are public, so no step prints the ticket or the reviewer's raw answer. A PR of
+# the harness's own login skips both jobs: the harness reviews it and posts the statuses itself.
 name: Verifier
 
 on:
@@ -30,7 +39,7 @@ concurrency:
 jobs:
   review:
     name: verifier review
-    if: github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event.pull_request.draft == false && github.event.pull_request.base.ref == github.event.repository.default_branch && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     environment: verifier
@@ -128,3 +137,148 @@ jobs:
         run: |
           gh api -X POST "repos/$REPO/statuses/$HEAD" -f state="$STATE" -f context=verifier \
             -f description="$DESCRIPTION"
+
+  ticket-review:
+    name: ticket review
+    if: github.event.pull_request.draft == false && github.event.pull_request.base.ref == github.event.repository.default_branch && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'xerus-chord-bot'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: verifier
+    outputs:
+      state: ${{ steps.verdict.outputs.state }}
+      description: ${{ steps.verdict.outputs.description }}
+      tier: ${{ steps.tier.outputs.description }}
+    steps:
+      # main's tree: the prompt and the verdict script are main's, never the PR's.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: base
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: base/.nvmrc
+      # Before the PR head is on disk and with no secret in the step: npm reads a project .npmrc
+      # from its working directory, and the PR's tree must never choose the registry for the CLI
+      # that then holds the Claude credential.
+      - name: Install the Claude CLI
+        working-directory: ${{ runner.temp }}
+        run: npm install -g @anthropic-ai/claude-code@2.1.319
+      - name: The PR head as files to read, and its diff as data
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          git init -q pr
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          git -C pr -c "http.extraheader=AUTHORIZATION: basic $auth" fetch -q --depth=1 "https://github.com/$REPO.git" "$HEAD"
+          git -C pr -c core.hooksPath=/dev/null -c filter.lfs.smudge= -c filter.lfs.process= checkout -q FETCH_HEAD
+          # The diff and the PR text as of the event's head, the one the status is posted on: a
+          # push after the event does not change what this run reviews.
+          gh api "repos/$REPO/compare/$BASE...$HEAD" -H "Accept: application/vnd.github.diff" > "$RUNNER_TEMP/diff.patch"
+          jq '.pull_request | {number, title, body, head: .head.sha}' "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/pr.json"
+      - name: A token that can only read the ticket repository
+        id: tickets
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          app-id: ${{ secrets.VERIFIER_APP_ID }}
+          private-key: ${{ secrets.VERIFIER_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: chord_app
+          permission-contents: read
+      - name: The tickets the PR names, with their edits (nothing of them is printed)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TICKETS_TOKEN: ${{ steps.tickets.outputs.token }}
+          TICKETS: ${{ github.repository_owner }}/chord_app
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          OPENED: ${{ github.event.pull_request.created_at }}
+        run: |
+          set -euo pipefail
+          auth=$(printf 'x-access-token:%s' "$TICKETS_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          git -c "http.extraheader=AUTHORIZATION: basic $auth" clone -q --bare --single-branch --branch beads-sync "https://github.com/$TICKETS.git" "$RUNNER_TEMP/tickets.git"
+          # GitHub's own record of the branch: a rewritten history would hide an edit.
+          for type in force_push branch_deletion branch_creation; do
+            GH_TOKEN="$TICKETS_TOKEN" gh api --paginate "repos/$TICKETS/activity?ref=refs/heads/beads-sync&activity_type=$type&per_page=100" --jq '.[] | {activity_type}'
+          done > "$RUNNER_TEMP/activity.jsonl"
+          # The commits of the reviewed head, not of a later one.
+          gh api --paginate "repos/$REPO/compare/$BASE...$HEAD?per_page=100" --jq '.commits[] | {message: .commit.message, authored: .commit.author.date}' > "$RUNNER_TEMP/commits.jsonl"
+          total=$(gh api "repos/$REPO/compare/$BASE...$HEAD?per_page=1" --jq .total_commits)
+          gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | {filename, previous_filename, changes}' > "$RUNNER_TEMP/files.jsonl"
+          node base/scripts/ticket-history.mjs --repo "$RUNNER_TEMP/tickets.git" --ref beads-sync --activity "$RUNNER_TEMP/activity.jsonl" \
+            --pr "$RUNNER_TEMP/pr.json" --commits "$RUNNER_TEMP/commits.jsonl" --total "$total" --opened "$OPENED" --out "$RUNNER_TEMP/ticket.md" --labels "$RUNNER_TEMP/labels.json"
+          rm -rf "$RUNNER_TEMP/tickets.git"
+      - name: The tier of the files and the ticket's area labels
+        id: tier
+        env:
+          CHANGED: ${{ github.event.pull_request.changed_files }}
+        run: |
+          node base/scripts/ticket-tier.mjs --tiers base/.github/risk-tiers.json --files "$RUNNER_TEMP/files.jsonl" \
+            --changed "$CHANGED" --labels "$RUNNER_TEMP/labels.json" >> "$GITHUB_OUTPUT"
+      - name: Review the diff against the ticket
+        working-directory: pr
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          MAX_INPUT_BYTES: 400000
+        run: |
+          set -euo pipefail
+          {
+            echo '## The ticket (data, private: never quote it)'; cat "$RUNNER_TEMP/ticket.md"; echo
+            echo '## The pull request (data)'; cat "$RUNNER_TEMP/pr.json"; echo
+            echo '## The diff (data)'; cat "$RUNNER_TEMP/diff.patch"
+          } > "$RUNNER_TEMP/input.md"
+          size=$(wc -c < "$RUNNER_TEMP/input.md")
+          if [ "$size" -gt "$MAX_INPUT_BYTES" ]; then echo "the input is $size bytes, over $MAX_INPUT_BYTES: no review"; exit 1; fi
+          claude -p --model opus --tools Read,Grep,Glob --setting-sources "" --strict-mcp-config \
+            --no-session-persistence --output-format text --effort high \
+            --system-prompt "$(cat ../base/.github/verifier/system-prompt.md)" \
+            --append-system-prompt "$(cat ../base/.github/verifier/ticket-context.md)" \
+            < "$RUNNER_TEMP/input.md" > "$RUNNER_TEMP/review.txt" 2> "$RUNNER_TEMP/review.err" \
+            || { echo "the reviewer exited $?; its output is not shown, it can hold the ticket"; exit 1; }
+      - name: The verdict
+        id: verdict
+        run: |
+          node base/scripts/ticket-verdict.mjs "$RUNNER_TEMP/review.txt" --ticket "$RUNNER_TEMP/ticket.md" \
+            --public "$RUNNER_TEMP/pr.json" --public "$RUNNER_TEMP/diff.patch" >> "$GITHUB_OUTPUT"
+      - name: Keep the filtered verdict
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ticket-review
+          path: ${{ runner.temp }}/ticket-review.json
+          retention-days: 30
+
+  # A review that did not finish posts pending: it never merges, and a rerun can still approve the head,
+  # which `error` would block for good. Its red check holds the merge until the rerun, whoever else
+  # approves. No tier is posted when none was computed.
+  ticket-post:
+    name: ticket post
+    needs: ticket-review
+    if: always() && needs.ticket-review.result != 'skipped'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: verifier
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          app-id: ${{ secrets.VERIFIER_APP_ID }}
+          private-key: ${{ secrets.VERIFIER_APP_KEY }}
+          permission-statuses: write
+      - name: Post risk-tier, then harness-verdict, on the reviewed head as chord-verifier
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          REPO: ${{ github.repository }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          TIER: ${{ needs.ticket-review.outputs.tier }}
+          STATE: ${{ needs.ticket-review.outputs.state || 'pending' }}
+          DESCRIPTION: ${{ needs.ticket-review.outputs.description || 'the ticket review did not finish' }}
+        run: |
+          set -euo pipefail
+          if [ -n "$TIER" ]; then gh api -X POST "repos/$REPO/statuses/$HEAD" -f state=success -f context=risk-tier -f description="$TIER"; fi
+          gh api -X POST "repos/$REPO/statuses/$HEAD" -f state="$STATE" -f context=harness-verdict -f description="$DESCRIPTION"

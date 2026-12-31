@@ -82,12 +82,18 @@ describe('convertSessionUpdate', () => {
 });
 
 describe('mapAcpPromptUsage', () => {
-  it("reads the turn's input and output tokens from the prompt reply", () => {
-    expect(mapAcpPromptUsage(OPENCODE_PROMPT_REPLY)).toEqual({
-      inputTokens: 18058,
-      outputTokens: 3,
-    });
-    expect(mapAcpPromptUsage(CLAUDE_PROMPT_REPLY)).toEqual({ inputTokens: 2, outputTokens: 4 });
+  it('accounts for every token the agent reports, cached input included', () => {
+    for (const reply of [OPENCODE_PROMPT_REPLY, CLAUDE_PROMPT_REPLY]) {
+      const usage = mapAcpPromptUsage(reply);
+      expect((usage?.inputTokens ?? 0) + (usage?.outputTokens ?? 0)).toBe(reply.usage.totalTokens);
+      expect(usage?.outputTokens).toBe(reply.usage.outputTokens);
+    }
+  });
+
+  it('counts input alone for an agent that reports no cache', () => {
+    expect(
+      mapAcpPromptUsage({ stopReason: 'end_turn', usage: { inputTokens: 12, outputTokens: 5 } })
+    ).toEqual({ inputTokens: 12, outputTokens: 5 });
   });
 
   it('is null for an agent that reports no usage', () => {
@@ -98,6 +104,12 @@ describe('mapAcpPromptUsage', () => {
   it('refuses usage that is not token counts', () => {
     expect(() =>
       mapAcpPromptUsage({ stopReason: 'end_turn', usage: { inputTokens: 'many', outputTokens: 1 } })
+    ).toThrow(/usage/);
+    expect(() =>
+      mapAcpPromptUsage({
+        stopReason: 'end_turn',
+        usage: { inputTokens: 1, outputTokens: 1, cachedReadTokens: 'many' },
+      })
     ).toThrow(/usage/);
   });
 });

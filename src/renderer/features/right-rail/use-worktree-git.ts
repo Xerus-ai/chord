@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo } from 'react';
-import type { FullGitStatus, GitChange } from '@shared/git';
 import { describeRpcFailure } from '@renderer/features/work-list/describe-action-failure';
 import { rpc } from '@renderer/lib/ipc';
+import { separateConflicts } from './worktree-status';
 
 /**
  * The rail's git layer: one query per read, keyed by worktree id, so the five
@@ -27,10 +27,6 @@ export function useWorktreeProject(worktreeId: string | null) {
   });
 }
 
-export interface WorktreeStatus extends FullGitStatus {
-  conflicts: GitChange[];
-}
-
 /** Staged, unstaged, untracked and conflicted changes plus the branch, in one refresh. */
 export function useWorktreeStatus(projectId: string | undefined, worktreeId: string | null) {
   const query = useQuery({
@@ -44,16 +40,7 @@ export function useWorktreeStatus(projectId: string | undefined, worktreeId: str
     refetchInterval: 5000,
   });
 
-  const status = useMemo<WorktreeStatus | null>(() => {
-    if (!query.data) return null;
-    const isConflict = (change: GitChange) => change.status === 'conflicted';
-    return {
-      ...query.data,
-      staged: query.data.staged.filter((change) => !isConflict(change)),
-      unstaged: query.data.unstaged.filter((change) => !isConflict(change)),
-      conflicts: [...query.data.staged, ...query.data.unstaged].filter(isConflict),
-    };
-  }, [query.data]);
+  const status = useMemo(() => (query.data ? separateConflicts(query.data) : null), [query.data]);
 
   return { status, isPending: query.isPending, error: query.error };
 }

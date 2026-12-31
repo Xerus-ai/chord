@@ -4,6 +4,9 @@ import type { ProviderCustomConfig } from '@shared/app-settings';
 import { providerOverrideSettings } from './provider-settings-service';
 import { providerCustomConfigEntrySchema } from './schema';
 
+/** The stored entry's shape, where a key it does not name is an error, not dropped. */
+const configArg = z.strictObject(providerCustomConfigEntrySchema.shape);
+
 export const providerSettingsController = createRPCController(
   {
     getAll: (): Promise<Record<string, ProviderCustomConfig>> => providerOverrideSettings.getAll(),
@@ -30,7 +33,7 @@ export const providerSettingsController = createRPCController(
     getAll: z.tuple([]),
     getItem: z.tuple([z.string()]),
     getItemWithMeta: z.tuple([z.string()]),
-    updateItem: z.tuple([z.string(), providerCustomConfigEntrySchema]),
+    updateItem: z.tuple([z.string(), configArg]),
     resetItem: z.tuple([z.string()]),
     resetAll: z.tuple([]),
   }

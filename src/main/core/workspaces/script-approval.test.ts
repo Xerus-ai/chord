@@ -1,12 +1,9 @@
 import { eq, sql } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ChordScripts } from '@shared/executable-bundle';
 import { db } from '@main/db/client';
 import { repos, workItems, workItemWorktrees } from '@main/db/schema-work-items';
-import {
-  buildExecutableBundle,
-  type ChordScripts,
-  type ExecutableBundle,
-} from './executable-bundle';
+import { buildExecutableBundle, type ExecutableBundle } from './executable-bundle';
 import {
   isBundleApproved,
   readAlwaysTrustedContent,

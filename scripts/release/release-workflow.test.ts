@@ -141,6 +141,15 @@ describe('release.yml order (F10)', () => {
     expect(r2).toBeGreaterThan(draft);
     expect(undraft).toBeGreaterThan(r2);
   });
+
+  it('the website changelog follows a published release, and its failure holds back nothing', () => {
+    expect(runs(jobs.changelog)).toContain('scripts/release/publish-changelog.ts');
+    expect(needsOf(jobs.changelog)).toContain('publish');
+    expect(jobs.changelog.if).toContain("needs.publish.result == 'success'");
+    for (const [name, job] of Object.entries(jobs)) {
+      expect(needsOf(job), name).not.toContain('changelog');
+    }
+  });
 });
 
 describe('release.yml data and secrets', () => {
@@ -152,8 +161,8 @@ describe('release.yml data and secrets', () => {
     }
   });
 
-  it('secrets appear only in the tag, server deploy and publish jobs', () => {
-    const allowed = new Set(['tag', 'server-deploy', 'server-deploy-late', 'publish']);
+  it('secrets appear only in the tag, server deploy, publish and changelog jobs', () => {
+    const allowed = new Set(['tag', 'server-deploy', 'server-deploy-late', 'publish', 'changelog']);
     for (const [name, job] of Object.entries(jobs)) {
       if (allowed.has(name)) continue;
       expect(JSON.stringify(job), name).not.toMatch(/secrets\./);

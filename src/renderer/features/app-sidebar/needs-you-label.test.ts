@@ -17,6 +17,11 @@ describe('needsYouLabel', () => {
     expect(new Set(labels).size).toBe(labels.length);
   });
 
+  it('says a question waits for an answer', () => {
+    expect(needsYouLabel([{ kind: 'pending_question', count: 1 }])).toBe('Question to answer');
+    expect(needsYouLabel([{ kind: 'pending_question', count: 2 }])).toBe('2 questions to answer');
+  });
+
   it('leads with the first reason and counts the rest', () => {
     expect(
       needsYouLabel([

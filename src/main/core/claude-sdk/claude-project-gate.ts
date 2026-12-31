@@ -1,5 +1,5 @@
 import type { Settings } from '@anthropic-ai/claude-agent-sdk';
-import type { ClaudeExecutableConfig } from '@main/core/workspaces/executable-bundle';
+import type { ClaudeExecutableConfig } from '@shared/executable-bundle';
 
 /**
  * How a chat loads the repository's Claude config. What runs code is loaded

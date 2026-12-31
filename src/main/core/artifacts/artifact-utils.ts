@@ -1,8 +1,6 @@
 import { artifactTypeForPath } from '@shared/artifact-render-class';
 import type { ArtifactType } from '@shared/stream-items';
 
-export type ArtifactStatus = 'draft' | 'in_review' | 'approved' | 'built';
-
 /**
  * What produced a version row: a person pressing Save, an automatic snapshot,
  * or the agent publishing (`agent_milestone`).

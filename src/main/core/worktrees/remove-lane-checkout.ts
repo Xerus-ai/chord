@@ -2,6 +2,7 @@ import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { withWorktreeLock } from '@main/core/git/worktree-lock';
 import { comparableRealPath } from '@main/core/utils/comparable-path';
+import { isMissingPath } from '@main/core/utils/real-path';
 import { removeCompanionCheckout } from '@main/core/work-items/companion-checkout';
 import {
   laneCompanion,
@@ -11,11 +12,6 @@ import {
 import { db } from '@main/db/client';
 import { repos } from '@main/db/schema-work-items';
 import { log } from '@main/lib/logger';
-
-function isMissingPath(error: unknown): boolean {
-  const code = (error as NodeJS.ErrnoException).code;
-  return code === 'ENOENT' || code === 'ENOTDIR';
-}
 
 /** Whether the user registered this folder as a repository. */
 export function isRegisteredRepo(folder: string): boolean {
