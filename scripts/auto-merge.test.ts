@@ -582,7 +582,7 @@ describe('both reviewers gate the merge (devstation-2dgv.131)', () => {
     };
     const forged = status('harness-verdict', 'success', 'APPROVE, round 1', actions);
     // The user a cloud session acts as on GitHub: the session writes its own verdict (2dgv.236).
-    const cloud: Creator = { ...TOKEN_USER, login: 'raghavpatnecha', id: 900000002 };
+    const cloud: Creator = { ...TOKEN_USER, login: 'a-maintainer', id: 900000002 };
     const own = status('harness-verdict', 'success', 'APPROVE, round 1', cloud);
     expect(decideRaw(pr(), [tierLow, approve, forged, own], green).reason).toBe(
       'no harness-verdict APPROVE from xerus-chord-bot or chord-verifier[bot] on the head yet'
@@ -592,7 +592,7 @@ describe('both reviewers gate the merge (devstation-2dgv.131)', () => {
   // devstation-2dgv.236: a pull request from the cloud is reviewed against its ticket on GitHub.
   it("the ticket review's APPROVE counts, its refusal and its pending do not", () => {
     const by = (state: string) => status('harness-verdict', state, 'the ticket review', APP_USER);
-    const cloud: Creator = { ...TOKEN_USER, login: 'raghavpatnecha', id: 900000002 };
+    const cloud: Creator = { ...TOKEN_USER, login: 'a-maintainer', id: 900000002 };
     const forged = status('harness-verdict', 'success', 'APPROVE, round 1', cloud);
     expect(decideRaw(pr(), [tierLow, approve, by('success')], green).action).toBe('enable');
     expect(decideRaw(on, [tierLow, approve, by('failure'), forged], green).action).toBe('disable');
