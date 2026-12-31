@@ -20,7 +20,8 @@
  */
 // e2e-proves: src/main/core/worktrees/workspace-bridge.ts
 // e2e-proves: src/main/core/git/controller.ts, src/main/core/fs/controller.ts
-// e2e-proves: src/renderer/features/right-rail/lane-read-recovery.ts
+// e2e-proves: src/renderer/features/right-rail/lane-read-recovery.ts, src/renderer/main.tsx
+// e2e-proves: src/renderer/features/right-rail/use-worktree-git.ts
 // e2e-needs: neon
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
