@@ -18,6 +18,10 @@
  *
  * Screenshots: <e2e out>/screenshots/retired-agent-NN-*.png.
  */
+// e2e-proves: src/shared/retired-agents.ts, src/main/core/settings/default-agent.ts
+// e2e-proves: src/renderer/features/work-list/retired-agent-session.tsx
+// e2e-proves: src/renderer/features/settings/components/DefaultAgentSettingsCard.tsx
+// e2e-needs: neon
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
