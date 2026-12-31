@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import { workItemProvisionChangedChannel } from '@shared/events/workItemEvents';
-import type { WorkItemRow } from '@main/db/schema-work-items';
+import type { WorkItemRow } from '@shared/work-item-rows';
 import { events, rpc } from '@renderer/lib/ipc';
 import { queryClient } from '@renderer/lib/query-client';
 
@@ -32,6 +32,10 @@ export function useWorkItems(): {
   items: WorkItemRow[];
   isLoading: boolean;
   isFetched: boolean;
+  /** The list has been read at least once, so an empty one means no work item. */
+  isRead: boolean;
+  /** A read has failed, and stays true while it is tried again. */
+  hasFailed: boolean;
   error: Error | null;
   refetchWorkItems: () => Promise<unknown>;
 } {
@@ -43,6 +47,8 @@ export function useWorkItems(): {
       return result.data.items;
     },
     refetchInterval: 5000,
+    // Read from this machine: it does not wait for a network.
+    networkMode: 'always',
   });
 
   return {
@@ -50,6 +56,8 @@ export function useWorkItems(): {
     items: query.data ?? NO_ITEMS,
     isLoading: query.isLoading,
     isFetched: query.isFetched,
+    isRead: query.data !== undefined,
+    hasFailed: query.errorUpdateCount > 0,
     error: query.error,
     refetchWorkItems: query.refetch,
   };

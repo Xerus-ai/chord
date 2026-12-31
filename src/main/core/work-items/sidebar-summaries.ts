@@ -258,6 +258,7 @@ export async function collectSidebarSummaries(ids: string[]): Promise<SidebarSum
     .select({
       workItemId: publishedPermissionRequests.workItemId,
       sessionId: publishedPermissionRequests.sessionId,
+      options: publishedPermissionRequests.options,
     })
     .from(publishedPermissionRequests)
     .where(
@@ -289,7 +290,12 @@ export async function collectSidebarSummaries(ids: string[]): Promise<SidebarSum
     sessionWorktreeId,
     pendingRequestFallback
   );
-  const pendingPermissionByWorkItem = countByWorkItem(pendingPermissionRows);
+  // A question row has no options: needs input, but is not a permission.
+  const isQuestionRow = (row: { options: string }) => row.options === '[]';
+  const pendingPermissionByWorkItem = countByWorkItem(
+    pendingPermissionRows.filter((row) => !isQuestionRow(row))
+  );
+  const pendingQuestionByWorkItem = countByWorkItem(pendingPermissionRows.filter(isQuestionRow));
   const pendingPlanByWorkItem = countByWorkItem(pendingPlanRows);
 
   const liveSessionsByWorktree = indexLiveSessions(
@@ -361,6 +367,7 @@ export async function collectSidebarSummaries(ids: string[]): Promise<SidebarSum
 
     const needsYou: NeedsYouReason[] = buildNeedsYouReasons({
       pendingPermissionCount: pendingPermissionByWorkItem.get(row.id) ?? 0,
+      pendingQuestionCount: pendingQuestionByWorkItem.get(row.id) ?? 0,
       pendingPlanCount: pendingPlanByWorkItem.get(row.id) ?? 0,
       mentionCount: mentionCounts.get(row.id) ?? 0,
     });

@@ -2,7 +2,8 @@ import { resolve } from 'node:path';
 import { eq } from 'drizzle-orm';
 import { isValidProviderId, type AgentProviderId } from '@shared/agent-provider-registry';
 import { err, ok } from '@shared/result';
-import { claudeConversationExists } from '@main/core/agent-sessions/claude-conversation-store';
+import { describeRetiredAgent, getRetiredAgentName } from '@shared/retired-agents';
+import { makeClaudeResumable } from '@main/core/agent-sessions/claude-conversation-store';
 import { resumeShellTerminalSession } from '@main/core/agent-sessions/shell-terminal';
 import { getActiveSessions } from '@main/core/work-items/active-sessions';
 import { startSession } from '@main/core/work-items/session-service';
@@ -57,6 +58,8 @@ export async function resumeAgentSession(sessionId: string) {
   }
 
   const requestedProvider = row.agentProviderId ?? item.agentProvider;
+  const retiredAgent = getRetiredAgentName(requestedProvider);
+  if (retiredAgent) return err(describeRetiredAgent(retiredAgent));
   if (!isValidProviderId(requestedProvider)) {
     return err({ type: 'no_agent_provider' as const });
   }
@@ -71,7 +74,7 @@ export async function resumeAgentSession(sessionId: string) {
   if (
     isResuming &&
     providerId === 'claude' &&
-    !claudeConversationExists(cwd, row.externalSessionId as string)
+    !makeClaudeResumable(cwd, row.externalSessionId as string)
   ) {
     isResuming = false;
   }

@@ -60,8 +60,8 @@ describe('gitAi setting', () => {
     expect(GIT_AI_AGENTS).toEqual(expect.arrayContaining(['claude', 'codex', 'opencode', 'goose']));
     expect(schema.parse(CODEX)).toEqual(CODEX);
     expect(schema.parse({ ...CODEX, agent: 'opencode' }).agent).toBe('opencode');
-    // Gemini runs only in a terminal; OpenRouter is no agent at all.
-    expect(schema.safeParse({ ...CODEX, agent: 'gemini' }).success).toBe(false);
+    // Cursor runs only in a terminal; OpenRouter is no agent at all.
+    expect(schema.safeParse({ ...CODEX, agent: 'cursor' }).success).toBe(false);
     expect(schema.safeParse({ ...CODEX, agent: 'openrouter' }).success).toBe(false);
   });
 
@@ -139,7 +139,7 @@ describe('gitAi setting', () => {
 
   it('refuses an override naming an agent that cannot run a one-shot prompt, and stores nothing', () => {
     expect(() =>
-      updateJustMeSettings(REPO_ID, { gitAi: { agent: 'gemini' as GitAiSettings['agent'] } })
+      updateJustMeSettings(REPO_ID, { gitAi: { agent: 'cursor' as GitAiSettings['agent'] } })
     ).toThrow();
     expect(readJustMeSettings(REPO_ID).gitAi).toBeUndefined();
   });

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { turnStreamChannel } from '@shared/stream-items';
-import type { AgentSessionRow } from '@main/db/schema-work-items';
+import type { AgentSessionRow } from '@shared/work-item-rows';
 import { events, rpc } from '@renderer/lib/ipc';
 import { log } from '@renderer/utils/logger';
 import { closeCenterTab, useCenterTabs } from './center-tabs-store';

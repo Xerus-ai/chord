@@ -1,5 +1,5 @@
 import type { ArtifactsOnlyWorkItem } from '@chord/protocol';
-import type { WorkItemRow } from '@main/db/schema-work-items';
+import type { WorkItemRow } from '@shared/work-item-rows';
 import type { CloudWorkItem } from '@renderer/lib/cloud-api';
 
 export type WorkItemResolution =

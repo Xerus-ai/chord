@@ -67,7 +67,7 @@ describe('listBranchPicks', () => {
   let teammateRepo: string;
 
   beforeEach(async () => {
-    root = fs.mkdtempSync(path.join(os.tmpdir(), 'create-from-branches-'));
+    root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'create-from-branches-')));
     remoteDir = path.join(root, 'remote.git');
     repoDir = path.join(root, 'repo');
     teammateRepo = path.join(root, 'teammate');
@@ -193,7 +193,7 @@ describe('listBranchPicks', () => {
 
     const picks = await listPicks();
 
-    // Same answer the create preflight gives (it prunes too): the branch is free.
+    // Same answer the create preflight gives (it reads the same list): the branch is free.
     expect(picks.find((pick) => pick.name === 'feat/gone')?.holder).toBeNull();
   });
 

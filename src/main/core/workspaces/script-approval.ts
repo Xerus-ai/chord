@@ -1,8 +1,9 @@
 import { and, eq, inArray, isNotNull, sql } from 'drizzle-orm';
+import type { BundleContent } from '@shared/executable-bundle';
 import { db } from '@main/db/client';
 import { repoSettings } from '@main/db/schema-repo-settings';
 import { workItems, workItemWorktrees } from '@main/db/schema-work-items';
-import { isBundleCoveredBy, type BundleContent, type ExecutableBundle } from './executable-bundle';
+import { isBundleCoveredBy, type ExecutableBundle } from './executable-bundle';
 
 /**
  * What a lane may run. Opening a repository is never the same as running

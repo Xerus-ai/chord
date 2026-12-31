@@ -7,12 +7,12 @@ import { err, ok, type Result } from '@shared/result';
 import type { PullRequestCheckoutError } from '@shared/work-item-ticket';
 import { chordAccountService } from '@main/core/account/services/chord-account-service';
 import { deleteWorkItemCheckpoints } from '@main/core/checkpoints/checkpoint-service';
-import { appSettingsService } from '@main/core/settings/settings-service';
+import { readDefaultAgent } from '@main/core/settings/default-agent';
 import { releaseWorkItemSoloForRemoval } from '@main/core/solo/solo-lane-removal';
 import { releaseArchiveRefs } from '@main/core/worktrees/lane-archive-git';
 import { cancelLaneWaiters } from '@main/core/worktrees/lane-readiness';
 import { isRegisteredRepo, removeLaneCheckout } from '@main/core/worktrees/remove-lane-checkout';
-import { releaseWorktreeWorkspace } from '@main/core/worktrees/workspace-bridge';
+import { releaseWorktreeWorkspace, withLanesGoing } from '@main/core/worktrees/workspace-bridge';
 import { db } from '@main/db/client';
 import {
   repos,
@@ -157,7 +157,7 @@ export async function createWorkItem(
   // Every creation path funnels through here, so resolving the user's
   // `defaultAgent` in the main process is what makes the setting take effect —
   // callers that omit an agent inherit it instead of pinning their own literal.
-  const agentProvider = args.agentProvider ?? (await appSettingsService.get('defaultAgent'));
+  const agentProvider = args.agentProvider ?? (await readDefaultAgent());
 
   // The account this row belongs to (schema-work-items.ts owner_account_id):
   // sync acts for it alone. Null while signed out — attributed by the first
@@ -312,13 +312,20 @@ export async function updateWorkItem(args: UpdateWorkItemArgs): Promise<{ item: 
  */
 export async function deleteWorkItem(id: string): Promise<Result<void, DeleteWorkItemError>> {
   const [row] = await db.select().from(workItems).where(eq(workItems.id, id)).limit(1);
+  let gone = row;
 
   if (row) {
-    // No lane's companion half may hold what a removal would lose: checked first.
     const worktreeRows = await db
       .select()
       .from(workItemWorktrees)
       .where(eq(workItemWorktrees.workItemId, id));
+    const laneIds = worktreeRows.map((lane) => lane.id);
+    // A lane never checked out holds the user's repository, itself maybe a linked worktree: never
+    // removed here. Compared before anything goes, because a folder that cannot be read throws.
+    const holdRepository = new Set(
+      worktreeRows.filter((lane) => isRegisteredRepo(lane.path)).map((lane) => lane.id)
+    );
+    // No lane's companion half may hold what a removal would lose.
     const removable = await checkLanesRemovable(worktreeRows);
     if (!removable.success) return removable;
     const solo = await releaseWorkItemSoloForRemoval(id);
@@ -326,10 +333,7 @@ export async function deleteWorkItem(id: string): Promise<Result<void, DeleteWor
     try {
       if (await repoIsOnDisk(row.repoPath)) {
         await deleteWorkItemCheckpoints(id, row.repoPath);
-        await releaseArchiveRefs(
-          row.repoPath,
-          worktreeRows.map((lane) => lane.id)
-        );
+        await releaseArchiveRefs(row.repoPath, laneIds);
       } else {
         log.warn('[work-items] repo gone from disk; deleting without releasing checkpoint refs', {
           workItemId: id,
@@ -360,34 +364,33 @@ export async function deleteWorkItem(id: string): Promise<Result<void, DeleteWor
     await stopWorkItemSessions(id);
 
     const nonPrimaryFirst = [...worktreeRows].sort((a, b) => a.isPrimary - b.isPrimary);
-    // A lane whose checkout was never created still holds the repository's
-    // path (see createWorkItem). That folder is the user's, and it can itself
-    // be a linked worktree — so no registered repository is ever removed here.
-
-    for (const worktreeRow of nonPrimaryFirst) {
-      if (isRegisteredRepo(worktreeRow.path)) continue;
-      try {
-        // Before removing the checkout: on Windows, `git worktree remove`
-        // fails while a lifecycle terminal or any other process still has
-        // its cwd inside the checkout, which is exactly what an acquired
-        // workspace holds open.
-        cancelLaneWaiters(worktreeRow.id, 'work item deleted');
-        await releaseWorktreeWorkspace(worktreeRow.id);
-        await removeLaneCheckout(worktreeRow);
-      } catch (error) {
-        log.warn('[work-items] could not remove worktree; deleting the work item anyway', {
-          workItemId: id,
-          worktreeId: worktreeRow.id,
-          path: worktreeRow.path,
-          error: String(error),
-        });
+    const [deleted] = await withLanesGoing(laneIds, async () => {
+      for (const worktreeRow of nonPrimaryFirst) {
+        if (holdRepository.has(worktreeRow.id)) continue;
+        try {
+          // Before removing the checkout: on Windows, `git worktree remove`
+          // fails while a lifecycle terminal or any other process still has
+          // its cwd inside the checkout, which is exactly what an acquired
+          // workspace holds open.
+          cancelLaneWaiters(worktreeRow.id, 'work item deleted');
+          await releaseWorktreeWorkspace(worktreeRow.id);
+          await removeLaneCheckout(worktreeRow);
+        } catch (error) {
+          log.warn('[work-items] could not remove worktree; deleting the work item anyway', {
+            workItemId: id,
+            worktreeId: worktreeRow.id,
+            path: worktreeRow.path,
+            error: String(error),
+          });
+        }
       }
-    }
+      return db.delete(workItems).where(eq(workItems.id, id)).returning();
+    });
+    // The row as it goes: a create can be answered while the checkouts are removed.
+    // An overlapping delete leaves none, and the first read stands in.
+    gone = deleted ?? row;
   }
 
-  // The row as it goes: a create can be answered while the checkouts are removed.
-  // An overlapping delete leaves none, and the first read stands in.
-  const [deleted] = await db.delete(workItems).where(eq(workItems.id, id)).returning();
-  syncQueueService.enqueueDelete(id, deleted ?? row);
+  syncQueueService.enqueueDelete(id, gone);
   return ok();
 }

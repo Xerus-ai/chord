@@ -19,18 +19,10 @@ import {
   InlineNotice,
   NoWorkItemsState,
 } from '@renderer/features/dashboard/dashboard-sections';
+import { DashboardSetup } from '@renderer/features/dashboard/dashboard-setup';
 import { DashboardWork } from '@renderer/features/dashboard/dashboard-work';
 import { GreetingHeader, useCurrentMinute } from '@renderer/features/dashboard/greeting-header';
-import {
-  isSetupComplete,
-  SetupChecklist,
-  type ChecklistEntry,
-  type SetupState,
-} from '@renderer/features/dashboard/setup-checklist';
-import {
-  TeamPulseSidebar,
-  type TeamPresenceStatus,
-} from '@renderer/features/dashboard/team-pulse-sidebar';
+import { TeamPulseSidebar } from '@renderer/features/dashboard/team-pulse-sidebar';
 import {
   useDashboardLinks,
   useParticipantRosters,
@@ -42,7 +34,6 @@ import { useRepos } from '@renderer/lib/hooks/use-repos';
 import { useInvalidateWorkItems, useWorkItems } from '@renderer/lib/hooks/use-work-items';
 import { rpc } from '@renderer/lib/ipc';
 import { useNavigate } from '@renderer/lib/layout/navigation-provider';
-import { useGithubContext } from '@renderer/lib/providers/github-context-provider';
 import { sortByRecentlyUpdated, sortByUrgency } from '@renderer/lib/work-item-order';
 
 /** "Recently completed" is a glance, not an archive — the sidebar holds the rest. */
@@ -67,13 +58,6 @@ function DashboardTitlebar() {
 
 function DashboardMainPanel() {
   const { navigate } = useNavigate();
-  const {
-    authenticated: githubAuthenticated,
-    isInitialized: githubStatusKnown,
-    isLoading: githubStatusLoading,
-    handleGithubConnect,
-    checkStatus: fetchGithubStatus,
-  } = useGithubContext();
   const inputAreaRef = useRef<HTMLInputElement>(null);
   const invalidateWorkItems = useInvalidateWorkItems();
   // Reads the one shared work-item cache rather than keeping a private copy.
@@ -87,8 +71,6 @@ function DashboardMainPanel() {
     refetchWorkItems,
   } = useWorkItems();
   const [session, setSession] = useState<Loadable<AccountSession>>({ status: 'loading' });
-  const [githubRetryError, setGithubRetryError] = useState<string | null>(null);
-  const [teamStatus, setTeamStatus] = useState<TeamPresenceStatus | null>(null);
 
   const loadSession = useCallback(() => {
     rpc.account
@@ -107,11 +89,6 @@ function DashboardMainPanel() {
     setSession({ status: 'loading' });
     loadSession();
   }, [loadSession]);
-
-  const retryGithubStatus = useCallback(() => {
-    setGithubRetryError(null);
-    fetchGithubStatus().catch((error: unknown) => setGithubRetryError(describeLoadError(error)));
-  }, [fetchGithubStatus]);
 
   useEffect(() => {
     loadSession();
@@ -194,49 +171,6 @@ function DashboardMainPanel() {
     [items]
   );
 
-  const signedInEntry: ChecklistEntry =
-    session.status === 'error'
-      ? {
-          state: 'unknown',
-          unknownNote: `Couldn't read your account: ${session.message}`,
-          onRetry: retrySession,
-        }
-      : { state: session.status === 'ready' && session.data.isSignedIn ? 'done' : 'pending' };
-
-  const githubEntry: ChecklistEntry = githubStatusKnown
-    ? { state: githubAuthenticated ? 'done' : 'pending' }
-    : githubStatusLoading
-      ? { state: 'pending' }
-      : {
-          state: 'unknown',
-          unknownNote:
-            githubRetryError ?? "Couldn't check your GitHub connection — status is unknown.",
-          onRetry: retryGithubStatus,
-        };
-
-  const teamEntry: ChecklistEntry =
-    teamStatus === 'unknown'
-      ? {
-          state: 'unknown',
-          unknownNote: "Couldn't reach the team service — retry from the Team pulse panel.",
-        }
-      : { state: teamStatus === 'has-team' ? 'done' : 'pending' };
-
-  const workItemsEntry: ChecklistEntry = workItemsError
-    ? {
-        state: 'unknown',
-        unknownNote: `Couldn't load your work items: ${workItemsError}`,
-        onRetry: retryWorkItems,
-      }
-    : { state: workItemsLoaded && items.length > 0 ? 'done' : 'pending' };
-
-  const setup: SetupState = {
-    signedIn: signedInEntry,
-    githubConnected: githubEntry,
-    hasTeam: teamEntry,
-    hasWorkItems: workItemsEntry,
-  };
-
   // Navigating without params keeps whatever the work-list last had stored, so
   // the composer's own item has to be named explicitly — otherwise creating
   // from the dashboard reopens the previously selected item instead.
@@ -267,9 +201,6 @@ function DashboardMainPanel() {
   const handleAction = useCallback(
     (key: string) => {
       switch (key) {
-        case 'connect-github':
-          void handleGithubConnect();
-          break;
         case 'invite':
           navigate('settings', { tab: 'team' });
           break;
@@ -277,15 +208,12 @@ function DashboardMainPanel() {
           // Lands on the key field itself, not just the tab that contains it.
           navigate('settings', { tab: 'integrations', card: 'team-pulse' });
           break;
-        case 'create':
-          inputAreaRef.current?.focus();
-          break;
         case 'explore-skills':
           navigate('settings', { tab: 'skills' });
           break;
       }
     },
-    [handleGithubConnect, navigate]
+    [navigate]
   );
 
   return (
@@ -307,11 +235,7 @@ function DashboardMainPanel() {
             </div>
           )}
 
-          {!isSetupComplete(setup) && (
-            <div className="animate-fade-up" style={{ animationDelay: '240ms' }}>
-              <SetupChecklist setup={setup} onAction={handleAction} />
-            </div>
-          )}
+          <DashboardSetup onStartSession={() => inputAreaRef.current?.focus()} />
 
           <div className="animate-fade-up" style={{ animationDelay: '300ms' }}>
             {!workItemsFetched && !workItemsError && (
@@ -368,12 +292,7 @@ function DashboardMainPanel() {
         </div>
       </div>
       <div className="w-[280px] flex-shrink-0">
-        <TeamPulseSidebar
-          orgId={orgId}
-          githubConnected={githubAuthenticated}
-          onTeamStatus={setTeamStatus}
-          onAction={handleAction}
-        />
+        <TeamPulseSidebar orgId={orgId} onAction={handleAction} />
       </div>
     </div>
   );

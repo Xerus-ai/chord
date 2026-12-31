@@ -1,14 +1,16 @@
-import { GitPullRequest, Play, Terminal } from 'lucide-react';
+import { GitPullRequest, MessageSquare, Play, Terminal } from 'lucide-react';
 import { labelAgentSession } from '@shared/agent-session-label';
+import { getRetiredAgentName } from '@shared/retired-agents';
+import type { SessionRowSummary } from '@shared/session-row-summary';
 import { describeCheckoutState, type CheckoutState } from '@shared/work-item-checkout-state';
+import type { AgentSessionRow } from '@shared/work-item-rows';
 import type { Worktree } from '@shared/worktrees';
-import type { SessionRowSummary } from '@main/core/agent-sessions/session-row-summaries';
-import type { AgentSessionRow } from '@main/db/schema-work-items';
 import { DiffText } from '@renderer/lib/components/diff-counts';
 import { MiddleTruncate } from '@renderer/lib/components/middle-truncate';
 import { ProviderTile } from '@renderer/lib/components/provider-tile';
 import { statusTextClass, type StatusSignal } from '@renderer/lib/status-dot';
 import { RelativeTime } from '@renderer/lib/ui/relative-time';
+import { findAgentInfo } from '@renderer/utils/agentConfig';
 import { cn } from '@renderer/utils/utils';
 import { ENDED_SESSION_WORD, orderSessionRows, sessionRowStatus } from './session-row-presentation';
 
@@ -224,6 +226,7 @@ function SessionKid({
 }) {
   const { live, word, signal, showAge } = sessionRowStatus(session);
   const label = labelAgentSession(session);
+  const resumable = !live && !getRetiredAgentName(session.agentProviderId);
 
   return (
     <button
@@ -235,6 +238,8 @@ function SessionKid({
       <span className="flex w-full items-center gap-1.5">
         {session.kind === 'terminal' ? (
           <Terminal className="size-icon-xs shrink-0 text-text-passive" />
+        ) : !findAgentInfo(session.agentProviderId) ? (
+          <MessageSquare className="size-icon-xs shrink-0 text-text-passive" />
         ) : (
           <span className="flex size-[15px] shrink-0 items-center justify-center">
             <ProviderTile providerId={session.agentProviderId} />
@@ -243,14 +248,15 @@ function SessionKid({
         <span className="min-w-0 flex-1 truncate text-list-meta text-text-muted">{label}</span>
         <span
           className={cn(
-            'flex shrink-0 items-center gap-1 rounded-xs border px-1.5 py-px text-list-badge font-medium group-hover/kid:hidden',
+            'flex shrink-0 items-center gap-1 rounded-xs border px-1.5 py-px text-list-badge font-medium',
+            (live || resumable) && 'group-hover/kid:hidden',
             sessionStatusPillClass(word, signal)
           )}
         >
           {live && <span className="size-1.5 animate-pulse rounded-full bg-status-running" />}
           {word}
         </span>
-        {!live && (
+        {resumable && (
           <span
             className="hidden shrink-0 items-center rounded px-1 text-list-meta text-text-muted group-hover/kid:flex"
             aria-hidden
