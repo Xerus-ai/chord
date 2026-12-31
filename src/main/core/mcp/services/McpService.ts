@@ -21,6 +21,13 @@ import {
 } from '../utils/conversion';
 import { createTransportPicker, type AgentServers } from '../utils/saved-transport';
 
+/** What a save of a server with a URL that failed for an agent it was meant for did elsewhere. */
+interface UnfinishedSave {
+  url: string | undefined;
+  /** Per agent it reached: its servers from before that save, and the entry the save left there. */
+  agents: Map<string, { before: ServerMap | null; left: RawServerEntry | undefined }>;
+}
+
 export class McpService {
   constructor(private readonly homeDir: string) {}
 
@@ -29,11 +36,8 @@ export class McpService {
   /** Per agent, the servers its file held when it could last be read. */
   private readonly lastRead = new Map<string, ServerMap>();
 
-  /**
-   * Per server name, what a save that failed for an agent it was meant for started from. That save
-   * changed the other files, so only this still tells its retry what the server was.
-   */
-  private readonly unfinished = new Map<string, AgentServers[]>();
+  /** By server name: a failed save changed some files, so only this tells its retry what they said. */
+  private readonly unfinished = new Map<string, UnfinishedSave>();
 
   private async withWriteLock<T>(fn: () => Promise<T>): Promise<T> {
     const prev = this._writeLock;
@@ -105,16 +109,11 @@ export class McpService {
     return this.withWriteLock(async () => {
       const selectedProviders = new Set(server.providers);
       const raw = mcpServerToRaw(server);
-      const agents = await this.agentsBeforeSave(server.name);
+      const agents = await this.agentsBeforeSave(server);
       const transportFor =
         server.transport === 'http' ? createTransportPicker(server, agents) : null;
       this.unfinished.delete(server.name);
-      const onFailure = (failed: string[]) => {
-        if (failed.some((agentId) => selectedProviders.has(agentId))) {
-          this.unfinished.set(server.name, agents);
-        }
-      };
-      return this.updateEachAgent((meta, servers) => {
+      const change = (meta: AgentMcpMeta, servers: ServerMap): ServerMap | null => {
         if (!selectedProviders.has(meta.agentId)) return removeEntry(servers, server.name);
         const wanted = transportFor ? { ...raw, type: transportFor(meta, servers) } : raw;
         const adaptedEntry = adaptForward(meta.adapter, { [server.name]: wanted })[server.name];
@@ -136,7 +135,24 @@ export class McpService {
             )
           : adaptedEntry;
         return { ...servers, [server.name]: entry };
-      }, onFailure);
+      };
+      const reached: UnfinishedSave['agents'] = new Map();
+      return this.updateEachAgent(
+        (meta, servers) => {
+          const next = change(meta, servers);
+          const before = agents.find((agent) => agent.meta.agentId === meta.agentId)?.servers;
+          reached.set(meta.agentId, {
+            before: before ?? null,
+            left: entryOf(next ?? servers, server.name),
+          });
+          return next;
+        },
+        (failed) => {
+          if (transportFor && failed.some((agentId) => selectedProviders.has(agentId))) {
+            this.unfinished.set(server.name, { url: server.url, agents: reached });
+          }
+        }
+      );
     });
   }
 
@@ -147,16 +163,23 @@ export class McpService {
     });
   }
 
-  /** Every agent with its servers from before the save of that name, or before the one it retries. */
-  private async agentsBeforeSave(name: string): Promise<AgentServers[]> {
-    const before = new Map(
-      this.unfinished.get(name)?.map(({ meta, servers }) => [meta.agentId, servers])
-    );
-    return (await this.readEachAgent()).map(({ meta, servers }) => ({
-      meta,
-      servers: before.get(meta.agentId) ?? servers ?? this.lastRead.get(meta.agentId) ?? null,
-      readable: servers !== null,
-    }));
+  /**
+   * Every agent with its servers from before the save, or from before the failed one it retries.
+   * An entry that is no longer what the failed save left there was changed since, and counts as is.
+   */
+  private async agentsBeforeSave({ name, url }: McpServer): Promise<AgentServers[]> {
+    const unfinished = this.unfinished.get(name);
+    const reached = unfinished?.url === url ? unfinished?.agents : undefined;
+    return (await this.readEachAgent()).map(({ meta, servers }) => {
+      const earlier = reached?.get(meta.agentId);
+      const asLeft =
+        earlier && (!servers || isDeepStrictEqual(entryOf(servers, name), earlier.left));
+      return {
+        meta,
+        servers: (asLeft ? earlier.before : servers) ?? this.lastRead.get(meta.agentId) ?? null,
+        readable: servers !== null,
+      };
+    });
   }
 
   /** Every agent's servers; `null`, and a log line, for a config that cannot be read. */
@@ -186,9 +209,7 @@ export class McpService {
     change: (meta: AgentMcpMeta, servers: ServerMap) => ServerMap | null,
     onFailure?: (agentIds: string[]) => void
   ): Promise<void> {
-    const failed: string[] = [];
-    const errors: Error[] = [];
-    const failures: string[] = [];
+    const failures: { agentId: string; error: Error }[] = [];
     for (const agentId of getAllMcpAgentIds()) {
       const meta = getAgentMcpMeta(agentId, this.homeDir);
       if (!meta) continue;
@@ -197,14 +218,16 @@ export class McpService {
       } catch (err: unknown) {
         log.error(`Failed to update MCP config for ${agentId}:`, err);
         const error = err instanceof Error ? err : new Error(String(err));
-        failed.push(agentId);
-        errors.push(error);
-        failures.push(`${agentId}: ${error.message}`);
+        failures.push({ agentId, error });
       }
     }
-    if (errors.length) {
-      onFailure?.(failed);
-      throw new AggregateError(errors, `Failed to update MCP config for ${failures.join('; ')}`);
+    if (failures.length) {
+      onFailure?.(failures.map(({ agentId }) => agentId));
+      const reasons = failures.map(({ agentId, error }) => `${agentId}: ${error.message}`);
+      throw new AggregateError(
+        failures.map(({ error }) => error),
+        `Failed to update MCP config for ${reasons.join('; ')}`
+      );
     }
   }
 }
@@ -244,6 +267,10 @@ function storedAgrees(
   return Object.entries(mcpServerToRaw(stored)).every(([key, value]) =>
     isDeepStrictEqual(value, wanted[key])
   );
+}
+
+function entryOf(servers: ServerMap, name: string): RawServerEntry | undefined {
+  return Object.hasOwn(servers, name) ? servers[name] : undefined;
 }
 
 function removeEntry(servers: ServerMap, name: string): ServerMap | null {

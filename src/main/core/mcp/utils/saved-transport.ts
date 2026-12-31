@@ -17,21 +17,21 @@ export interface AgentServers {
  * `http`, so a save must not change what the agents' files say:
  *
  * - an agent whose entry states a transport, or that works it out by itself, keeps it, unless the
- *   entry is for another URL and an agent states the transport of the saved one;
- * - any other agent gets SSE when every agent that states a transport (for the saved URL if one
- *   does, else for the URL the server had) states SSE. An agent that does not have the server yet
- *   waits until the files of those agents can be read.
+ *   entry is for another URL and an agent already has the server at the saved one;
+ * - any other agent gets SSE when every agent that states a transport (of those at the saved URL if
+ *   there are any, else of all) states SSE. An agent that does not have the server yet and needs
+ *   the answer waits until the files of those agents can be read.
  */
 export function createTransportPicker(
   server: McpServer,
   agents: AgentServers[]
 ): (meta: AgentMcpMeta, servers: ServerMap) => 'http' | 'sse' {
-  const stated = agents.flatMap(({ meta, servers, readable }) => {
+  const holders = agents.flatMap(({ meta, servers, readable }) => {
     const held = heldTransport(meta, servers ?? {}, server.name);
-    return held?.stated ? [{ ...held, readable, agentId: meta.agentId }] : [];
+    return held ? [{ ...held, readable, agentId: meta.agentId }] : [];
   });
-  const sameUrl = stated.filter(({ url }) => url === server.url);
-  const deciding = sameUrl.length ? sameUrl : stated;
+  const sameUrl = holders.filter(({ url }) => url === server.url);
+  const deciding = (sameUrl.length ? sameUrl : holders).filter(({ stated }) => stated);
   const shared =
     deciding.length && deciding.every(({ transport }) => transport === 'sse') ? 'sse' : 'http';
   const unreadable = deciding.filter(({ readable }) => !readable).map(({ agentId }) => agentId);
@@ -41,7 +41,7 @@ export function createTransportPicker(
     if (own && (own.stated || !needsType(meta)) && (own.url === server.url || !sameUrl.length)) {
       return own.transport;
     }
-    if (!own && unreadable.length) {
+    if (!own && unreadable.length && meta.adapter !== 'opencode') {
       throw new Error(
         `Chord cannot tell whether "${server.name}" is an SSE or an HTTP server until it can ` +
           `read the config of ${unreadable.join(', ')}`
@@ -51,7 +51,7 @@ export function createTransportPicker(
   };
 }
 
-/** Agents that expect a `type` beside a url; the others work the transport out by themselves. */
+/** Agents that expect a `type` beside a url. Qwen's keys state it; the others find it out. */
 function needsType({ adapter }: AgentMcpMeta): boolean {
   return adapter === 'passthrough' || adapter === 'copilot';
 }
