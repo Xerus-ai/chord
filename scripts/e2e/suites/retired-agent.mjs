@@ -1,4 +1,3 @@
-/* global window -- page.evaluate callbacks run inside the app window */
 /**
  * An agent Chord no longer runs (Gemini, removed 2026-12-31), as a person who used it meets it
  * after the update, in the real built app:
@@ -116,7 +115,6 @@ function writeOldRows(profileDir, workItemId, lane) {
   } finally {
     db.close();
   }
-  return ids;
 }
 
 async function createItem(account, name, repoId) {
@@ -126,7 +124,9 @@ async function createItem(account, name, repoId) {
     async () => {
       const { items } = await account.call('workItems.getAll');
       ready = items.find((w) => w.id === item.id);
-      return ready?.provisionStatus === 'ready';
+      if (ready?.provisionStatus !== 'ready') return false;
+      const { worktrees } = await account.call('worktrees.list', item.id);
+      return worktrees.every((w) => w.setupStatus !== 'pending' && w.setupStatus !== 'running');
     },
     120_000,
     `${name} to be checked out`
@@ -134,18 +134,14 @@ async function createItem(account, name, repoId) {
   return ready;
 }
 
-const openTab = (page, sessionId) =>
-  page.evaluate(
-    (id) =>
-      window.dispatchEvent(
-        new CustomEvent('chord:switch-tab', { detail: { kind: 'session', sessionId: id } })
-      ),
-    sessionId
-  );
+/** A session's row in the rail's Work item map, where a person finds an old one. */
+const railRow = (page, state) =>
+  page.getByRole('button', { name: new RegExp(`Gemini[\\s\\S]*${state}`, 'i') }).first();
 
-async function checkOldSessions(page, item, ids) {
+async function checkOldSessions(page, item) {
   await page.getByText(item.name, { exact: true }).first().click();
-  await openTab(page, ids.chat);
+  // Chord ends a chat with no conversation to resume when it starts; it still opens to read.
+  await railRow(page, 'ended').click();
   const notice = page.getByText(/^Gemini is no longer supported in Chord/);
   await notice.waitFor({ timeout: 30_000 });
   await page.getByText(PROMPT).first().waitFor({ timeout: 30_000 });
@@ -166,14 +162,8 @@ async function checkOldSessions(page, item, ids) {
         .count()) === 0,
     await notice.innerText()
   );
-  const tabs = page.getByRole('tab', { name: /Gemini/ });
-  verdict(
-    'both old tabs still say Gemini',
-    (await tabs.count()) >= 2,
-    `${await tabs.count()} tabs`
-  );
 
-  await openTab(page, ids.terminal);
+  await railRow(page, 'suspended').click();
   const card = page.getByRole('heading', { name: 'Gemini is no longer supported' });
   await card.waitFor({ timeout: 30_000 });
   await page.waitForTimeout(500);
@@ -183,22 +173,27 @@ async function checkOldSessions(page, item, ids) {
     (await card.isVisible()) && (await page.getByText('Terminal failed to connect').count()) === 0,
     await card.innerText()
   );
+  const tabs = page.getByRole('tab', { name: /Gemini/ });
+  verdict(
+    'both old tabs still say Gemini',
+    (await tabs.count()) >= 2,
+    `${await tabs.count()} tabs`
+  );
 }
 
 async function checkNothingOffersIt(page) {
-  await page
-    .getByRole('button', { name: /^New (chat|session|tab)/i })
-    .first()
-    .click();
+  await page.getByRole('button', { name: 'New session', exact: true }).first().click();
   const menu = page.getByRole('menu').first();
   await menu.waitFor({ timeout: 15_000 });
   await page.waitForTimeout(500);
   await page.screenshot({ path: shot('plus-menu') });
-  const offered = await menu.innerText();
+  // An old chat is listed here too, as ended; what counts is what the menu starts.
+  const starts = await menu.getByTitle(/^(Start a chat with|Open .* in a terminal)/).all();
+  const offered = (await Promise.all(starts.map((entry) => entry.innerText()))).join(', ');
   verdict(
     'the + menu offers agents, Gemini not among them',
     /Claude Code/.test(offered) && !/Gemini/.test(offered),
-    offered.replace(/\s+/g, ' ')
+    offered
   );
   await page.keyboard.press('Escape');
 }
@@ -206,10 +201,7 @@ async function checkNothingOffersIt(page) {
 async function checkSettings(page) {
   await page.getByTitle('Settings', { exact: true }).click();
   await page.getByRole('button', { name: 'Back to app' }).waitFor({ timeout: 15_000 });
-  await page
-    .getByRole('button', { name: /^Agents/ })
-    .first()
-    .click();
+  await page.getByRole('button', { name: 'Agents & models', exact: true }).first().click();
   const note = page.getByText(/Your default was Gemini, which Chord no longer supports/);
   await note.waitFor({ timeout: 30_000 });
   await note.scrollIntoViewIfNeeded();
@@ -248,7 +240,7 @@ async function main() {
     const { worktrees } = await account.call('worktrees.list', item.id);
     const profileDir = account.instance.profileDir;
     await account.close({ keepProfile: true });
-    const ids = writeOldRows(
+    writeOldRows(
       profileDir,
       item.id,
       worktrees.find((w) => w.isPrimary)
@@ -261,7 +253,7 @@ async function main() {
     });
     const { page } = account.instance;
     try {
-      await checkOldSessions(page, item, ids);
+      await checkOldSessions(page, item);
       await checkNothingOffersIt(page);
       const next = await createItem(account, `After Gemini ${Date.now()}`, repo.id);
       made.push(next.id);

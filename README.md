@@ -4,7 +4,7 @@ A multiplayer desktop workspace where dev teams align and AI agents build.
 
 ## What is Chord?
 
-Chord is a desktop app (Electron) where teams plan, build, and review together with any coding agent. It wraps around tools like Claude Code, Codex, and Gemini — providing the collaboration layer that solo agent terminals lack.
+Chord is a desktop app (Electron) where teams plan, build, and review together with any coding agent. It wraps around tools like Claude Code, Codex, and OpenCode — providing the collaboration layer that solo agent terminals lack.
 
 **Core concepts:**
 - **Work Items** — the unit of work, backed by a git branch, with linked tickets, sessions, artifacts, and PRs

@@ -7,7 +7,7 @@ import { err, ok, type Result } from '@shared/result';
 import type { PullRequestCheckoutError } from '@shared/work-item-ticket';
 import { chordAccountService } from '@main/core/account/services/chord-account-service';
 import { deleteWorkItemCheckpoints } from '@main/core/checkpoints/checkpoint-service';
-import { appSettingsService } from '@main/core/settings/settings-service';
+import { readDefaultAgent } from '@main/core/settings/default-agent';
 import { releaseWorkItemSoloForRemoval } from '@main/core/solo/solo-lane-removal';
 import { releaseArchiveRefs } from '@main/core/worktrees/lane-archive-git';
 import { cancelLaneWaiters } from '@main/core/worktrees/lane-readiness';
@@ -157,7 +157,7 @@ export async function createWorkItem(
   // Every creation path funnels through here, so resolving the user's
   // `defaultAgent` in the main process is what makes the setting take effect —
   // callers that omit an agent inherit it instead of pinning their own literal.
-  const agentProvider = args.agentProvider ?? (await appSettingsService.get('defaultAgent'));
+  const agentProvider = args.agentProvider ?? (await readDefaultAgent());
 
   // The account this row belongs to (schema-work-items.ts owner_account_id):
   // sync acts for it alone. Null while signed out — attributed by the first

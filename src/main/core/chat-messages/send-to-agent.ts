@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 import type { AgentProviderId } from '@shared/agent-provider-registry';
 import { err, ok, type Result } from '@shared/result';
+import { describeRetiredAgent, getRetiredAgentName } from '@shared/retired-agents';
 import { readJustMeSettings } from '@main/core/repo-config/resolve-repo-config';
 import { LaneWaitCancelledError, waitForLane } from '@main/core/worktrees/lane-readiness';
 import {
@@ -192,12 +193,17 @@ export async function sendMessageToAgent(args: {
     return err({ type: 'workspace_not_ready' as const, provisionStatus: item.provisionStatus });
   }
 
+  // A thread answers with its own agent or not at all: another one would reply inside it.
+  const retiredThread = getRetiredAgentName(targetRow?.agentProviderId);
+  if (retiredThread) return err(describeRetiredAgent(retiredThread));
   const providerId = resolveSendProvider({
     targetRowProvider: targetRow?.agentProviderId,
     requestedProvider: args.agentProviderId,
     itemProvider: item.agentProvider,
   });
   if (!providerId) {
+    const retiredAgent = getRetiredAgentName(item.agentProvider);
+    if (retiredAgent) return err(describeRetiredAgent(retiredAgent));
     return err({ type: 'no_agent_provider' as const });
   }
 
