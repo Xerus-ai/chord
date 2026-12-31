@@ -161,8 +161,8 @@ export async function withLanesGoing<T>(
 }
 
 /**
- * Acquires the workspace registry entry a worktree's `git.*`/`fs.*`/`repository.*`
- * RPC calls are served from (`resolveWorkspace`), keyed by worktree id.
+ * Acquires the workspace registry entry a worktree's `git.*` and `fs.*` RPC
+ * calls are served from (`resolveWorkspace`), keyed by worktree id.
  *
  * The bridge owns exactly one registry ref per worktree: if one is already
  * held (another caller raced this one, or boot already acquired it), this

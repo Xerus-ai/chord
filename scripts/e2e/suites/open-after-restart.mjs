@@ -32,6 +32,8 @@ const SEED = 'chord-p1-smoke';
 const LANES_IN_LINE = 90;
 /** The commits read asks again every 15 s, so an error it met shows within this. */
 const WATCH_MS = 20_000;
+/** By then a failed commits read has used up its retries and shows. */
+const COMMITS_WAIT_MS = 10_000;
 const COMMIT = 'explain the project';
 
 mkdirSync(E2E_SHOTS_DIR, { recursive: true });
@@ -123,7 +125,10 @@ async function openAndWatch(account, item) {
   const commit = page.getByText(COMMIT).filter({ visible: true }).first();
   const failed = page.getByText(/^(Read|List|Resolve|Compare)[a-z ]* failed|not_found/);
   const seen = new Map();
+  const file = page.getByText('README.md', { exact: true }).filter({ visible: true }).first();
   let commitsAfter = null;
+  let filesOpened = false;
+  let filesAfter = null;
   let readyAfter = null;
   while (Date.now() - clicked < WATCH_MS) {
     const after = Date.now() - clicked;
@@ -135,6 +140,17 @@ async function openAndWatch(account, item) {
     if (commitsAfter === null && (await commit.isVisible())) {
       commitsAfter = after;
       await page.screenshot({ path: shot('commits') });
+    }
+    // Files is opened next, while the lanes are still in line; commits that never show do not hold it up.
+    if (!filesOpened && (commitsAfter !== null || after > COMMITS_WAIT_MS)) {
+      await page.getByRole('tab', { name: 'Files' }).click();
+      filesOpened = true;
+    }
+    if (filesOpened && filesAfter === null && (await file.isVisible())) {
+      filesAfter = after;
+      await page.screenshot({ path: shot('files') });
+      // Back, so the rest of the watch still sees a commits or changes read that fails late.
+      await changesTab.click();
     }
     if (readyAfter === null && readied(account)) readyAfter = after;
     await page.waitForTimeout(100);
@@ -149,18 +165,17 @@ async function openAndWatch(account, item) {
     seen.size === 0,
     [...seen].map(([text, after]) => `"${text}" at ${after} ms`).join('; ') || 'none seen'
   );
-  verdict(
-    'its commits show before the lanes in line are all ready',
-    commitsAfter !== null && commitsAfter < readyAfter,
-    `commits ${commitsAfter === null ? 'not shown' : `${commitsAfter} ms after the click`}, ` +
-      `all lanes ready ${readyAfter} ms after it`
-  );
-
-  await page.getByRole('tab', { name: 'Files' }).click();
-  const file = page.getByText('README.md', { exact: true }).filter({ visible: true }).first();
-  await file.waitFor({ timeout: 15_000 });
-  await page.screenshot({ path: shot('files') });
-  verdict('its files show', await file.isVisible(), 'README.md listed');
+  const shown = (ms) => (ms === null ? 'not shown' : `${ms} ms after the click`);
+  for (const [what, after] of [
+    ['commits', commitsAfter],
+    ['files', filesAfter],
+  ]) {
+    verdict(
+      `its ${what} show before the lanes in line are all ready`,
+      after !== null && after < readyAfter,
+      `${what} ${shown(after)}, all lanes ready ${readyAfter} ms after it`
+    );
+  }
 }
 
 async function main() {
