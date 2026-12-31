@@ -1,21 +1,9 @@
-import { execFileSync, spawn } from 'node:child_process';
-import path from 'node:path';
+import { spawn } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
-import { GIT_EXECUTABLE } from '@main/core/utils/exec';
+import { posixBash } from './_testing/posix-bash';
 import { buildSshCommand, buildSshInvocation, type SshInvocation } from './ssh-execution-context';
 
 const SECRET = `Authorization: Basic eC1hY2Nlc3MtdG9rZW46Z2hv'quote"dq$dollar\\back`;
-
-/**
- * A POSIX bash to stand in for the remote host's shell. On Windows `bash` on
- * PATH is often WSL's launcher, so use the one Git for Windows ships.
- */
-function posixBash(): string {
-  if (process.platform !== 'win32') return 'bash';
-  const execPath = execFileSync(GIT_EXECUTABLE, ['--exec-path'], { encoding: 'utf8' }).trim();
-  // <git>/mingw64/libexec/git-core → <git>/bin/bash.exe
-  return path.join(execPath, '..', '..', '..', 'bin', 'bash.exe');
-}
 
 /** Runs what SSH would run, feeding `stdin` the way the channel does, and returns stdout's last line. */
 function runAsRemote(invocation: SshInvocation): Promise<string> {

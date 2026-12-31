@@ -1,4 +1,6 @@
 import type { AgentProviderDefinition } from '@shared/agent-provider-registry';
+import type { SetupStep, SetupStepState } from '@renderer/features/setup/setup-steps';
+import type { SectionState } from './onboarding-section';
 
 /**
  * Splits the agent registry into the two groups the onboarding grid renders.
@@ -48,3 +50,19 @@ export function summarizeProgress(steps: OnboardingStepProgress[]): {
     nextIndex: nextIndex === -1 ? null : nextIndex,
   };
 }
+
+/** How a shared setup step counts on this page: inviting is the one optional step. */
+export function toStepProgress(step: SetupStep): OnboardingStepProgress {
+  return {
+    done: step.state === 'done',
+    optional: step.id === 'invite',
+    pending: step.state === 'checking',
+  };
+}
+
+export const SECTION_STATES: Record<SetupStepState, SectionState> = {
+  done: 'done',
+  open: 'todo',
+  checking: 'pending',
+  unknown: 'error',
+};

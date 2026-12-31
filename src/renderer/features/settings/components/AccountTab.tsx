@@ -30,7 +30,8 @@ export function AccountTab() {
     try {
       const result = await signInMutation.mutateAsync(undefined);
       if (!result.success) {
-        const message = result.error || 'Sign in failed';
+        if (result.cancelled) return;
+        const message = result.error;
         setError(message);
         toast({
           title: 'Sign in failed',

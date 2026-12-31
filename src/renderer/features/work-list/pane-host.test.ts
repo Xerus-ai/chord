@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { AgentSessionRow } from '@main/db/schema-work-items';
+import type { AgentSessionRow } from '@shared/work-item-rows';
 import { artifactPathTab, filePathTab, type CenterTab, type DocumentTab } from './center-tab';
 import {
   isTabOffered,

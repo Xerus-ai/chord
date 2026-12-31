@@ -1,6 +1,7 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type * as esbuild from 'esbuild';
+import { realPathOrNull } from '@main/core/utils/real-path';
 import { createBundleInputsPlugin } from './bundle-inputs-plugin';
 
 /**
@@ -121,11 +122,15 @@ export interface BundlePrototypeArgs {
 export async function bundlePrototype(args: BundlePrototypeArgs): Promise<PrototypeBundle> {
   const source = args.source ?? readFileSync(args.entryPath, 'utf-8');
   if (!source.trim()) throw new Error('Prototype entry file is empty');
-  const [sourceRoot] = args.allowedRoots;
-  if (!sourceRoot) throw new Error('A prototype needs at least one allowed root');
+  const [firstRoot] = args.allowedRoots;
+  if (!firstRoot) throw new Error('A prototype needs at least one allowed root');
+  // Both by real path: esbuild follows links but keeps a Windows short name, and a root spelled
+  // unlike the files it holds puts the machine's folders into the stamps.
+  const sourceRoot = realPathOrNull(firstRoot) ?? firstRoot;
+  const entryPath = realpathSync.native(args.entryPath);
 
   const stub = [
-    `import Component from ${JSON.stringify(args.entryPath)};`,
+    `import Component from ${JSON.stringify(entryPath)};`,
     `import { createRoot } from "react-dom/client";`,
     `import { createElement } from "react";`,
     `const mount = document.getElementById(${JSON.stringify(PAGE_MOUNT_ID)});`,
@@ -138,7 +143,7 @@ export async function bundlePrototype(args: BundlePrototypeArgs): Promise<Protot
   let result: esbuild.BuildResult<{ write: false }>;
   try {
     result = await esbuildModule.build({
-      stdin: { contents: stub, resolveDir: dirname(args.entryPath), loader: 'ts' },
+      stdin: { contents: stub, resolveDir: dirname(entryPath), loader: 'ts' },
       absWorkingDir: sourceRoot,
       bundle: true,
       write: false,
@@ -152,7 +157,7 @@ export async function bundlePrototype(args: BundlePrototypeArgs): Promise<Protot
       define: { 'process.env.NODE_ENV': '"production"' },
       plugins: [
         runtimeGlobalsPlugin,
-        ...(args.source === undefined ? [] : [prototypeEntrySourcePlugin(args.entryPath, source)]),
+        ...(args.source === undefined ? [] : [prototypeEntrySourcePlugin(entryPath, source)]),
         collector.plugin,
       ],
       logLevel: 'silent',
@@ -170,9 +175,8 @@ export async function bundlePrototype(args: BundlePrototypeArgs): Promise<Protot
   if (!bundle.trim()) throw new Error('Prototype build produced an empty bundle');
   assertNoRuntimeEval(bundle);
   // A stored version's entry is not read from disk, so it is not an input.
-  const entryReal = realpathSync.native(args.entryPath);
   const inputs = [...collector.inputs].filter(
-    (path) => args.source === undefined || path !== entryReal
+    (path) => args.source === undefined || path !== entryPath
   );
   return { code: bundle, inputs };
 }

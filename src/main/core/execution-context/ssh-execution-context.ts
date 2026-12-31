@@ -108,6 +108,7 @@ export class SshExecutionContext implements IExecutionContext {
           } else {
             reject(
               Object.assign(new Error(stderr || `Process exited with code ${code}`), {
+                code,
                 stdout,
                 stderr,
               })

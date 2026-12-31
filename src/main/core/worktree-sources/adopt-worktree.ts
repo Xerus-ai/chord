@@ -14,6 +14,7 @@ import {
   importAgentSession,
   type ImportAgentSessionArgs,
 } from '@main/core/session-import/import-agent-session';
+import { readDefaultAgent } from '@main/core/settings/default-agent';
 import { appSettingsService } from '@main/core/settings/settings-service';
 import { toCloudWorkItemCreateBody } from '@main/core/work-items/cloud-work-items-client';
 import { syncQueueService } from '@main/core/work-items/sync-queue-service';
@@ -119,7 +120,7 @@ export async function adoptWorktree(
   const workItemId = randomUUID();
   const worktreeId = randomUUID();
   const now = nowSeconds();
-  const agentProvider = await appSettingsService.get('defaultAgent');
+  const agentProvider = await readDefaultAgent();
   const { user } = await chordAccountService.getSession();
   db.transaction((tx) => {
     tx.insert(workItems)
