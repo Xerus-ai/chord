@@ -8,6 +8,13 @@ import type { ExecOptions, IExecutionContext } from '@main/core/execution-contex
  */
 export const QUEUED_TIMEOUT_MS = 5 * 60_000;
 
+/**
+ * How long git may take to answer from the local repository: a ref, a config
+ * file. It takes milliseconds; on a drive that stopped answering it never ends,
+ * and whoever asked would wait with it.
+ */
+export const LOCAL_READ_TIMEOUT_MS = 30_000;
+
 /** How long after its time limit a command that has not ended is given up on. */
 const GIVE_UP_AFTER_MS = 5_000;
 

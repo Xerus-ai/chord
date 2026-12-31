@@ -4,6 +4,7 @@ import path from 'node:path';
 import { sanitizeRefSegment, toBranchSlug } from '@shared/git-branch-name';
 import { err, ok, type Result } from '@shared/result';
 import { LocalExecutionContext } from '@main/core/execution-context/local-execution-context';
+import { LOCAL_READ_TIMEOUT_MS, within } from '@main/core/git/bounded-git';
 import { withWorktreeLock } from '@main/core/git/worktree-lock';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
 import { log } from '@main/lib/logger';
@@ -69,7 +70,11 @@ async function isLinkedWorktree(candidatePath: string): Promise<boolean> {
  */
 export async function resolveMainRepoPath(worktreePath: string): Promise<string> {
   const ctx = new LocalExecutionContext({ root: worktreePath });
-  const { stdout } = await ctx.exec(GIT_EXECUTABLE, ['rev-parse', '--git-common-dir']);
+  const { stdout } = await ctx.exec(
+    GIT_EXECUTABLE,
+    ['rev-parse', '--git-common-dir'],
+    within(LOCAL_READ_TIMEOUT_MS)
+  );
   // Relative for a main checkout, absolute for a linked worktree — resolve covers both.
   return path.dirname(path.resolve(worktreePath, stdout.trim()));
 }

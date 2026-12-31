@@ -3,6 +3,7 @@ import { err, ok, type Result } from '@shared/result';
 import type { ForkSource } from '@shared/worktrees';
 import { LocalExecutionContext } from '@main/core/execution-context/local-execution-context';
 import type { IExecutionContext } from '@main/core/execution-context/types';
+import { LOCAL_READ_TIMEOUT_MS, within } from '@main/core/git/bounded-git';
 import { readGitFailureOutput } from '@main/core/git/git-failure-output';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
 import { log } from '@main/lib/logger';
@@ -59,7 +60,8 @@ class LaneGit {
   ) {}
 
   async run(args: string[]): Promise<string> {
-    return (await this.local.exec(GIT_EXECUTABLE, args)).stdout.trim();
+    const limit = within(LOCAL_READ_TIMEOUT_MS);
+    return (await this.local.exec(GIT_EXECUTABLE, args, limit)).stdout.trim();
   }
 
   async succeeds(args: string[]): Promise<boolean> {
