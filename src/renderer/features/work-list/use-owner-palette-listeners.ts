@@ -1,5 +1,5 @@
 import { useCallback, useEffect } from 'react';
-import type { AgentSessionRow, WorkItemRow } from '@main/db/schema-work-items';
+import type { AgentSessionRow, WorkItemRow } from '@shared/work-item-rows';
 import { useFocusedWorktreeId } from '@renderer/features/right-rail/use-focused-worktree';
 import { rpc } from '@renderer/lib/ipc';
 import { log } from '@renderer/utils/logger';

@@ -117,9 +117,6 @@ export async function preflightLaneRequest(args: {
   const { request } = args;
 
   if (request.kind === 'existing') {
-    // Registrations left by checkouts deleted outside git would otherwise
-    // report the branch as still checked out there.
-    await local.exec(GIT_EXECUTABLE, ['worktree', 'prune']);
     const holder = await findBranchCheckout(local, request.branchName);
     if (holder) return err(branchCheckedOutError(request.branchName, holder));
     const located = await locateBranch(gitOps, request.branchName);

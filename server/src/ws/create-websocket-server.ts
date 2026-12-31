@@ -33,7 +33,14 @@ export function createWebSocketServer(server: Server, connectionManager: Connect
       socket.destroy();
     });
 
-    const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
+    // Target and Host are the caller's, unauthenticated: a parse that throws here
+    // stops the process. A path on a fixed base always parses (collab-gate.ts).
+    if (!req.url?.startsWith('/')) {
+      socket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    const url = new URL(`http://sync${req.url}`);
 
     if (url.pathname !== '/ws') {
       socket.destroy();

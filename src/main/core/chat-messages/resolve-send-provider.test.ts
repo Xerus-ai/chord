@@ -6,7 +6,7 @@ describe('resolveSendProvider', () => {
     expect(
       resolveSendProvider({
         targetRowProvider: 'claude',
-        requestedProvider: 'gemini',
+        requestedProvider: 'cursor',
         itemProvider: 'codex',
       })
     ).toBe('claude');
@@ -16,10 +16,10 @@ describe('resolveSendProvider', () => {
     expect(
       resolveSendProvider({
         targetRowProvider: undefined,
-        requestedProvider: 'gemini',
+        requestedProvider: 'cursor',
         itemProvider: 'codex',
       })
-    ).toBe('gemini');
+    ).toBe('cursor');
   });
 
   it('uses the composer agent when the work item has no provider yet', () => {

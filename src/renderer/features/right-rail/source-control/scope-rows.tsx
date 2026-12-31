@@ -1,4 +1,5 @@
 import { ArrowUp, ChevronDown, GitBranch, RefreshCw } from 'lucide-react';
+import type { LineTotal } from '@shared/git';
 import type { Worktree } from '@shared/worktrees';
 import { MiddleTruncate } from '@renderer/lib/components/middle-truncate';
 import {
@@ -50,7 +51,8 @@ export function ScopeRows({
   comparison: ComparisonMode;
   onComparisonChange: (mode: ComparisonMode) => void;
   onFocusWorktree: (worktreeId: string) => void;
-  totals: { added: number; removed: number };
+  /** Null while unknown: no number is shown, rather than a zero. */
+  totals: LineTotal | null;
   refreshing: boolean;
   onRefresh: () => void;
 }) {
@@ -120,8 +122,11 @@ export function ScopeRows({
           </DropdownMenuItem>
         </ScopeMenu>
 
-        {(totals.added > 0 || totals.removed > 0) && (
-          <span className="flex shrink-0 items-center gap-1 font-mono text-list-meta tabular-nums">
+        {totals && (totals.added > 0 || totals.removed > 0) && (
+          <span
+            data-testid="changes-total"
+            className="flex shrink-0 items-center gap-1 font-mono text-list-meta tabular-nums"
+          >
             <span className="text-diff-add">+{totals.added}</span>
             <span className="text-diff-del">-{totals.removed}</span>
           </span>

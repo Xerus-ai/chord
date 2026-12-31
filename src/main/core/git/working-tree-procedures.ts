@@ -1,5 +1,5 @@
 import { err, ok } from '@shared/result';
-import { resolveWorkspace } from '@main/core/projects/utils';
+import { resolveWorkspace } from '@main/core/worktrees/workspace-bridge';
 import { log } from '@main/lib/logger';
 import { capture } from '@main/lib/telemetry';
 
@@ -11,8 +11,9 @@ import { capture } from '@main/lib/telemetry';
 export const workingTreeProcedures = {
   stageFile: async (projectId: string, workspaceId: string, filePath: string) => {
     try {
-      const env = resolveWorkspace(projectId, workspaceId);
-      if (!env) return err({ type: 'not_found' as const });
+      const lane = await resolveWorkspace(workspaceId);
+      if (!lane.success) return lane;
+      const env = lane.data;
       await env.git.stageFiles([filePath]);
       capture('vcs_files_staged', {
         count: 1,
@@ -29,8 +30,9 @@ export const workingTreeProcedures = {
 
   stageFiles: async (projectId: string, workspaceId: string, filePaths: string[]) => {
     try {
-      const env = resolveWorkspace(projectId, workspaceId);
-      if (!env) return err({ type: 'not_found' as const });
+      const lane = await resolveWorkspace(workspaceId);
+      if (!lane.success) return lane;
+      const env = lane.data;
       await env.git.stageFiles(filePaths);
       capture('vcs_files_staged', {
         count: filePaths.length,
@@ -47,8 +49,9 @@ export const workingTreeProcedures = {
 
   stageAllFiles: async (projectId: string, workspaceId: string) => {
     try {
-      const env = resolveWorkspace(projectId, workspaceId);
-      if (!env) return err({ type: 'not_found' as const });
+      const lane = await resolveWorkspace(workspaceId);
+      if (!lane.success) return lane;
+      const env = lane.data;
       const unstaged = await env.git.getUnstagedChanges();
       await env.git.stageAllFiles();
       capture('vcs_files_staged', {
@@ -66,8 +69,9 @@ export const workingTreeProcedures = {
 
   unstageFile: async (projectId: string, workspaceId: string, filePath: string) => {
     try {
-      const env = resolveWorkspace(projectId, workspaceId);
-      if (!env) return err({ type: 'not_found' as const });
+      const lane = await resolveWorkspace(workspaceId);
+      if (!lane.success) return lane;
+      const env = lane.data;
       await env.git.unstageFiles([filePath]);
       capture('vcs_files_unstaged', {
         count: 1,
@@ -84,8 +88,9 @@ export const workingTreeProcedures = {
 
   unstageFiles: async (projectId: string, workspaceId: string, filePaths: string[]) => {
     try {
-      const env = resolveWorkspace(projectId, workspaceId);
-      if (!env) return err({ type: 'not_found' as const });
+      const lane = await resolveWorkspace(workspaceId);
+      if (!lane.success) return lane;
+      const env = lane.data;
       await env.git.unstageFiles(filePaths);
       capture('vcs_files_unstaged', {
         count: filePaths.length,
@@ -102,8 +107,9 @@ export const workingTreeProcedures = {
 
   unstageAllFiles: async (projectId: string, workspaceId: string) => {
     try {
-      const env = resolveWorkspace(projectId, workspaceId);
-      if (!env) return err({ type: 'not_found' as const });
+      const lane = await resolveWorkspace(workspaceId);
+      if (!lane.success) return lane;
+      const env = lane.data;
       const staged = await env.git.getStagedChanges();
       await env.git.unstageAllFiles();
       capture('vcs_files_unstaged', {
@@ -121,8 +127,9 @@ export const workingTreeProcedures = {
 
   revertFile: async (projectId: string, workspaceId: string, filePath: string) => {
     try {
-      const env = resolveWorkspace(projectId, workspaceId);
-      if (!env) return err({ type: 'not_found' as const });
+      const lane = await resolveWorkspace(workspaceId);
+      if (!lane.success) return lane;
+      const env = lane.data;
       await env.git.revertFiles([filePath]);
       capture('vcs_files_discarded', {
         count: 1,
@@ -139,8 +146,9 @@ export const workingTreeProcedures = {
 
   revertFiles: async (projectId: string, workspaceId: string, filePaths: string[]) => {
     try {
-      const env = resolveWorkspace(projectId, workspaceId);
-      if (!env) return err({ type: 'not_found' as const });
+      const lane = await resolveWorkspace(workspaceId);
+      if (!lane.success) return lane;
+      const env = lane.data;
       await env.git.revertFiles(filePaths);
       capture('vcs_files_discarded', {
         count: filePaths.length,
@@ -157,8 +165,9 @@ export const workingTreeProcedures = {
 
   revertAllFiles: async (projectId: string, workspaceId: string) => {
     try {
-      const env = resolveWorkspace(projectId, workspaceId);
-      if (!env) return err({ type: 'not_found' as const });
+      const lane = await resolveWorkspace(workspaceId);
+      if (!lane.success) return lane;
+      const env = lane.data;
       const status = await env.git.getStatus();
       const changedCount = new Set(status.changes.map((change) => change.path)).size;
       await env.git.revertAllFiles();

@@ -67,6 +67,22 @@ export function buildSessionTranscript(
   return items.sort((a, b) => a.sort - b.sort);
 }
 
+/**
+ * The transcript of a chat that is only read now. An agent that ran in a terminal left no turns:
+ * its replies are plain agent rows, which a thread drops as doubles of a turn, so they are kept
+ * where there is none.
+ */
+export function buildReadOnlyTranscript(
+  entries: readonly ChatEntry[],
+  turns: readonly AgentTurn[]
+): ThreadRow[] {
+  if (turns.length > 0) return buildSessionTranscript(entries, turns);
+  return entries
+    .filter((entry) => entry.kind === 'message' || entry.message !== '')
+    .map((entry): ThreadRow => ({ sort: entry.createdAtMs, type: 'message', entry }))
+    .sort((a, b) => a.sort - b.sort);
+}
+
 type PermissionItem = Extract<StreamItem, { kind: 'permission' }>;
 
 /**

@@ -2,8 +2,13 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import type {
+  BundleContent,
+  ChordScripts,
+  ClaudeExecutableConfig,
+} from '@shared/executable-bundle';
 import type { ResolvedRepoConfig } from '@shared/repo-config';
-import { collapseRunScripts, expandRunScripts, type RunScriptsValue } from '@shared/run-scripts';
+import { collapseRunScripts, expandRunScripts } from '@shared/run-scripts';
 import { LocalExecutionContext } from '@main/core/execution-context/local-execution-context';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
 import { readDefinitionCode, readDefinitionCodeAtRef } from './claude-definition-files';
@@ -19,32 +24,6 @@ import { readDefinitionCode, readDefinitionCodeAtRef } from './claude-definition
  * The Claude keys are the ones Claude Code's own folder trust gates
  * (code.claude.com/docs/en/permissions, "What runs before you trust a folder").
  */
-
-export interface ChordScripts {
-  setup?: string;
-  /**
-   * As the team file writes it — a string, or named scripts — so an approval
-   * given for a string `run` keeps its hash.
-   */
-  run?: RunScriptsValue;
-  test?: string;
-  teardown?: string;
-  shellSetup?: string;
-}
-
-export interface ClaudeExecutableConfig {
-  settings?: Record<string, unknown>;
-  /** `.claude/settings.local.json`, only when it is committed (then it is the repository's). */
-  localSettings?: Record<string, unknown>;
-  mcpServers?: Record<string, unknown>;
-  /** Skill, subagent and command files that run code: that code, by file path (`claude-definition-files.ts`). */
-  definitions?: Record<string, string>;
-}
-
-export interface BundleContent {
-  chord: ChordScripts;
-  claude: ClaudeExecutableConfig;
-}
 
 export interface ExecutableBundle {
   hash: string;

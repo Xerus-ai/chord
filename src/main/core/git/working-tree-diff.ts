@@ -11,3 +11,6 @@ export const WORKING_TREE_DIFF = [
   'diff.autoRefreshIndex=false',
   'diff',
 ];
+
+/** git's id for the empty tree: the base of a checkout with no commit yet. */
+export const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
