@@ -86,7 +86,10 @@ export function CloudSourceControlPanel(props: CloudGitStateProps) {
         title="Changes"
         count={gitState.files.length}
         trailing={
-          <span className="flex shrink-0 gap-1 pl-2 font-mono text-tiny tracking-tiny tabular-nums">
+          <span
+            data-testid="changes-total"
+            className="flex shrink-0 gap-1 pl-2 font-mono text-tiny tracking-tiny tabular-nums"
+          >
             {totals.added > 0 && <span className="text-status-ok">+{totals.added}</span>}
             {totals.removed > 0 && <span className="text-status-err">-{totals.removed}</span>}
           </span>

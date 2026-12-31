@@ -13,9 +13,9 @@ describe('adaptForward (canonical → agent)', () => {
     });
   });
 
-  describe('gemini', () => {
+  describe('qwen', () => {
     it('renames url to httpUrl and adds Accept header for HTTP servers', () => {
-      const result = adaptForward('gemini', { s1: httpServer });
+      const result = adaptForward('qwen', { s1: httpServer });
       expect(result.s1).toEqual({
         httpUrl: 'https://example.com/mcp',
         headers: { 'X-Key': 'abc', Accept: 'application/json, text/event-stream' },
@@ -23,13 +23,13 @@ describe('adaptForward (canonical → agent)', () => {
     });
 
     it('leaves stdio servers unchanged', () => {
-      const result = adaptForward('gemini', { s1: stdioServer });
+      const result = adaptForward('qwen', { s1: stdioServer });
       expect(result.s1).toEqual(stdioServer);
     });
 
     it('does not overwrite existing Accept header', () => {
       const server = { type: 'http', url: 'https://x.com', headers: { Accept: 'custom' } };
-      const result = adaptForward('gemini', { s1: server });
+      const result = adaptForward('qwen', { s1: server });
       expect(result.s1).toMatchObject({ headers: { Accept: 'custom' } });
     });
   });
@@ -98,7 +98,7 @@ describe('adaptReverse (agent → canonical)', () => {
     });
   });
 
-  describe('gemini', () => {
+  describe('qwen', () => {
     it('renames httpUrl back to url and adds type: http', () => {
       const servers: ServerMap = {
         s1: {
@@ -106,7 +106,7 @@ describe('adaptReverse (agent → canonical)', () => {
           headers: { Accept: 'application/json, text/event-stream' },
         },
       };
-      const result = adaptReverse('gemini', servers);
+      const result = adaptReverse('qwen', servers);
       expect(result.s1).toMatchObject({ type: 'http', url: 'https://example.com' });
       expect(result.s1).not.toHaveProperty('httpUrl');
     });
@@ -118,7 +118,7 @@ describe('adaptReverse (agent → canonical)', () => {
           headers: { Accept: 'application/json, text/event-stream', 'X-Key': 'abc' },
         },
       };
-      const result = adaptReverse('gemini', servers);
+      const result = adaptReverse('qwen', servers);
       expect(result.s1).toHaveProperty('headers', { 'X-Key': 'abc' });
     });
 
@@ -129,7 +129,7 @@ describe('adaptReverse (agent → canonical)', () => {
           headers: { Accept: 'application/json, text/event-stream' },
         },
       };
-      const result = adaptReverse('gemini', servers);
+      const result = adaptReverse('qwen', servers);
       expect(result.s1).not.toHaveProperty('headers');
     });
 
@@ -140,7 +140,7 @@ describe('adaptReverse (agent → canonical)', () => {
           headers: { Accept: 'text/html' },
         },
       };
-      const result = adaptReverse('gemini', servers);
+      const result = adaptReverse('qwen', servers);
       expect(result.s1).toHaveProperty('headers', { Accept: 'text/html' });
     });
   });

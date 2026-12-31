@@ -1,9 +1,7 @@
+import type { ClaudeExecutableConfig } from '@shared/executable-bundle';
 import { RepoConfigError } from '@main/core/repo-config/read-team-config';
 import type { AskScriptApproval } from '@main/core/workspaces/ask-script-approval';
-import {
-  readClaudeExecutableConfig,
-  type ClaudeExecutableConfig,
-} from '@main/core/workspaces/executable-bundle';
+import { readClaudeExecutableConfig } from '@main/core/workspaces/executable-bundle';
 import { isBundleApproved } from '@main/core/workspaces/script-approval';
 import { resolveLaneBundle } from './lane-bundle';
 import { approveBundleForLane } from './lane-run-approval';

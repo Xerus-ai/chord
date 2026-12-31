@@ -4,6 +4,10 @@
 // their suites into the dry run, which then fails. `browser` stays: the job installs Chromium, and
 // renderer code its suites cover would otherwise read as untested (devstation-2dgv.132). A config
 // with no projects (scripts/mutation.test.ts's toy) has nothing to leave out.
+// Stryker runs the test files in worker threads of one process. The file watcher's native module
+// registers once per process: when the first worker that loaded it ends, the next one fails with
+// "Module did not self-register" and the dry run with it. Held here, on the main thread, it stays.
+import '@parcel/watcher';
 import { defineConfig } from 'vitest/config';
 import base from './vitest.config';
 

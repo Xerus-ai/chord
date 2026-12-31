@@ -125,7 +125,7 @@ describe('resolveAgentUpdateSpec — npm agents', () => {
 
   it('offers no update when the npm package on PATH is not the agent’s package', () => {
     const spec = resolveAgentUpdateSpec(
-      { id: 'gemini', npmPackage: '@google/gemini-cli', resolvedPath: markedPath },
+      { id: 'amp', npmPackage: '@sourcegraph/amp', resolvedPath: markedPath },
       npmGlobal
     );
 

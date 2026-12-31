@@ -4,6 +4,7 @@ import type {
   PermissionResolution,
 } from '@chord/protocol';
 import { and, eq } from 'drizzle-orm';
+import { QUESTION_NOTICE_TOOL } from '@shared/question-notice';
 import { syncQueueService } from '@main/core/work-items/sync-queue-service';
 import { db } from '@main/db/client';
 import { publishedPermissionRequests } from '@main/db/schema-sync';
@@ -73,6 +74,30 @@ class PermissionPublicationService {
       status: 'pending',
     };
     syncQueueService.enqueuePermissionRequestCreate(request.requestId, body);
+  }
+
+  /**
+   * An open question, published so teammates see what the agent waits on. It
+   * is a request with nothing to answer and nothing of the question in it, so
+   * the session-end and startup retractions below cover it unchanged.
+   */
+  publishQuestion(question: {
+    workItemId: string;
+    sessionId: string | null;
+    requestId: string;
+  }): void {
+    this.publish({ ...question, toolName: QUESTION_NOTICE_TOOL, input: {}, options: [] });
+  }
+
+  /** The owner answered or skipped the question. */
+  settleQuestion(requestId: string, workItemId: string): void {
+    if (!this.settleLedgerRow(requestId, 'resolved')) return;
+    syncQueueService.enqueuePermissionRequestUpdate(requestId, {
+      work_item_id: workItemId,
+      status: 'resolved',
+      resolution: null,
+      resolved_by: null,
+    });
   }
 
   /**

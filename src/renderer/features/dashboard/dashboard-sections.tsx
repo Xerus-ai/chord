@@ -1,7 +1,7 @@
 import { AlertTriangle, CheckCircle, GitMerge, GitPullRequest } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { NeedsYouPullRequestRef } from '@shared/sidebar-summaries';
-import type { WorkItemRow } from '@main/db/schema-work-items';
+import type { WorkItemRow } from '@shared/work-item-rows';
 import { ListRow } from '@renderer/lib/components/list-row';
 import { rpc } from '@renderer/lib/ipc';
 import { RelativeTime } from '@renderer/lib/ui/relative-time';

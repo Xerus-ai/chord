@@ -1,5 +1,6 @@
 import { isValidProviderId } from './agent-provider-registry';
 import { getProvider } from './agent-providers';
+import { getRetiredAgentName } from './retired-agents';
 
 /**
  * The one name a session goes by on every surface — its centre tab, the right
@@ -17,5 +18,8 @@ export function labelAgentSession(session: {
     const provider = getProvider(session.agentProviderId);
     if (provider) return provider.name;
   }
-  return session.kind === 'terminal' ? 'Terminal' : 'Chat';
+  return (
+    getRetiredAgentName(session.agentProviderId) ??
+    (session.kind === 'terminal' ? 'Terminal' : 'Chat')
+  );
 }

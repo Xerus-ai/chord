@@ -1,7 +1,7 @@
 import { formatClaudeDefinitions } from '@shared/claude-definitions-text';
+import type { BundleContent } from '@shared/executable-bundle';
 import { formatRunScriptTitle, pairRunScripts } from '@shared/run-scripts';
 import { buildClaudeProjectGate } from '@main/core/claude-sdk/claude-project-gate';
-import type { BundleContent } from './executable-bundle';
 
 /**
  * The page the script-approval window shows, in Chord's theme: the design
