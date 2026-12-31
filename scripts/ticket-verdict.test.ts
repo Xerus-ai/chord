@@ -14,9 +14,15 @@ const SCRIPTS = dirname(fileURLToPath(import.meta.url));
 const dir = mkdtempSync(join(tmpdir(), 'ticket-verdict-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-const TICKET =
-  'The hidden rollout plan is to charge teams per seat from the first of March onwards.';
-const PUBLIC = 'fix(main): the tooltip names the cause of an unreadable work item in plain words';
+const TICKET = `title:
+Charge every team per seat
+
+description:
+The hidden rollout plan is to charge teams per seat from the first of March onwards.
+Works in plain words
+`;
+const PUBLIC =
+  'fix(main): the tooltip names the cause of an unreadable work item. Works in plain words. +++ b/src/a.ts';
 
 function verdictOf(review: string | null) {
   const file = join(dir, 'review.txt');
@@ -93,8 +99,22 @@ describe('the ticket stays private (devstation-2dgv.236)', () => {
   });
 
   it('keeps a finding that quotes the pull request itself', () => {
-    const issue = 'the tooltip names the cause of an unreadable work item only for one cause';
+    const issue = 'the tooltip names the cause of an unreadable work item; works in plain words';
     expect(verdictOf(answer('APPROVE', finding('P2', issue))).shown).toContain(issue);
+  });
+
+  // The security review of 2026-12-31: real titles are often shorter than a run of eight words.
+  it('withholds a short line of the ticket, and a quote split over file and issue', () => {
+    const short = verdictOf(
+      answer('APPROVE', finding('P2', 'It should charge every team per seat.'))
+    );
+    expect(short.shown).toContain('withheld');
+    expect(short.shown).not.toMatch(/per seat/i);
+    const split = { ...finding('P2', 'per seat from the first of March'), file: 'charge teams' };
+    expect(verdictOf(answer('APPROVE', split)).shown).not.toMatch(/charge|march/i);
+    // A file is named only when the pull request names it.
+    const odd = { ...finding('P2'), file: 'rollout' };
+    expect(verdictOf(answer('APPROVE', odd)).shown).not.toContain('rollout');
   });
 
   it('shows nothing of an answer without a verdict line, nor of a severity that is no severity', () => {
