@@ -29,6 +29,11 @@
  *
  * Screenshots: <e2e out>/screenshots/setup-checklist-NN-*.png.
  */
+// e2e-proves: src/renderer/features/setup/**, src/renderer/features/onboarding/**, src/renderer/features/dashboard/**
+// e2e-proves: src/renderer/features/settings/components/WorkspaceNameCard.tsx
+// e2e-proves: src/renderer/features/command-palette/use-palette-commands.ts
+// e2e-proves: src/renderer/lib/hooks/use-github-status.ts, src/renderer/lib/hooks/use-repos.ts
+// e2e-proves: src/renderer/lib/hooks/use-work-items.ts, src/renderer/lib/providers/github-context-provider.tsx
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { e2eSource } from '../lib/e2e-source.mjs';
