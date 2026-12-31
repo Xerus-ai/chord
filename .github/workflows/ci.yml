@@ -1,6 +1,5 @@
-# Linux runs the full gate (lint, typecheck, test, in parallel jobs); Windows only proves the
-# app still builds there (electron-vite, no packaging), since a Windows
-# runner is slower and costs more minutes.
+# Linux runs the full gate (lint, typecheck, test, in parallel jobs). Windows proves the app still
+# builds there (electron-vite, no packaging) and runs the node test projects in shards.
 # Every job names its runner image (devstation-0ttv): ubuntu-latest moved to 26.04, where the
 # locked Playwright cannot install chromium. Move an image here, with what it needs, in a PR.
 name: CI
@@ -24,6 +23,7 @@ permissions:
 env:
   # `scripts/postinstall.ts` skips the Electron rebuild under CI, so the native
   # modules keep the Node prebuilds pnpm installs — the ABI vitest runs under.
+  # Not node-pty in the Windows test shards: they build it from its patched source.
   CI: '1'
 
 jobs:
@@ -136,18 +136,53 @@ jobs:
 
   # Mutation testing of the PR's changed lines (Stryker, scripts/mutation/run.mjs), in parallel with
   # the other jobs: it moved here from the laptop's gate verify (the fast path, devstation-2dgv.132).
-  # It fails below the threshold harness.json mutation.threshold sets for the gate (50).
-  mutation:
-    name: mutation (Linux)
+  # One runner tries one mutant at a time, so a large change is split over a matrix
+  # (devstation-zb8y.1): `mutation-plan` prints the shards (1 for a small change), each
+  # `mutation-shard` job runs its own mutants and keeps its report, and `mutation` judges the score
+  # over all of them.
+  mutation-plan:
+    name: mutation plan (Linux)
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 5
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+      - name: The shards of the changed lines
+        id: plan
+        env:
+          # The merge commit's first parent, main as this run merges it. The event's base.sha is main
+          # as it was when the pull request was opened, so later merges would count as its change.
+          BASE: ${{ github.sha }}^1
+        run: |
+          shards="$(node scripts/mutation/run.mjs --changed "$BASE" --plan)"
+          echo "shards: $shards"
+          echo "shards=$shards" >> "$GITHUB_OUTPUT"
+
+  mutation-shard:
+    name: mutation shard ${{ matrix.shard }} (Linux)
+    needs: [mutation-plan]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      # A failed shard is rerun alone: the others keep their reports.
+      fail-fast: false
+      # The organisation's runners are shared with the other jobs and PRs.
+      max-parallel: 20
+      matrix:
+        shard: ${{ fromJSON(needs.mutation-plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -159,12 +194,54 @@ jobs:
       # The browser project's suites cover renderer code; without Chromium its mutants read as untested.
       - name: Chromium for the vitest browser project
         run: pnpm exec playwright install --with-deps chromium
-      - name: Mutants of the changed lines
+      - name: This shard's mutants of the changed lines
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+          BASE: ${{ github.sha }}^1
+          SHARD: ${{ matrix.shard }}
         run: |
           pnpm run build:protocol
-          pnpm run test:mutation --changed "$BASE" --break 50
+          pnpm run test:mutation --changed "$BASE" --shard "$SHARD"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mutation-shard-${{ matrix.shard }}
+          path: reports/mutation/shard-${{ matrix.shard }}.json
+          if-no-files-found: error
+          # A rerun of this shard replaces its earlier report.
+          overwrite: true
+
+  # The score over every shard's mutants. It fails below the threshold harness.json
+  # mutation.threshold sets for the gate (50), and when a shard failed, was cancelled or gave no
+  # report. It runs whatever the shards ended as, in a cancelled run too: a skipped check would read as
+  # passed.
+  mutation:
+    name: mutation (Linux)
+    if: github.event_name == 'pull_request' && always()
+    needs: [mutation-plan, mutation-shard]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Every shard ended with its mutants measured
+        env:
+          SHARDS: ${{ needs.mutation-shard.result }}
+        run: |
+          echo "mutation shards: $SHARDS"
+          [ "$SHARDS" = success ]
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: mutation-shard-*
+          path: reports/shards
+          merge-multiple: true
+      - name: The score over every shard's mutants
+        env:
+          BASE: ${{ github.sha }}^1
+        run: pnpm run test:mutation --changed "$BASE" --break 50 --join reports/shards
 
   windows-build:
     name: build (Windows)
@@ -182,6 +259,46 @@ jobs:
         env:
           # The renderer bundle passes Node's 2 GB default heap on the runner.
           NODE_OPTIONS: --max-old-space-size=4096
+
+  # The node test projects on Windows (devstation-2dgv.132.6): the win32-only tests run nowhere
+  # else in CI. Vitest splits the files over the shards; a red shard leaves the others running, so
+  # one run names every Windows failure.
+  # The ruleset does not require it, but a red shard still holds auto-merge and a release: both
+  # wait for every check of the run.
+  test-windows:
+    name: test node projects (Windows, ${{ matrix.shard }}/${{ strategy.job-total }})
+    runs-on: windows-2025
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The install keeps node-pty's prebuilt binary, which crashes the test worker when two
+      # terminals exit at the same moment. The fix is in its source (patches/), so it is built here
+      # as the release does (devstation-tv8n.285).
+      - run: pnpm run rebuild
+      - name: Git identity for suites that commit in temporary repositories
+        run: |
+          git config --global user.name "chord-ci"
+          git config --global user.email "ci@chord.invalid"
+      - run: pnpm run build:protocol
+      - name: Test
+        # The same projects as the Linux job, so without `node-codex` too.
+        run: >-
+          pnpm exec vitest run
+          --project node
+          --project node-lane-runs
+          --project node-solo
+          --project server
+          --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
   # The leak guard's public rules (scripts/leak-guard) and gitleaks (devstation-y74s.1): the
   # tree on every run, and on a PR the commits it adds (base..head) with their messages. A

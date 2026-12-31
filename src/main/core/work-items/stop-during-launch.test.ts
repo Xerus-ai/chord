@@ -29,7 +29,9 @@ vi.mock('@main/db/client', async () => {
 });
 
 const { db } = await import('@main/db/client');
-const { agentSessions, repos, workItems } = await import('@main/db/schema-work-items');
+const { agentSessions, repos, workItems, workItemWorktrees } = await import(
+  '@main/db/schema-work-items'
+);
 const { getActiveSession } = await import('./active-sessions');
 const { sendInput, stopSession } = await import('./session-service');
 const { addAcpTestChat, turnOffArtifactTools } = await import(
@@ -46,6 +48,9 @@ beforeAll(async () => {
   await db
     .insert(workItems)
     .values({ id: WORK_ITEM_ID, repoId: 'r-stop', repoPath: root, name: 'Stop during launch' });
+  await db
+    .insert(workItemWorktrees)
+    .values({ id: 'lane-stop-launch', workItemId: WORK_ITEM_ID, path: root, isPrimary: 1 });
 });
 
 afterEach(async () => {

@@ -53,8 +53,10 @@ function SessionStripTabView({
       invertInDark={agent.invertInDark}
       className="size-icon-sm"
     />
-  ) : (
+  ) : descriptor.kind === 'terminal' ? (
     <Terminal className="size-icon-sm" />
+  ) : (
+    <MessageSquare className="size-icon-sm" />
   );
   const title = descriptor.branch ? `${descriptor.label} · ${descriptor.branch}` : descriptor.label;
 

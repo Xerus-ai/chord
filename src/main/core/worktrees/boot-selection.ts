@@ -9,7 +9,8 @@
  * deleted or were never a repo at all (a stale temp e2e checkout, or a work
  * item whose `repoPath` is a plain directory) — this function only decides
  * status/archived eligibility; `workspace-bridge.ts` is responsible for the
- * separate on-disk check before acquiring.
+ * separate on-disk check before acquiring. A lane left out for its work item's
+ * status is still acquired once somebody reads it (`resolveWorkspace`).
  */
 export interface BootWorktreeCandidate {
   worktreeId: string;

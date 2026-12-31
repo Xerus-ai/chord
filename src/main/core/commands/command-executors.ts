@@ -220,7 +220,8 @@ export async function executePermissionResponse(command: CloudCommand): Promise<
 
 /**
  * Rejects a command naming a session that can never receive it — unknown,
- * belonging to another work item, a terminal, or ended. Reuses the owner
+ * belonging to another work item, a terminal, ended, or of an agent Chord no
+ * longer runs. Reuses the owner
  * path's guard (`validate-target-session.ts`) so a teammate and the owner
  * get the same answer about the same session.
  *

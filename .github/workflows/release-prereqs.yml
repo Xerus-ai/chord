@@ -1,0 +1,85 @@
+# Proves what a release needs before its PR exists: every repository variable release.yml reads is
+# set, and the box runs main's deploy.sh. The release command starts it from any machine and reads
+# the result, so no machine needs the deploy key or the right to list variables.
+#
+# It changes nothing. Each job's last step decides, and the caller knows it by name: when an earlier
+# step fails, the value is unknown, not wrong.
+# This repository is public, and so are these logs: a variable is checked for presence only.
+name: Release prerequisites
+run-name: Release prerequisites (${{ inputs.request }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      request:
+        description: An id the caller chooses, to find its own run
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  vars:
+    name: vars
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every variable release.yml reads is set
+        # release-prereqs-workflow.test.ts holds this list to release.yml's.
+        env:
+          HAS_R2_BASE_URL: ${{ vars.R2_BASE_URL != '' }}
+          HAS_WORKOS_CLIENT_ID: ${{ vars.WORKOS_CLIENT_ID != '' }}
+          HAS_WORKOS_AUTHKIT_URL: ${{ vars.WORKOS_AUTHKIT_URL != '' }}
+          HAS_CHORD_GITHUB_OAUTH_CLIENT_ID: ${{ vars.CHORD_GITHUB_OAUTH_CLIENT_ID != '' }}
+        run: |
+          missing=
+          for name in "${!HAS_@}"; do
+            if [ "${!name}" != true ]; then missing="$missing ${name#HAS_}"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::unset repository variables:$missing"
+            exit 1
+          fi
+
+  deploy-sh:
+    name: deploy-sh
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Read the box's deploy.sh hash
+        # The deploy key's forced command answers "version" with its own sha256 and touches nothing.
+        env:
+          SSH_KEY: ${{ secrets.HETZNER_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.HETZNER_KNOWN_HOSTS }}
+          DEPLOY_HOST: ${{ secrets.HETZNER_HOST }}
+        run: |
+          umask 077
+          printf '%s\n' "$SSH_KEY" >"$RUNNER_TEMP/deploy_key"
+          printf '%s\n' "$KNOWN_HOSTS" >"$RUNNER_TEMP/known_hosts"
+          ssh -i "$RUNNER_TEMP/deploy_key" \
+            -o IdentitiesOnly=yes \
+            -o BatchMode=yes \
+            -o ConnectTimeout=15 \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
+            "deploy@$DEPLOY_HOST" version >"$RUNNER_TEMP/box_hash"
+          if ! grep -Eqx '[0-9a-f]{64}' "$RUNNER_TEMP/box_hash"; then
+            echo "::error::the box did not answer version with a sha256"
+            exit 1
+          fi
+      - name: The box runs main's deploy.sh
+        run: |
+          box=$(cat "$RUNNER_TEMP/box_hash")
+          main=$(sha256sum <server/deploy/deploy.sh | cut -d' ' -f1)
+          if [ "$box" != "$main" ]; then
+            echo "::error::the box runs deploy.sh ${box:0:12}, main has ${main:0:12}: rerun bootstrap.sh from a deployed release that carries it"
+            exit 1
+          fi

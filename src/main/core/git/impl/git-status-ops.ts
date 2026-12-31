@@ -9,16 +9,16 @@ import { resolvesInside } from '@main/utils/path-containment';
 import { QUEUED_TIMEOUT_MS, ranOutOfTime, within } from '../bounded-git';
 import { assertInsideCheckout } from '../checkout-path';
 import { queueIndexOp } from '../git-index-queue';
-import { parseNumstat, type NumstatCounts } from '../numstat';
-import { countAddedLines, countFileAddedLines } from '../untracked-line-counts';
-import { WORKING_TREE_DIFF } from '../working-tree-diff';
-import { mapStatus, MAX_DIFF_CONTENT_BYTES } from './git-utils';
+import type { NumstatCounts } from '../numstat';
+import { mapStatus } from './git-utils';
 import {
   MAX_STATUS_FILES,
   StatusParser,
   TooManyFilesChangedError,
   type IFileStatus,
 } from './status-parser';
+import { readNumstat, readUncommittedTotal } from './uncommitted-total';
+import { readUntrackedAdditions } from './untracked-additions';
 
 /** A rename is two rows, as in the Changes tab: a row can then be staged or discarded by its own path. */
 async function runStatusZ(ctx: IExecutionContext, parser: StatusParser): Promise<void> {
@@ -33,28 +33,18 @@ async function runStatusZ(ctx: IExecutionContext, parser: StatusParser): Promise
   if (parser.tooManyFiles) throw new TooManyFilesChangedError();
 }
 
-/** The lines a new file adds, counted by the rule the Changes tab and the sidebar use. */
-async function readUntrackedAdditions(
-  ctx: IExecutionContext,
-  fs: FileSystemProvider,
-  filePath: string
-): Promise<number> {
-  if (ctx.supportsLocalSpawn) return countFileAddedLines(path.resolve(ctx.root ?? '', filePath));
-  const result = await fs.read(filePath, MAX_DIFF_CONTENT_BYTES);
-  return result.truncated ? 0 : countAddedLines(Buffer.from(result.content));
-}
-
 async function buildFullGitStatus(
   ctx: IExecutionContext,
   entries: IFileStatus[],
-  stagedNumstat: Map<string, NumstatCounts>,
-  unstagedNumstat: Map<string, NumstatCounts>,
+  stagedNumstat: Map<string, NumstatCounts> | null,
+  unstagedNumstat: Map<string, NumstatCounts> | null,
   currentBranch: string | null,
   fs: FileSystemProvider
 ): Promise<FullGitStatus> {
   const staged: GitChange[] = [];
   const unstaged: GitChange[] = [];
   const untracked: GitChange[] = [];
+  let everyLineRead = stagedNumstat !== null && unstagedNumstat !== null;
 
   for (const e of entries) {
     const code = `${e.x}${e.y}`;
@@ -62,7 +52,7 @@ async function buildFullGitStatus(
     const status = mapStatus(code);
 
     if (e.x !== ' ' && e.x !== '?') {
-      const ns = stagedNumstat.get(filePath);
+      const ns = stagedNumstat?.get(filePath);
       staged.push({
         path: filePath,
         status,
@@ -77,13 +67,14 @@ async function buildFullGitStatus(
       continue;
     }
 
-    let additions = unstagedNumstat.get(filePath)?.additions ?? 0;
-    const deletions = unstagedNumstat.get(filePath)?.deletions ?? 0;
+    let additions = unstagedNumstat?.get(filePath)?.additions ?? 0;
+    const deletions = unstagedNumstat?.get(filePath)?.deletions ?? 0;
 
     if (additions === 0 && deletions === 0 && code.includes('?')) {
       try {
         additions = await readUntrackedAdditions(ctx, fs, filePath);
       } catch (error) {
+        everyLineRead = false;
         log.warn('[git] could not count the lines of a new file', {
           filePath,
           error: String(error),
@@ -104,7 +95,11 @@ async function buildFullGitStatus(
   const totalAdded = staged.reduce((s, c) => s + c.additions, 0);
   const totalDeleted = staged.reduce((s, c) => s + c.deletions, 0);
 
-  return { staged, unstaged, untracked, currentBranch, totalAdded, totalDeleted };
+  const uncommitted = everyLineRead
+    ? await readUncommittedTotal(ctx, { staged, unstaged, untracked })
+    : null;
+
+  return { staged, unstaged, untracked, currentBranch, totalAdded, totalDeleted, uncommitted };
 }
 
 export async function loadFullStatus(
@@ -114,21 +109,12 @@ export async function loadFullStatus(
 ): Promise<FullGitStatus> {
   try {
     const parser = new StatusParser();
-    const [, stagedRes, unstagedRes, currentBranch] = await Promise.all([
+    const [, stagedNumstat, unstagedNumstat, currentBranch] = await Promise.all([
       runStatusZ(ctx, parser),
-      ctx
-        .exec(GIT_EXECUTABLE, [...WORKING_TREE_DIFF, '--numstat', '--no-renames', '--cached'])
-        .catch(() => ({
-          stdout: '',
-        })),
-      ctx
-        .exec(GIT_EXECUTABLE, [...WORKING_TREE_DIFF, '--numstat', '--no-renames'])
-        .catch(() => ({ stdout: '' })),
+      readNumstat(ctx, ['--cached']),
+      readNumstat(ctx, []),
       getCurrentBranch(),
     ]);
-
-    const stagedNumstat = parseNumstat(stagedRes.stdout);
-    const unstagedNumstat = parseNumstat(unstagedRes.stdout);
 
     if (parser.status.length > MAX_STATUS_FILES || parser.tooManyFiles) {
       throw new TooManyFilesChangedError();
@@ -151,6 +137,7 @@ export async function loadFullStatus(
       currentBranch: null,
       totalAdded: 0,
       totalDeleted: 0,
+      uncommitted: null,
     };
   }
 }
@@ -295,15 +282,33 @@ async function removeNewFile(
   else await ctx.exec('rm', ['-f', '--', filePath], within(timeoutMs));
 }
 
+/** Exits 3 when the folder `$1`, links followed, is not the working folder or below it. */
+const FOLDER_IS_INSIDE = `root=$(pwd -P) || exit 1
+[ -d "$1" ] || exit 0
+cd -P -- "$1" || exit 1
+case "$(pwd -P)/" in "$root"/*) ;; *) exit 3 ;; esac`;
+
 /**
  * Git never works beyond a link, but `removeNewFile` would. The parent is what
- * counts: a link that is itself the discarded file is removed as a link.
+ * counts: a link that is itself the discarded file is removed as a link. A
+ * parent that is gone holds nothing to remove.
  */
-function assertParentInsideCheckout(ctx: IExecutionContext, filePath: string): void {
-  if (!ctx.supportsLocalSpawn) return;
-  const root = path.resolve(ctx.root ?? '');
-  if (!resolvesInside(root, path.dirname(path.resolve(root, filePath)))) {
-    throw new Error(`path resolves outside the repo: ${filePath}`);
+async function assertParentInsideCheckout(
+  ctx: IExecutionContext,
+  filePath: string,
+  timeoutMs: number
+): Promise<void> {
+  const refusal = new Error(`path resolves outside the repo: ${filePath}`);
+  if (ctx.supportsLocalSpawn) {
+    const root = path.resolve(ctx.root ?? '');
+    if (!resolvesInside(root, path.dirname(path.resolve(root, filePath)))) throw refusal;
+    return;
+  }
+  const parent = path.posix.dirname(filePath);
+  try {
+    await ctx.exec('sh', ['-c', FOLDER_IS_INSIDE, 'sh', parent], within(timeoutMs));
+  } catch (error) {
+    throw (error as { code?: unknown }).code === 3 ? refusal : error;
   }
 }
 
@@ -319,7 +324,7 @@ export async function revertFilesInTurn(
   const inHead = await filesInHead(ctx, filePaths, timeoutMs);
   const tracked = filePaths.filter((f) => inHead.has(f));
   const untracked = filePaths.filter((f) => !inHead.has(f));
-  for (const filePath of untracked) assertParentInsideCheckout(ctx, filePath);
+  for (const filePath of untracked) await assertParentInsideCheckout(ctx, filePath, timeoutMs);
 
   if (tracked.length > 0) await gitOnFiles(ctx, ['checkout', 'HEAD'], tracked, timeoutMs);
   if (untracked.length === 0) return;
