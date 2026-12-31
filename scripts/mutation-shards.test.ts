@@ -84,9 +84,12 @@ describe('test:mutation --plan (zb8y.1)', () => {
     expect(shards).toEqual(shards.map((_, i) => i + 1));
   });
 
-  // A matrix of more than 256 jobs is refused by GitHub, and the check would never run.
-  it('never plans more shards than a GitHub matrix takes', () => {
-    expect(plan(200_000)).toHaveLength(256);
+  // Shards CI cannot run at once wait for a runner and then repeat setup and the first test run.
+  it('never plans more shards than CI runs at once', () => {
+    expect(plan(2_001)).toHaveLength(20);
+    expect(plan(200_000)).toHaveLength(20);
+    const ci = parse(readFileSync(join(APP, '.github', 'workflows', 'ci.yml'), 'utf8'));
+    expect(ci.jobs['mutation-shard'].strategy['max-parallel']).toBeGreaterThanOrEqual(20);
   });
 
   it('plans one shard for a change without source lines, which then passes', () => {
