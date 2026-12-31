@@ -18,7 +18,8 @@ const { LocalExecutionContext } = await import(
   '@main/core/execution-context/local-execution-context'
 );
 const { repos, workItems, workItemWorktrees } = await import('@main/db/schema-work-items');
-const { addLane, createLaneRepo, insertRepoAndItems, readLaneRow, removeLaneRepo, REPO_ID } =
+const { hangNextCommand } = await import('@main/core/execution-context/_testing/hung-command');
+const { addLane, createLaneRepo, git, insertRepoAndItems, readLaneRow, removeLaneRepo, REPO_ID } =
   await import('@main/core/lane-runs/_testing/lane-run-fixture');
 const { gitController } = await import('@main/core/git/controller');
 const { filesController } = await import('@main/core/fs/controller');
@@ -300,60 +301,85 @@ describe('a registration that fails', () => {
 });
 
 describe('a git command that never ends while a lane is being registered', () => {
-  let ending: AbortController;
-  let hung: Promise<{ limit: number | undefined }>;
-  /** What the hung command's own time limit is cut to, so a test need not sit it out. */
-  let cutLimitTo: number | undefined;
+  let hung: ReturnType<typeof hangNextCommand>;
+  const hangOn = (first: string, cutLimitTo?: number) => {
+    hung = hangNextCommand((args) => args.join(' ').startsWith(first), { cutLimitTo });
+  };
 
-  /** The registration's first `git ls-tree` becomes a real process that waits for ever. */
-  beforeEach(() => {
-    ending = new AbortController();
-    cutLimitTo = undefined;
-    const exec = LocalExecutionContext.prototype.exec;
-    hung = new Promise((started) => {
-      vi.spyOn(LocalExecutionContext.prototype, 'exec').mockImplementation(function (
-        this: InstanceType<typeof LocalExecutionContext>,
-        command,
-        args = [],
-        opts = {}
-      ) {
-        if (args[0] !== 'ls-tree') return exec.call(this, command, args, opts);
-        vi.mocked(LocalExecutionContext.prototype.exec).mockRestore();
-        started({ limit: opts.timeout });
-        return exec.call(this, process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
-          ...opts,
-          timeout: opts.timeout && (cutLimitTo ?? opts.timeout),
-          signal: opts.signal ? AbortSignal.any([opts.signal, ending.signal]) : ending.signal,
-        });
-      });
-    });
-  });
-
-  afterEach(() => ending.abort());
+  afterEach(() => hung.end());
 
   it.each([
     ['archive', () => archiveWorktree(LAST)],
     ['delete', () => deleteWorktree(LAST)],
   ])('does not hold up %s', async (_what, remove) => {
+    hangOn('ls-tree');
     const read = readLog(LAST);
-    await hung;
+    await hung.started;
 
     expect((await remove()).success).toBe(true);
     expect((await read).success).toBe(false);
-    ending.abort();
+    hung.end();
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(workspaceRegistry.refCount(LAST)).toBe(0);
     expect(repoFetchRegistry.refCount(REPO_ID)).toBe(0);
   });
 
+  // A work item from before repositories were kept asks its lane's own folder which repository it
+  // is of. On Windows a process in a folder keeps it, and the archive stopped halfway.
+  it('lets go of the folder when the lane is archived', async () => {
+    db.update(workItems).set({ repoId: null }).where(eq(workItems.id, ITEM_ID)).run();
+    hangOn('rev-parse --git-common-dir');
+    const read = readLog(LAST);
+    await hung.started;
+
+    expect((await archiveWorktree(LAST)).success).toBe(true);
+    expect((await read).success).toBe(false);
+    expect(fs.existsSync(lastPath)).toBe(false);
+    expect(readLaneRow(LAST).archivedAt).not.toBeNull();
+  });
+
   it('is stopped after 30 seconds and told in words, and the next read tries again', async () => {
-    cutLimitTo = 300;
+    hangOn('ls-tree', 300);
     const read = readRefusal(LAST);
-    expect((await hung).limit).toBe(30_000);
+    expect((await hung.started).limit).toBe(30_000);
 
     expect((await read).message).toBe(
       'Chord could not open its folder: git did not answer in time.'
     );
     expect((await readLog(LAST)).success).toBe(true);
+  });
+});
+
+describe('a lane whose default branch only its remote knows', () => {
+  // From before target refs were kept, in a repository whose remote was added by hand.
+  it('asks a remote that does not answer once for many polls, and again half a minute later', async () => {
+    await git(['remote', 'add', 'origin', 'http://127.0.0.1:9/repo.git'], repo.repoDir);
+    db.update(workItemWorktrees)
+      .set({ targetRef: null })
+      .where(eq(workItemWorktrees.id, LAST))
+      .run();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const exec = vi.spyOn(LocalExecutionContext.prototype, 'exec');
+    const asked = () => exec.mock.calls.filter(([, args]) => args?.[1] === 'set-head').length;
+    try {
+      const first = await readRefusal(LAST);
+      expect(first.message).toMatch(/Could not find origin's default branch/);
+      expect(await readRefusal(LAST)).toEqual(first);
+      expect(asked()).toBe(1);
+
+      vi.setSystemTime(Date.now() + 31_000);
+      await readRefusal(LAST);
+      expect(asked()).toBe(2);
+
+      // The branch became known here: nothing is left to ask, so nothing to wait for.
+      await git(['update-ref', 'refs/remotes/origin/main', 'main'], repo.repoDir);
+      await git(
+        ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main'],
+        repo.repoDir
+      );
+      expect((await readLog(LAST)).success).toBe(true);
+    } finally {
+      exec.mockRestore();
+    }
   });
 });
