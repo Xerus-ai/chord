@@ -1,0 +1,81 @@
+diff --git a/src/win/conpty.cc b/src/win/conpty.cc
+index 7b286d3d644c26141df516929703aa6e129df4b2..323a65d241835b7e9c16ffec26a0cfe90a7a1719 100644
+--- a/src/win/conpty.cc
++++ b/src/win/conpty.cc
+@@ -16,6 +16,7 @@
+ #include <Shlwapi.h> // PathCombine, PathIsRelative
+ #include <sstream>
+ #include <iostream>
++#include <mutex>
+ #include <string>
+ #include <thread>
+ #include <vector>
+@@ -49,6 +50,10 @@ struct pty_baton {
+   pty_baton(int _id, HANDLE _hIn, HANDLE _hOut, HPCON _hpc) : id(_id), hIn(_hIn), hOut(_hOut), hpc(_hpc) {};
+ };
+ 
++// Every terminal has its own exit thread, which removes its baton here while the main thread or
++// another exit thread reads or changes the vector: hold ptyHandlesMutex for every use of it, and of
++// a baton found in it.
++static std::mutex ptyHandlesMutex;
+ static std::vector<std::unique_ptr<pty_baton>> ptyHandles;
+ static volatile LONG ptyCounter;
+ 
+@@ -103,7 +108,10 @@ void SetupExitCallback(Napi::Env env, Napi::Function cb, pty_baton* baton) {
+     GetExitCodeProcess(baton->hShell, (LPDWORD)(&exit_event->exit_code));
+     // Clean up handles
+     CloseHandle(baton->hShell);
+-    assert(remove_pty_baton(baton->id));
++    {
++      std::lock_guard<std::mutex> lock(ptyHandlesMutex);
++      assert(remove_pty_baton(baton->id));
++    }
+ 
+     auto status = tsfn.BlockingCall(exit_event, callback); // In main thread
+     switch (status) {
+@@ -301,6 +309,7 @@ static Napi::Value PtyStartProcess(const Napi::CallbackInfo& info) {
+     // We were able to instantiate a conpty
+     const int ptyId = InterlockedIncrement(&ptyCounter);
+     marshal.Set("pty", Napi::Number::New(env, ptyId));
++    std::lock_guard<std::mutex> lock(ptyHandlesMutex);
+     ptyHandles.emplace_back(
+         std::make_unique<pty_baton>(ptyId, hIn, hOut, hpc));
+   } else {
+@@ -351,7 +360,12 @@ static Napi::Value PtyConnect(const Napi::CallbackInfo& info) {
+   Napi::Function exitCallback = info[5].As<Napi::Function>();
+ 
+   // Fetch pty handle from ID and start process
+-  pty_baton* handle = get_pty_baton(id);
++  // Its exit thread, the only one that removes it, starts at the end of this function.
++  pty_baton* handle;
++  {
++    std::lock_guard<std::mutex> lock(ptyHandlesMutex);
++    handle = get_pty_baton(id);
++  }
+   if (!handle) {
+     throw Napi::Error::New(env, "Invalid pty handle");
+   }
+@@ -472,6 +486,7 @@ static Napi::Value PtyResize(const Napi::CallbackInfo& info) {
+   SHORT rows = static_cast<SHORT>(info[2].As<Napi::Number>().Uint32Value());
+   const bool useConptyDll = info[3].As<Napi::Boolean>().Value();
+ 
++  std::lock_guard<std::mutex> lock(ptyHandlesMutex);
+   const pty_baton* handle = get_pty_baton(id);
+ 
+   if (handle != nullptr) {
+@@ -513,6 +528,7 @@ static Napi::Value PtyClear(const Napi::CallbackInfo& info) {
+     return env.Undefined();
+   }
+ 
++  std::lock_guard<std::mutex> lock(ptyHandlesMutex);
+   const pty_baton* handle = get_pty_baton(id);
+ 
+   if (handle != nullptr) {
+@@ -544,6 +560,7 @@ static Napi::Value PtyKill(const Napi::CallbackInfo& info) {
+   int id = info[0].As<Napi::Number>().Int32Value();
+   const bool useConptyDll = info[1].As<Napi::Boolean>().Value();
+ 
++  std::lock_guard<std::mutex> lock(ptyHandlesMutex);
+   const pty_baton* handle = get_pty_baton(id);
+ 
+   if (handle != nullptr) {
