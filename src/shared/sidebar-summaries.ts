@@ -64,6 +64,7 @@ export interface SidebarWorktreeSummary {
  * search cannot take the summaries down with it. */
 export type NeedsYouReason =
   | { kind: 'pending_permission'; count: number }
+  | { kind: 'pending_question'; count: number }
   | { kind: 'pending_plan'; count: number }
   | { kind: 'review_requested'; prUrl: string }
   | { kind: 'changes_requested'; prUrl: string }

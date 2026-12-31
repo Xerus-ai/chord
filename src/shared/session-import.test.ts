@@ -21,18 +21,16 @@ describe('sessionImportSource', () => {
   });
 
   it('has no source for a terminal-only agent', () => {
-    expect(sessionImportSource('gemini')).toBeNull();
     expect(sessionImportSource('cursor')).toBeNull();
   });
 });
 
 describe('listAgentsUnableToImport', () => {
-  it('names the 19 terminal-only agents once, in registry order', () => {
+  it('names the 18 terminal-only agents once, in registry order', () => {
     const unable = listAgentsUnableToImport();
     expect(unable.map((agent) => agent.providerId)).toEqual([
       'devin',
       'cursor',
-      'gemini',
       'droid',
       'amp',
       'hermes',
@@ -50,7 +48,7 @@ describe('listAgentsUnableToImport', () => {
       'autohand',
       'roo',
     ]);
-    expect(unable.find((agent) => agent.providerId === 'gemini')?.name).toBe('Gemini');
+    expect(unable.find((agent) => agent.providerId === 'cursor')?.name).toBe('Cursor');
     expect(unable.find((agent) => agent.providerId === 'rovo')?.name).toBe('Rovo Dev');
   });
 });

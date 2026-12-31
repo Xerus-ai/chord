@@ -1,5 +1,5 @@
 import type { PullRequestState } from '@shared/pull-requests';
-import type { WorkItemRow } from '@main/db/schema-work-items';
+import type { WorkItemRow } from '@shared/work-item-rows';
 
 /**
  * Ordering rules for work-item lists.

@@ -263,10 +263,16 @@ describe('readReleaseDecision: what the range carries', () => {
 
   it('a canary version selects the canary channel, and previous is the last tag of any channel', async () => {
     const r = createReleasedRepo();
+    r.commit('chore: the first canary (t-6)', {
+      'CHANGELOG.md': changelog('v1.1.0-canary.1', 'v1.0.0'),
+    });
     r.tag('v1.1.0-canary.1');
     r.mergePr('fix/x', [['fix(renderer): x (t-7)', { 'src/renderer/x.tsx': 'export {};\n' }]]);
     const head = r.mergePr('release/v1.1.0-canary.2', [
-      [RELEASE('v1.1.0-canary.2'), releaseFiles('1.1.0-canary.2', ['v1.1.0-canary.2', 'v1.0.0'])],
+      [
+        RELEASE('v1.1.0-canary.2'),
+        releaseFiles('1.1.0-canary.2', ['v1.1.0-canary.2', 'v1.1.0-canary.1', 'v1.0.0']),
+      ],
     ]);
 
     await expect(

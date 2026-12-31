@@ -1,7 +1,8 @@
 import { Link2, Send } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { isValidProviderId, type AgentProviderId } from '@shared/agent-provider-registry';
-import type { RepoRow } from '@main/db/schema-work-items';
+import type { AgentProviderId } from '@shared/agent-provider-registry';
+import { resolveDefaultAgent } from '@shared/retired-agents';
+import type { RepoRow } from '@shared/work-item-rows';
 import {
   buildCreateWorkItemArgs,
   toTicketLink,
@@ -30,7 +31,7 @@ export function CreateWorkItemInput({
   // pill reflects the `defaultAgent` setting rather than a literal of its own.
   const { value: defaultAgent } = useAppSettingsKey('defaultAgent');
   const [agentOverride, setAgentOverride] = useState<AgentProviderId | null>(null);
-  const agent = agentOverride ?? (isValidProviderId(defaultAgent) ? defaultAgent : null);
+  const agent = agentOverride ?? (defaultAgent ? resolveDefaultAgent(defaultAgent) : null);
   const [repos, setRepos] = useState<RepoPickerRow[]>([]);
   const [selectedRepoId, setSelectedRepoId] = useState<string | null>(null);
   const [ticketLink, setTicketLink] = useState('');
@@ -47,8 +48,12 @@ export function CreateWorkItemInput({
         // getAll only ever resolves Ok — a real failure arrives as a rejected
         // IPC promise, so the catch is the whole error path.
         .then((result) => {
-          setRepos(result.data.repos);
-          if (result.data.repos.length > 0) setSelectedRepoId(result.data.repos[0]!.id);
+          const listed = result.data.repos;
+          setRepos(listed);
+          // A reload keeps the choice: the repository just added is not always first.
+          setSelectedRepoId((current) =>
+            listed.some((repo) => repo.id === current) ? current : (listed[0]?.id ?? null)
+          );
         })
         .catch((e: unknown) => setError(describeThrownFailure('Load repositories', e)));
 
@@ -61,7 +66,7 @@ export function CreateWorkItemInput({
   }, []);
 
   const handleRepoAdded = useCallback((repo: RepoRow) => {
-    setRepos((prev) => [...prev, repo]);
+    setRepos((prev) => [...prev.filter((known) => known.id !== repo.id), repo]);
     setSelectedRepoId(repo.id);
   }, []);
   const handleBrowseRepo = useAddRepoFromFolder({

@@ -21,7 +21,8 @@ name: Auto-merge
 on:
   status:
   workflow_run:
-    workflows: [CI]
+    # Verifier: its last status arrives while its own job still runs, and a running check waits.
+    workflows: [CI, Verifier]
     types: [completed]
   pull_request_target:
     types: [synchronize]

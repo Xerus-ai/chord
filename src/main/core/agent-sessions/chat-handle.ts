@@ -19,7 +19,11 @@ export interface ChatSessionHandle {
   applySelection: (resolve: () => Promise<CatalogSelection>) => Promise<CatalogSelection>;
   /** Switches to a mode id from the session's catalog (already resolved, never null). */
   setPermissionMode: (mode: string) => Promise<void>;
-  interrupt: () => Promise<void>;
+  /**
+   * Ends the running turn. `closing`: the session is closed next, so a message
+   * waiting behind that turn must not start one of its own.
+   */
+  interrupt: (opts?: { closing: boolean }) => Promise<void>;
   /** Answers a pending permission card. False when this session does not own `requestId`. */
   respondToPermission: (requestId: string, optionId: string) => boolean;
   /**

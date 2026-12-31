@@ -10,7 +10,6 @@ import continueIcon from '@/assets/images/continue.png';
 import cursorlogoIcon from '@/assets/images/cursor.svg?raw';
 import devinIcon from '@/assets/images/devin.png';
 import factorydroidIcon from '@/assets/images/droid.svg?raw';
-import geminiIcon from '@/assets/images/gemini.png';
 import ghcopilotIcon from '@/assets/images/gh-copilot.svg?raw';
 import gooseIcon from '@/assets/images/goose.png';
 import hermesIcon from '@/assets/images/hermesagent.jpg';
@@ -36,7 +35,6 @@ const ICONS: Record<string, string> = {
   'openai.svg': openaiIcon,
   'claude.png': claudeIcon,
   'droid.svg': factorydroidIcon,
-  'gemini.png': geminiIcon,
   'cursor.svg': cursorlogoIcon,
   'devin.png': devinIcon,
   'gh-copilot.svg': ghcopilotIcon,

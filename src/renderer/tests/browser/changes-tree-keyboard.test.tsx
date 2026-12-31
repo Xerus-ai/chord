@@ -69,10 +69,13 @@ function StagingTree({
   order = 'changes',
   files = ['a.ts', 'b.ts'],
   discardMs = 0,
+  gitIsDone,
 }: {
   order?: 'changes' | 'staged';
   files?: string[];
   discardMs?: number;
+  /** What a stage waits for beside its 50 ms, for a test that acts while git still works. */
+  gitIsDone?: Promise<void>;
 }) {
   const [unstaged, setUnstaged] = useState(files);
   const [staged, setStaged] = useState<string[]>([]);
@@ -81,6 +84,7 @@ function StagingTree({
     calls.push(`stage:${path}`);
     setBusy(true);
     await new Promise((resolve) => setTimeout(resolve, 50));
+    await gitIsDone;
     setUnstaged((paths) => paths.filter((other) => other !== path));
     setStaged((paths) => [...paths, path]);
     setBusy(false);
@@ -165,9 +169,11 @@ describe('Changes tree by keyboard', () => {
 
   for (const order of ['changes', 'staged'] as const) {
     it(`moves focus on to the next file once one is staged (${order} first)`, async () => {
+      let finishGit = () => {};
+      const gitIsDone = new Promise<void>((resolve) => (finishGit = resolve));
       mount(
         <ModalProvider>
-          <StagingTree order={order} />
+          <StagingTree order={order} gitIsDone={gitIsDone} />
         </ModalProvider>
       );
       await tabOrder(4);
@@ -175,6 +181,7 @@ describe('Changes tree by keyboard', () => {
       // Still on the button while git works, and a second press does nothing.
       expect(focusedName()).toBe('Stage a.ts');
       await userEvent.keyboard('{Enter}');
+      finishGit();
       await expect.poll(focusedName).toBe('b.ts');
       expect(calls).toEqual(['stage:a.ts']);
 
