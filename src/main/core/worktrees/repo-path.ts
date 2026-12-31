@@ -21,9 +21,10 @@ import { repos, type WorkItemRow, type WorkItemWorktreeRow } from '@main/db/sche
  */
 export async function resolveMainRepoPathForWorkItem(
   workItem: WorkItemRow,
-  worktree: Pick<WorkItemWorktreeRow, 'path'>
+  worktree: Pick<WorkItemWorktreeRow, 'path'>,
+  signal?: AbortSignal
 ): Promise<string> {
-  if (!workItem.repoId) return resolveMainRepoPath(worktree.path);
+  if (!workItem.repoId) return resolveMainRepoPath(worktree.path, signal);
 
   const [repo] = await db.select().from(repos).where(eq(repos.id, workItem.repoId)).limit(1);
   if (!repo) {

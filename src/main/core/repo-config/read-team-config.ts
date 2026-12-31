@@ -1,4 +1,5 @@
 import { LocalExecutionContext } from '@main/core/execution-context/local-execution-context';
+import { LOCAL_READ_TIMEOUT_MS, ranOutOfTime, within } from '@main/core/git/bounded-git';
 import {
   projectSettingsSchema,
   RETIRED_TEAM_CONFIG_KEYS,
@@ -58,7 +59,8 @@ export function parseTeamConfig(raw: string, source: string): ProjectSettings {
 }
 
 async function git(repoPath: string, args: string[]): Promise<string> {
-  const { stdout } = await new LocalExecutionContext({ root: repoPath }).exec(GIT_EXECUTABLE, args);
+  const ctx = new LocalExecutionContext({ root: repoPath });
+  const { stdout } = await ctx.exec(GIT_EXECUTABLE, args, within(LOCAL_READ_TIMEOUT_MS));
   return stdout;
 }
 
@@ -85,7 +87,8 @@ export async function readTeamConfigAtRef(repoPath: string, ref: string): Promis
 export async function readTeamConfigOid(repoPath: string, ref: string): Promise<string | null> {
   try {
     await git(repoPath, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
-  } catch {
+  } catch (error) {
+    if (ranOutOfTime(error)) throw error;
     throw new RepoConfigError(`Cannot read ${TEAM_CONFIG_FILE}: ${ref} does not exist`);
   }
 

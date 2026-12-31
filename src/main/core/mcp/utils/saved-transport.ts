@@ -61,5 +61,5 @@ function heldTransport(meta: AgentMcpMeta, servers: ServerMap, name: string) {
   if (!Object.hasOwn(servers, name)) return undefined;
   const entry = servers[name];
   const url = entry.httpUrl ?? entry.url;
-  return url === undefined ? undefined : { url, ...entryTransport(meta, entry) };
+  return url === undefined ? undefined : { url, ...entryTransport(meta.adapter, entry) };
 }

@@ -16,7 +16,6 @@ const ACCEPT = 'application/json, text/event-stream';
 const FILES = {
   claude: ['.claude.json'],
   cursor: ['.cursor', 'mcp.json'],
-  gemini: ['.gemini', 'settings.json'],
   qwen: ['.qwen', 'settings.json'],
   copilot: ['.copilot', 'mcp-config.json'],
   amp: ['.config', 'amp', 'settings.json'],
@@ -74,7 +73,7 @@ describe('McpService.saveServer with an SSE server', () => {
     expect(await readDocs('claude')).toEqual({ type: 'sse', url: 'https://example.org/sse' });
   });
 
-  it.each(['gemini', 'qwen'] as const)('keeps a bare url, which is SSE, in %s', async (agent) => {
+  it.each(['qwen'] as const)('keeps a bare url, which is SSE, in %s', async (agent) => {
     await writeServers(agent, { docs: { url: SSE_URL, headers: { 'X-Key': 'k' } } });
 
     await service.saveServer({ ...(await loadDocs()), headers: { 'X-Key': 'new' } });
@@ -88,23 +87,23 @@ describe('McpService.saveServer with an SSE server', () => {
 
     await service.saveServer({
       ...docs,
-      providers: ['qwen', 'gemini', 'claude', 'cursor', 'copilot'],
+      providers: ['qwen', 'amp', 'claude', 'cursor', 'copilot'],
     });
 
     expect(await readDocs('qwen')).toEqual({ url: SSE_URL });
-    expect(await readDocs('gemini')).toEqual({ url: SSE_URL });
+    expect(await readDocs('amp')).toEqual({ type: 'sse', url: SSE_URL });
     expect(await readDocs('claude')).toEqual({ type: 'sse', url: SSE_URL });
     expect(await readDocs('cursor')).toEqual({ type: 'sse', url: SSE_URL });
     expect(await readDocs('copilot')).toEqual({ type: 'sse', url: SSE_URL, tools: ['*'] });
   });
 
-  // Gemini CLI tries HTTP first for a url without a type, so its entry proves neither.
-  it("keeps Gemini's bare url but shares the server as HTTP, as the form shows it", async () => {
-    await writeServers('gemini', { docs: { url: HTTP_URL } });
+  // Cursor finds the transport of a url without a type by itself, so its entry proves neither.
+  it("keeps Cursor's bare url but shares the server as HTTP, as the form shows it", async () => {
+    await writeServers('cursor', { docs: { url: HTTP_URL } });
 
-    await service.saveServer({ ...(await loadDocs()), providers: ['gemini', 'claude'] });
+    await service.saveServer({ ...(await loadDocs()), providers: ['cursor', 'claude'] });
 
-    expect(await readDocs('gemini')).toEqual({ url: HTTP_URL });
+    expect(await readDocs('cursor')).toEqual({ url: HTTP_URL, headers: {} });
     expect(await readDocs('claude')).toEqual({ type: 'http', url: HTTP_URL });
   });
 
@@ -146,10 +145,10 @@ describe('McpService.saveServer with an SSE server', () => {
     const intact = await fs.readFile(claudeJson, 'utf-8');
     await fs.writeFile(claudeJson, intact.slice(0, -4));
 
-    const save = service.saveServer({ ...docs, providers: ['claude', 'cursor', 'gemini'] });
+    const save = service.saveServer({ ...docs, providers: ['claude', 'cursor', 'qwen'] });
 
-    await expect(save).rejects.toThrow(/gemini: .*claude/);
-    await expect(fs.stat(path.join(home, '.gemini'))).rejects.toThrow('ENOENT');
+    await expect(save).rejects.toThrow(/qwen: .*claude/);
+    await expect(fs.stat(path.join(home, '.qwen'))).rejects.toThrow('ENOENT');
   });
 
   it('leaves disagreeing agents their transports when a failed save is tried again', async () => {
@@ -293,10 +292,10 @@ describe('McpService.saveServer with an SSE server', () => {
     await fs.writeFile(path.join(home, '.claude.json'), '{"mcpServers": {');
     const docs = await loadDocs();
 
-    const save = service.saveServer({ ...docs, providers: ['cursor', 'gemini'] });
+    const save = service.saveServer({ ...docs, providers: ['cursor', 'qwen'] });
 
-    await expect(save).rejects.toThrow(/gemini: .*claude/);
-    await expect(fs.stat(path.join(home, '.gemini'))).rejects.toThrow('ENOENT');
+    await expect(save).rejects.toThrow(/qwen: .*claude/);
+    await expect(fs.stat(path.join(home, '.qwen'))).rejects.toThrow('ENOENT');
   });
 
   it('does not wait for a broken config whose entry is for another URL than the saved one', async () => {
@@ -325,36 +324,36 @@ describe('McpService.saveServer with an SSE server', () => {
   it('keeps it when it moves to another agent', async () => {
     await writeServers('claude', { docs: { type: 'sse', url: SSE_URL } });
 
-    await service.saveServer({ ...(await loadDocs()), providers: ['gemini'] });
+    await service.saveServer({ ...(await loadDocs()), providers: ['qwen'] });
 
     expect(await readDocs('claude')).toBeUndefined();
-    expect(await readDocs('gemini')).toEqual({ url: SSE_URL });
+    expect(await readDocs('qwen')).toEqual({ url: SSE_URL });
   });
 
   it('leaves each agent the transport it states when they disagree on one URL', async () => {
     await writeServers('claude', { docs: { type: 'http', url: HTTP_URL } });
-    await writeServers('gemini', { docs: { url: HTTP_URL } });
+    await writeServers('amp', { docs: { type: 'sse', url: HTTP_URL } });
 
     await service.saveServer({
       ...(await loadDocs()),
-      providers: ['claude', 'gemini', 'copilot'],
+      providers: ['claude', 'amp', 'copilot'],
     });
 
     expect(await readDocs('claude')).toEqual({ type: 'http', url: HTTP_URL });
-    expect(await readDocs('gemini')).toEqual({ url: HTTP_URL });
+    expect(await readDocs('amp')).toEqual({ type: 'sse', url: HTTP_URL });
     expect(await readDocs('copilot')).toEqual({ type: 'http', url: HTTP_URL, tools: ['*'] });
   });
 
   it('takes the transport of the saved URL, not of another URL under the same name', async () => {
     await writeServers('claude', { docs: { type: 'http', url: HTTP_URL } });
-    await writeServers('gemini', { docs: { url: SSE_URL } });
+    await writeServers('qwen', { docs: { url: SSE_URL } });
     const docs = await loadDocs();
     expect(docs.url).toBe(HTTP_URL);
 
     await service.saveServer(docs);
 
     expect(await readDocs('claude')).toEqual({ type: 'http', url: HTTP_URL });
-    expect(await readDocs('gemini')).toEqual({ httpUrl: HTTP_URL, headers: { Accept: ACCEPT } });
+    expect(await readDocs('qwen')).toEqual({ httpUrl: HTTP_URL, headers: { Accept: ACCEPT } });
   });
 
   it('writes a server switched to a command without a transport', async () => {

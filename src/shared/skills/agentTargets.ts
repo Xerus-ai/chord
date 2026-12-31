@@ -48,13 +48,6 @@ export const agentTargets: AgentSyncTarget[] = [
     getSkillDir: (skillId: string) => path.join(home, '.cursor', 'skills', skillId),
   },
   {
-    id: 'gemini',
-    projectDirName: '.gemini',
-    name: 'Gemini CLI',
-    configDir: path.join(home, '.gemini'),
-    getSkillDir: (skillId: string) => path.join(home, '.gemini', 'skills', skillId),
-  },
-  {
     id: 'roo',
     projectDirName: '.roo',
     name: 'Roo Code',
@@ -69,6 +62,12 @@ export const agentTargets: AgentSyncTarget[] = [
     getSkillDir: (skillId: string) => path.join(home, '.vibe', 'skills', skillId),
   },
 ];
+
+/**
+ * Where Chord linked skills for agents it no longer runs (`@shared/retired-agents`). Read only to
+ * take its own link away with the skill.
+ */
+export const retiredSkillDirs = [path.join(home, '.gemini', 'skills')];
 
 /**
  * All global directories where agents store skills.

@@ -6,6 +6,7 @@ import { cn } from '@renderer/utils/utils';
 import { ArchivedLanesSection } from './archived-lanes-section';
 import { LaneActionsButton, LaneLabel, LaneRowMenu, type LaneRowHandlers } from './lane-row';
 import { labelLaneSessions } from './lane-session-labels';
+import { SessionRowTitle } from './session-row-title';
 import type { AgentSessionMode } from './sidebar-options-model';
 import { CompareCueText } from './work-item-row-parts';
 
@@ -114,23 +115,23 @@ export function WorkItemSubrows({
             <TreeBranch depth={0}>
               {labelLaneSessions(worktree.liveSessions).map(({ session, label, shownLabel }) => (
                 <div key={session.sessionId}>
-                  <div
+                  <button
+                    type="button"
                     onClick={() => onFocusSession(session.sessionId)}
-                    className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 transition-colors hover:bg-surface-hover"
+                    className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left outline-none transition-colors hover:bg-surface-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-selected-border"
                   >
                     <CircleDot className="h-2.5 w-2.5 shrink-0 text-text-passive" />
-                    <span
-                      className="min-w-0 flex-1 truncate text-list-meta text-text-muted"
-                      title={label}
-                    >
-                      {shownLabel}
-                    </span>
+                    <SessionRowTitle
+                      label={label}
+                      shownLabel={shownLabel}
+                      className="text-list-meta text-text-muted"
+                    />
                     <RelativeTime
                       value={session.lastActiveAt * 1000}
                       compact
                       className="shrink-0 text-list-meta text-text-passive"
                     />
-                  </div>
+                  </button>
                   {session.subagents.length > 0 && (
                     <TreeBranch depth={0}>
                       {session.subagents.map((subagent) => (

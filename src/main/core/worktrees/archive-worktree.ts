@@ -24,7 +24,7 @@ import { deleteLaneBranch, snapshotLaneForArchive } from './lane-archive-git';
 import { cancelLaneWaiters } from './lane-readiness';
 import { isRepoCheckout, removeLaneCheckout } from './remove-lane-checkout';
 import { toWorktreeDto } from './service';
-import { releaseWorktreeWorkspace } from './workspace-bridge';
+import { releaseWorktreeWorkspace, withLanesGoing } from './workspace-bridge';
 import { scheduleWorktreeCloudSync } from './worktree-cloud-sync';
 import { findWorktreeRow, getPrimaryWorktreeRow } from './worktree-lookup';
 
@@ -86,20 +86,22 @@ export async function archiveWorktree(
   // own sessions (a terminal tab) hold open.
   cancelLaneWaiters(worktreeId, 'lane archived');
   await stopWorktreeSessions(worktreeId);
-  await releaseWorktreeWorkspace(worktreeId);
+  await withLanesGoing([worktreeId], async () => {
+    await releaseWorktreeWorkspace(worktreeId);
 
-  // A checkout already gone from disk (deleted by hand) has nothing to keep.
-  if (!adopted && existsSync(row.path)) {
-    await snapshotLaneForArchive(row.path, row.id);
-  }
-  await removeLaneCheckout(row);
-  if (opts.deleteBranch && row.branchName !== null) {
-    await deleteLaneBranch(getPrimaryWorktreeRow(row.workItemId).path, row.branchName);
-  }
-  await db
-    .update(workItemWorktrees)
-    .set({ archivedAt: Math.floor(Date.now() / 1000) })
-    .where(eq(workItemWorktrees.id, worktreeId));
+    // A checkout already gone from disk (deleted by hand) has nothing to keep.
+    if (!adopted && existsSync(row.path)) {
+      await snapshotLaneForArchive(row.path, row.id);
+    }
+    await removeLaneCheckout(row);
+    if (opts.deleteBranch && row.branchName !== null) {
+      await deleteLaneBranch(getPrimaryWorktreeRow(row.workItemId).path, row.branchName);
+    }
+    await db
+      .update(workItemWorktrees)
+      .set({ archivedAt: Math.floor(Date.now() / 1000) })
+      .where(eq(workItemWorktrees.id, worktreeId));
+  });
 
   log.info('[worktrees] archived lane', {
     worktreeId,

@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { eq } from 'drizzle-orm';
+import type { BundleContent } from '@shared/executable-bundle';
 import type { RepoJustMeSettings, ResolvedRepoConfig } from '@shared/repo-config';
 import { appSettingsService } from '@main/core/settings/settings-service';
 import { resolveLanePoolPath } from '@main/core/work-items/lane-pool-path';
@@ -11,7 +12,6 @@ import {
   collectChordScripts,
   isBundleCoveredBy,
   readClaudeExecutableConfigAtRef,
-  type BundleContent,
 } from '@main/core/workspaces/executable-bundle';
 import { readRepoApprovals, type RepoApprovals } from '@main/core/workspaces/script-approval';
 import { db } from '@main/db/client';

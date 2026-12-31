@@ -1,6 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { promisify } from 'node:util';
+import { execFileTree } from '@main/core/utils/exec-file-tree';
 import type { ExecOptions, ExecResult, IExecutionContext } from './types';
 import { batchFileInvocation, isWindowsBatchFile } from './windows-batch';
 
@@ -46,16 +47,20 @@ export class LocalExecutionContext implements IExecutionContext {
   exec(command: string, args: string[] = [], opts: ExecOptions = {}): Promise<ExecResult> {
     const { timeout, maxBuffer, env } = opts;
     const target = spawnTarget(command, args);
-    return execFileAsync(target.file, target.args, {
+    const options = {
       cwd: this.root || undefined,
       env: env ? { ...process.env, ...env } : undefined,
-      timeout,
       maxBuffer,
-      signal: this._signal(opts.signal),
       windowsVerbatimArguments: target.verbatim,
-    }).catch((error: unknown) => {
+    };
+    const signal = this._signal(opts.signal);
+    const running =
+      process.platform === 'win32'
+        ? execFileTree(target.file, target.args, options, { timeout, signal })
+        : execFileAsync(target.file, target.args, { ...options, timeout, signal });
+    return running.catch((error: unknown) => {
       throw explainSpawnFailure(error, this.root);
-    }) as Promise<ExecResult>;
+    });
   }
 
   execStreaming(

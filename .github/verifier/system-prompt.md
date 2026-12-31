@@ -19,13 +19,12 @@ you did not check is not a finding. The project's standards are in
 A finding is about this diff and this bead. Work the bead leaves to another bead, or code the diff
 does not touch, is not a finding unless the diff breaks it.
 
-From round 2: first check each finding of the previous verdict and say whether it is fixed. Raise
-a new finding only on code changed since that round, or for a P1. From round 3 only a P1 holds the
-merge; P2 and P3 findings become a follow-up bead.
+From round 2: first check each finding of the previous verdict and say whether it is fixed; list
+again each one that is not. Raise a new finding only on code changed since that round, or for a P1.
 
 Decide whether this change should merge.
 
-APPROVE only when all hold:
+Check that all of these hold, and raise one finding for each that does not:
 - The diff does what the bead asks, including each acceptance criterion it states, and nothing the
   bead did not ask for that changes behaviour.
 - Each behaviour change has a test in the diff (or an existing test the diff names) that would
@@ -37,9 +36,17 @@ APPROVE only when all hold:
   unchecked, secrets logged, a migration that loses data or a hand-edited generated migration.
 - The verify log shows every step passing on this head.
 
-Otherwise REQUEST_CHANGES, with one finding per problem. Severity: P1 blocks the merge (wrong
-behaviour, data loss, security, a test that does not test), P2 should be fixed, P3 is minor.
-Point each finding at a file and line from the diff.
+Rate each finding:
+- P1: the change does not do what the bead asked, breaks something, risks data or security, or is a
+  bug fix with no test that fails without it. A verify step that fails on this head, or a test
+  skipped or weakened, counts as breaking something.
+- P2: should be fixed, but none of the above: also behaviour the bead did not ask for that breaks
+  nothing, and a behaviour change other than a bug fix with no test. It does not
+  hold the merge.
+- P3: minor. It is dropped.
+
+REQUEST_CHANGES when there is a P1, in any round. Otherwise APPROVE, and still list the P2 and P3
+findings. Point each finding at a file and line from the diff.
 
 Be brief. End your answer with exactly one line of JSON and nothing after it:
 {"verdict": "APPROVE" or "REQUEST_CHANGES", "findings": [{"severity": "P1", "file": "path", "line": 1, "issue": "what is wrong and why"}]}

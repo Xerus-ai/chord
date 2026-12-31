@@ -47,6 +47,28 @@ export function composeQuestionAnswer(
   return values.length > 0 ? values : null;
 }
 
+/**
+ * A question item's questions and answers as they may leave this machine: a
+ * secret question loses its text and the agent's key for it, which can say as
+ * much as the text.
+ */
+export function redactSecretQuestions(
+  questions: readonly AgentQuestion[],
+  answers: AgentQuestionAnswers | undefined
+): { questions: AgentQuestion[]; answers: AgentQuestionAnswers | undefined } {
+  const redactedAnswers = answers && { ...answers };
+  const redacted = questions.map((question, index) => {
+    if (!question.secret) return question;
+    const id = `secret-${index + 1}`;
+    if (redactedAnswers && question.id in redactedAnswers) {
+      redactedAnswers[id] = redactedAnswers[question.id];
+      delete redactedAnswers[question.id];
+    }
+    return { ...question, id, header: '', question: 'Secret question', options: [] };
+  });
+  return { questions: redacted, answers: redactedAnswers };
+}
+
 /** The answers as the transcript keeps them: secret ones masked. */
 export function maskSecretAnswers(
   questions: readonly AgentQuestion[],

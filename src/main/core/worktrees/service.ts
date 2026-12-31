@@ -224,9 +224,8 @@ export async function createWorktree(args: {
     branchName: provisioned.data.branchName,
   });
 
-  // A failure here leaves a usable worktree with no backend for its panels
-  // yet; it is not worth failing the creation the user asked for, and boot
-  // acquisition on the next launch retries it.
+  // A failure here is not worth failing the creation the user asked for: the
+  // first read of the lane registers it again.
   try {
     await acquireWorktreeWorkspace(row);
   } catch (error) {

@@ -1,10 +1,13 @@
 import { createHash, randomBytes } from 'crypto';
 import { WorkOS } from '@workos-inc/node';
 import { app, shell } from 'electron';
+import { withAbort } from '@shared/result';
 import { log } from '@main/lib/logger';
 import { ACCOUNT_CONFIG } from '../config';
+import { pollForAuthCode } from './auth-code-poll';
 import { accountCredentialStore } from './credential-store';
 import { copyFreshLoginUrl } from './fresh-login-url';
+import { SignInError } from './sign-in-errors';
 
 export interface WorkOSUser {
   userId: string;
@@ -55,26 +58,22 @@ export function handleProtocolUrl(url: string): void {
   }
 }
 
-async function pollForAuthCode(state: string, timeoutMs: number): Promise<string> {
-  const { baseUrl } = ACCOUNT_CONFIG.authServer;
-  const deadline = Date.now() + timeoutMs;
-  const pollInterval = 1500;
-
-  while (Date.now() < deadline) {
-    try {
-      const res = await fetch(`${baseUrl}/auth/poll?state=${encodeURIComponent(state)}`, {
-        signal: AbortSignal.timeout(3000),
-      });
-      if (res.ok) {
-        const data = (await res.json()) as { code: string | null };
-        if (data.code) return data.code;
-      }
-    } catch {
-      // server not reachable, keep polling
-    }
-    await new Promise((r) => setTimeout(r, pollInterval));
+/**
+ * Runs one step of a sign-in. A cancel ends it at once, whatever the step is still doing; any
+ * other failure is said as `failure`.
+ */
+async function runSignInStep<T>(
+  step: () => Promise<T>,
+  signal: AbortSignal,
+  failure: string
+): Promise<T> {
+  signal.throwIfAborted();
+  try {
+    return await withAbort(step(), signal);
+  } catch (cause) {
+    signal.throwIfAborted();
+    throw new SignInError(failure, { cause });
   }
-  throw new Error('WorkOS authentication timed out');
 }
 
 function generatePKCE(): { codeVerifier: string; codeChallenge: string } {
@@ -83,7 +82,13 @@ function generatePKCE(): { codeVerifier: string; codeChallenge: string } {
   return { codeVerifier, codeChallenge };
 }
 
-export async function signInWithWorkOS(): Promise<{ user: WorkOSUser; tokens: WorkOSTokens }> {
+/**
+ * Signs in through the browser. Aborting `signal` with a `SignInCancelled` rejects with it and
+ * stores nothing, until WorkOS has exchanged the code: from then on the sign-in lands.
+ */
+export async function signInWithWorkOS(
+  signal: AbortSignal
+): Promise<{ user: WorkOSUser; tokens: WorkOSTokens }> {
   const { clientId, redirectUri } = ACCOUNT_CONFIG.workos;
   const state = randomBytes(16).toString('hex');
   const { codeVerifier, codeChallenge } = generatePKCE();
@@ -97,19 +102,23 @@ export async function signInWithWorkOS(): Promise<{ user: WorkOSUser; tokens: Wo
     codeChallengeMethod: 'S256',
   });
 
-  if (process.env.CHORD_FORCE_FRESH_LOGIN) {
-    await copyFreshLoginUrl(authorizationUrl);
-  } else {
-    await shell.openExternal(authorizationUrl);
-  }
+  await runSignInStep(
+    () =>
+      process.env.CHORD_FORCE_FRESH_LOGIN
+        ? copyFreshLoginUrl(authorizationUrl)
+        : shell.openExternal(authorizationUrl),
+    signal,
+    'Chord could not open your browser to sign in. Try again.'
+  );
 
-  const code = await pollForAuthCode(state, ACCOUNT_CONFIG.authServer.authTimeoutMs);
+  // It fails in words of its own; anything else it threw is a bug, and is logged whole.
+  const code = await pollForAuthCode(state, signal);
 
-  const authResponse = await workos.userManagement.authenticateWithCode({
-    clientId,
-    code,
-    codeVerifier,
-  });
+  const authResponse = await runSignInStep(
+    () => workos.userManagement.authenticateWithCode({ clientId, code, codeVerifier }),
+    signal,
+    'Chord could not finish signing you in. Try again.'
+  );
 
   const { accessToken, refreshToken, user } = authResponse;
 

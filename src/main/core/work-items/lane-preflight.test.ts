@@ -55,6 +55,22 @@ describe('preflightLaneRequest', () => {
   }
 
   describe('an existing branch', () => {
+    // Pruning here could delete the record of a lane another git is adding at that moment, and that
+    // create would fail: the answer must come from reading alone.
+    it('is free when its checkout was deleted outside git, and the records stay', async () => {
+      const deleted = path.join(root, 'deleted');
+      await git(['worktree', 'add', '-q', '-b', 'feat/deleted', deleted], repoDir);
+      removeDirSync(deleted);
+
+      const result = await preflightLaneRequest({
+        repoPath: repoDir,
+        request: { kind: 'existing', branchName: 'feat/deleted' },
+      });
+
+      expect(result).toMatchObject({ success: true });
+      expect(await worktreeCount(repoDir)).toBe(2);
+    });
+
     it('is refused when the main checkout has it, naming that checkout', async () => {
       await git(['switch', '-c', 'feat/root-check'], repoDir);
 

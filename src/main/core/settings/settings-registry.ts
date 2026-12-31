@@ -1,10 +1,10 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { DEFAULT_AGENT_ID } from '@shared/agent-provider-registry';
 import type { AppSettings, AppSettingsKey } from '@shared/app-settings';
 import type { OpenInAppId } from '@shared/open-in-apps';
 import { getDefaultLocalWorktreeDirectory } from './worktree-defaults';
 
-export const DEFAULT_AGENT_ID = 'claude';
 export const DEFAULT_REVIEW_PROMPT =
   'Review all changes in this worktree. Focus on correctness, regressions, edge cases, and missing tests. List concrete issues first, then note residual risks.';
 

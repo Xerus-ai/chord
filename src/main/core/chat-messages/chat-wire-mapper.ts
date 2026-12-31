@@ -3,6 +3,8 @@ import type {
   CloudChatMessageType,
   CloudChatSenderType,
 } from '@chord/protocol';
+import { redactSecretQuestions } from '@shared/agent-questions';
+import type { StreamItem } from '@shared/stream-items';
 import { log } from '@main/lib/logger';
 
 // Owner-side per-message budget. A row serializing beyond this is pushed with
@@ -34,6 +36,12 @@ export interface LocalChatMessageShape {
   createdAtMs: number;
 }
 
+/** The local transcript keeps a secret question; the cloud copy does not. */
+function toCloudItem(item: StreamItem): StreamItem {
+  if (item.kind !== 'question') return item;
+  return { ...item, ...redactSecretQuestions(item.questions, item.answers) };
+}
+
 /**
  * Maps a local chat_messages row to the bulk-push wire shape. Returns null
  * (with a loud log) for rows outside the wire enums — one unexpected legacy
@@ -55,6 +63,9 @@ export function toCloudChatBulkMessage(row: LocalChatMessageShape): CloudChatBul
   } catch {
     log.warn('[chat-sync] malformed metadata JSON, pushing without it', { id: row.id });
     metadata = {};
+  }
+  if (row.messageType === 'agent_turn' && Array.isArray(metadata.items)) {
+    metadata = { ...metadata, items: (metadata.items as StreamItem[]).map(toCloudItem) };
   }
 
   const message: CloudChatBulkMessage = {

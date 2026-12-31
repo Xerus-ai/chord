@@ -1,6 +1,6 @@
 import { Check, ChevronDown, FolderOpen } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { RepoRow } from '@main/db/schema-work-items';
+import type { RepoRow } from '@shared/work-item-rows';
 import { notifyReposChanged } from '@renderer/features/settings/create-repository';
 import { rpc } from '@renderer/lib/ipc';
 import { cn } from '@renderer/utils/utils';
