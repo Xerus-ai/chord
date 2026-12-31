@@ -151,8 +151,8 @@ describe('an edit cannot be hidden (devstation-2dgv.236)', () => {
   });
 
   it('marks a ticket first published after the work started', () => {
-    const early = { message: 'fix: quick (chord-b2)', authored: '2026-12-01T00:00:00Z' };
-    history('fix: quick (chord-b2)', [early]);
+    const early = { message: 'fix: loose (chord-b3)', authored: '2026-12-01T00:00:00Z' };
+    history('fix: loose (chord-b3)', [early]);
     expect(heads()[0]).toContain('first published version, AFTER THE WORK STARTED');
   });
 

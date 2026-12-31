@@ -8,9 +8,10 @@
 // The rule is the harness's (review_rounds.py verdict_of): a finding that is not a P2 or P3 refuses, and
 // so does a refusal that names none; else it is an APPROVE. An answer that is missing or has no verdict
 // line is `pending`: it never merges, and unlike `error` it does not hold the head for good, so the job
-// can run again. The repository is public and the ticket is not: a finding that repeats WORDS words in a
-// row of the ticket, which the --public files do not hold, is withheld, and no other part of the answer
-// is shown. The filtered verdict goes to $GITHUB_STEP_SUMMARY and $RUNNER_TEMP/ticket-review.json.
+// can run again. The repository is public and the ticket is not: a finding is withheld when its file and
+// text together repeat WORDS words in a row of the ticket, or a whole shorter line of it (most titles),
+// which the --public files do not hold; a file is named only when they hold it. No other part of the
+// answer is shown. A paraphrase passes: the reviewer is told not to write one. The filtered verdict goes to $GITHUB_STEP_SUMMARY and $RUNNER_TEMP/ticket-review.json.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -19,6 +20,7 @@ import { parseVerdict } from './verifier-verdict.mjs';
 const SEVERITIES = ['P1', 'P2', 'P3'];
 const MINOR = ['P2', 'P3'];
 const WORDS = 8;
+const MIN_LINE_WORDS = 3; // a shorter line is a word or two anyone may write
 const WITHHELD = '(withheld: it quotes the ticket)';
 
 function fail(message) {
@@ -26,25 +28,32 @@ function fail(message) {
   process.exit(2);
 }
 
-/** Every run of WORDS words of a text, without case, spacing or punctuation. */
-function runsOf(text) {
-  const words = text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-  const runs = new Set();
-  for (let i = 0; i + WORDS <= words.length; i++) runs.add(words.slice(i, i + WORDS).join(' '));
-  return runs;
+/** The words of a text without case, spacing or punctuation. */
+const wordsOf = (text) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+/** Those words with a space around each, so that includes() finds whole words only. */
+const spaced = (text) => ` ${wordsOf(text).join(' ')} `;
+
+/** What of the ticket may not be shown: its runs of WORDS words and its shorter lines, less what is public. */
+function privateParts(ticket, open) {
+  const words = wordsOf(ticket);
+  const parts = new Set();
+  for (let i = 0; i + WORDS <= words.length; i++) parts.add(words.slice(i, i + WORDS).join(' '));
+  for (const line of ticket.split('\n').map(wordsOf))
+    if (line.length >= MIN_LINE_WORDS && line.length < WORDS) parts.add(line.join(' '));
+  const known = spaced(open);
+  return [...parts].map((p) => ` ${p} `).filter((p) => !known.includes(p));
 }
 
-/** A finding with a known severity, and its text only when it repeats no private run. */
-function filtered(finding, isPrivate) {
-  const text = (value) => {
-    const s = typeof value === 'string' ? value : '';
-    return [...runsOf(s)].some(isPrivate) ? WITHHELD : s;
-  };
+/** A finding with a known severity, a file the pull request names, and its text when it quotes nothing. */
+function filtered(finding, hidden, open) {
+  const string = (value) => (typeof value === 'string' ? value : '');
+  const [file, issue] = [string(finding?.file), string(finding?.issue)];
+  const said = spaced(`${file} ${issue}`);
   return {
     severity: SEVERITIES.includes(finding?.severity) ? finding.severity : 'unrated',
-    file: text(finding?.file),
+    file: file && open.includes(file) ? file : '(a file the pull request does not name)',
     line: Number.isInteger(finding?.line) ? finding.line : null,
-    issue: text(finding?.issue),
+    issue: hidden.some((p) => said.includes(p)) ? WITHHELD : issue,
   };
 }
 
@@ -81,13 +90,11 @@ function main() {
   if (positionals.length !== 1 || !values.ticket || !values.public)
     fail('usage: ticket-verdict.mjs <answer> --ticket <file> --public <file>');
   if (!summary || !temp) fail('GITHUB_STEP_SUMMARY and RUNNER_TEMP must be set');
-  const ticket = runsOf(readFileSync(values.ticket, 'utf8'));
-  const open = new Set(values.public.flatMap((f) => [...runsOf(readFileSync(f, 'utf8'))]));
+  const open = values.public.map((f) => readFileSync(f, 'utf8')).join('\n');
+  const hidden = privateParts(readFileSync(values.ticket, 'utf8'), open);
   const answer = existsSync(positionals[0]) ? readFileSync(positionals[0], 'utf8') : '';
   const parsed = parseVerdict(answer);
-  const findings = (parsed?.findings ?? []).map((f) =>
-    filtered(f, (run) => ticket.has(run) && !open.has(run))
-  );
+  const findings = (parsed?.findings ?? []).map((f) => filtered(f, hidden, open));
   const status = judge(parsed?.verdict, findings);
   writeFileSync(
     join(temp, 'ticket-review.json'),
