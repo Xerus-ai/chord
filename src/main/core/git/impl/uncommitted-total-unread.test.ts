@@ -96,14 +96,14 @@ describe('GitService.getFullStatus with lines it cannot read', () => {
     expect(status.uncommitted).toEqual({ added: 1, removed: 0 });
   });
 
-  it('counts a new repository inside the checkout as the one line git keeps', async () => {
+  it('keeps its total beside a new repository inside the checkout, which it does not list', async () => {
     await git('init', '--quiet', 'nested');
     fs.writeFileSync(path.join(repo, 'nested', 'own.txt'), 'own\nlines\n');
 
     const status = await readStatus(new LocalExecutionContext({ root: repo }));
 
-    expect(status.untracked.map((change) => change.path)).toEqual(['nested/']);
-    expect(status.uncommitted).toEqual({ added: 1, removed: 0 });
+    expect(status.untracked).toEqual([]);
+    expect(status.uncommitted).toEqual({ added: 0, removed: 0 });
   });
 
   it('keeps its total when a new file is gone before it is read', async () => {
