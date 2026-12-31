@@ -269,11 +269,6 @@
       "count": 1
     }
   },
-  "src/main/core/pty/local-pty.test.ts": {
-    "chord/no-silent-catch": {
-      "count": 1
-    }
-  },
   "src/main/core/pty/ssh2-pty.ts": {
     "chord/no-silent-catch": {
       "count": 1
