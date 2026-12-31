@@ -261,6 +261,19 @@ describe('an agent still launching when its lane is archived', () => {
     await sending;
     expect(getActiveSession(CHAT)).toBeUndefined();
   });
+
+  it('is gone too when it launches for longer than a stopped agent gets to exit', async () => {
+    installAgent(7_000);
+    const sending = send();
+    await vi.waitFor(() => expect(agentsStartedIn(lane)).not.toEqual([]), { timeout: 10_000 });
+
+    const removed = await archiveWorktree(LANE);
+
+    expect(removed.success).toBe(true);
+    expect(agentsStartedIn(lane).filter(isProcessRunning)).toEqual([]);
+    expect(existsSync(lane)).toBe(false);
+    await sending;
+  });
 });
 
 describe('a removal that fails', () => {

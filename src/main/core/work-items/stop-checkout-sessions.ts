@@ -10,6 +10,9 @@ import { stopSession } from './session-service';
 // How long a stopped session's process gets to exit before the checkout is
 // removed anyway (the removal then reports what still holds it).
 const EXIT_WAIT_MS = 5_000;
+// One still launching cannot be told to go until it is up, and that can take
+// longer. The wait ends with the launch; this bounds one that never ends.
+const LAUNCH_WAIT_MS = 30_000;
 
 /**
  * Stops a session and waits for its process to be gone. `stopSession` only
@@ -26,7 +29,7 @@ async function stopAndAwaitExit(sessionId: string): Promise<void> {
   const launch = getSessionLaunch(sessionId);
   if (!launch && !getActiveSession(sessionId)) return stopSession(sessionId);
 
-  const exited = waitForSessionExit(sessionId, EXIT_WAIT_MS);
+  const exited = waitForSessionExit(sessionId, launch ? LAUNCH_WAIT_MS : EXIT_WAIT_MS);
   await stopSession(sessionId);
   const gone = launch
     ? Promise.race([exited, launch.then((launched) => (launched ? exited : true))])
