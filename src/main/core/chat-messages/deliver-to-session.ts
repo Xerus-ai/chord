@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm';
 import type { AgentProviderId } from '@shared/agent-provider-registry';
 import { isPublishToolAvailable } from '@main/core/agent-artifact-tools/artifact-tool-availability';
 import { getAgentControlCatalog } from '@main/core/agent-catalog/catalog-service';
-import { claudeConversationExists } from '@main/core/agent-sessions/claude-conversation-store';
+import { makeClaudeResumable } from '@main/core/agent-sessions/claude-conversation-store';
 import { forgetEndedSession } from '@main/core/agent-sessions/forget-ended-session';
 import {
   launchConfigChanged,
@@ -242,7 +242,7 @@ export async function deliverToDefaultSession(
       resumable &&
       cwd &&
       providerId === 'claude' &&
-      !claudeConversationExists(cwd, resumable.externalSessionId as string)
+      !makeClaudeResumable(cwd, resumable.externalSessionId as string)
     ) {
       log.info('sendToAgent: retiring chat row with unresumable external id', {
         workItemId,

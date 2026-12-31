@@ -1,8 +1,15 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Loader2 } from 'lucide-react';
 import { useState } from 'react';
+import { canRenameWorkspace, isWorkspaceNamed } from '@renderer/features/setup/setup-steps';
+import {
+  keepWorkspaceName,
+  useKeptWorkspaceNames,
+} from '@renderer/features/setup/workspace-name-choice';
 import { cloudTeamApi } from '@renderer/lib/cloud-team-api';
 import { describeLoadError, LoadErrorNotice } from '@renderer/lib/components/load-error-notice';
+import { useAccountSession } from '@renderer/lib/hooks/useAccount';
+import { Button } from '@renderer/lib/ui/button';
 import { FOCUS_RING } from '@renderer/lib/ui/focus-ring';
 import { canSaveWorkspaceName } from '@renderer/lib/workspace-name';
 import { cn } from '@renderer/utils/utils';
@@ -35,7 +42,13 @@ export function WorkspaceNameCard({ orgId }: { orgId: string }) {
 
   const membership = memberships?.find((m) => m.org_id === orgId) ?? null;
   const currentName = membership?.name ?? '';
-  const isAdmin = membership?.role === 'owner' || membership?.role === 'admin';
+  const isAdmin = membership !== null && canRenameWorkspace(membership.role);
+
+  const { data: session } = useAccountSession();
+  const email = (session?.user as { email?: string } | undefined)?.email ?? null;
+  const kept = useKeptWorkspaceNames((state) => orgId in state.kept);
+  // The setup step is still open: the name is the one sign-in generated.
+  const isUnnamed = !isWorkspaceNamed({ membership, kept, email });
 
   const [name, setName] = useState('');
   const [status, setStatus] = useState<SaveStatus>('idle');
@@ -54,6 +67,7 @@ export function WorkspaceNameCard({ orgId }: { orgId: string }) {
       // The list this card reads from is the same one the sidebar and team tab
       // read — refetch it rather than patching a local copy.
       await queryClient.invalidateQueries({ queryKey: ['organizations', 'memberships'] });
+      keepWorkspaceName(orgId);
       setName('');
       setStatus('saved');
     } catch (e) {
@@ -97,6 +111,11 @@ export function WorkspaceNameCard({ orgId }: { orgId: string }) {
         <span className="truncate text-body tracking-body font-medium text-text">
           {currentName}
         </span>
+        {isUnnamed && (
+          <Button variant="ghost" size="xs" onClick={() => keepWorkspaceName(orgId)}>
+            Keep it
+          </Button>
+        )}
       </div>
 
       {isAdmin ? (

@@ -1,6 +1,9 @@
+import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { removeDirSync } from '@main/lib/remove-dir-sync';
+import { CAN_DENY_FOLDER, denyFolder } from '@main/utils/_testing/deny-folder';
 import { DocumentWriteRecorder } from './record-document-writes';
 
 // A real absolute root on every platform: on Windows `join('/work', 'repo')`
@@ -73,5 +76,22 @@ describe('DocumentWriteRecorder', () => {
     recorder.suppress(join(CWD, 'draft-plan.md'));
     recorder.recordWrite(join(CWD, 'draft-plan.md'));
     expect(recorder.takeUnpublishedDocuments(new Set())).toEqual([]);
+  });
+
+  // The recorder runs inside a live turn: an error out of it would end the agent's answer.
+  it.runIf(CAN_DENY_FOLDER)('skips a document it cannot read and records the next one', () => {
+    const cwd = realpathSync.native(mkdtempSync(join(tmpdir(), 'chord-recorder-')));
+    const locked = join(cwd, 'locked');
+    mkdirSync(join(locked, 'docs'), { recursive: true });
+    const restore = denyFolder(locked);
+    try {
+      const recorder = recorderFor(cwd);
+      recorder.recordWrite(join(locked, 'docs', 'hidden.md'));
+      recorder.recordWrite(join(cwd, 'notes.md'));
+      expect(recorder.takeUnpublishedDocuments(new Set())).toEqual([join(cwd, 'notes.md')]);
+    } finally {
+      restore();
+      removeDirSync(cwd);
+    }
   });
 });

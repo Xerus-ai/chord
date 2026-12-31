@@ -1,12 +1,14 @@
 import { cancelLaneWaiters } from '@main/core/worktrees/lane-readiness';
-import { isRegisteredRepo, removeLaneCheckout } from '@main/core/worktrees/remove-lane-checkout';
+import { removeLaneCheckout } from '@main/core/worktrees/remove-lane-checkout';
 import { releaseWorktreeWorkspace } from '@main/core/worktrees/workspace-bridge';
 import type { WorkItemWorktreeRow } from '@main/db/schema-work-items';
 import { log } from '@main/lib/logger';
 import { stopWorkItemSessions } from './stop-checkout-sessions';
 
 /**
- * Stops what runs in a deleted work item's lanes and removes their checkouts.
+ * Stops what runs in a deleted work item's lanes and removes the checkouts of
+ * `lanes`: the ones that have a checkout of their own. A lane that never got
+ * one holds the user's repository, and the caller leaves it out.
  *
  * Runs after the checkpoint refs are released, never before: the refs live in
  * the worktree's repo and releasing them needs the checkout still present.
@@ -33,10 +35,6 @@ export async function removeWorkItemCheckouts(
 
   const nonPrimaryFirst = [...lanes].sort((a, b) => a.isPrimary - b.isPrimary);
   for (const lane of nonPrimaryFirst) {
-    // A lane whose checkout was never created still holds the repository's
-    // path (see createWorkItem). That folder is the user's, and it can itself
-    // be a linked worktree — so no registered repository is ever removed here.
-    if (isRegisteredRepo(lane.path)) continue;
     try {
       // Before removing the checkout: on Windows, `git worktree remove`
       // fails while a lifecycle terminal or any other process still has

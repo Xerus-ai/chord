@@ -2,8 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseProvisionError } from '@shared/work-item-provision-error';
+import { appSettingsService } from '@main/core/settings/settings-service';
 import { workspaceRegistry } from '@main/core/workspaces/workspace-registry';
 import { readLaneSetupLog } from '@main/core/worktrees/lane-setup';
+import { db } from '@main/db/client';
+import { appSettings } from '@main/db/schema';
 import {
   blockLanePool,
   closeWorkItemRepo,
@@ -105,6 +108,19 @@ describe('work item provisioning lifecycle', () => {
     });
     expect(await readLaneSetupLog(lane.id)).toContain('No setup script');
     expect(workspaceRegistry.get(lane.id)).toBeDefined();
+  });
+
+  it('starts with an agent Chord runs when the stored default is one it no longer does', async () => {
+    // Written as an older version left it: the settings service no longer accepts this value.
+    await appSettingsService.reset('defaultAgent');
+    db.insert(appSettings).values({ key: 'defaultAgent', value: '"gemini"' }).run();
+
+    const result = await createWorkItem({ name: 'after gemini', repoPath: repo.repoDir });
+    await appSettingsService.reset('defaultAgent');
+
+    if (!result.success) throw new Error(`refused: ${JSON.stringify(result.error)}`);
+    expect(result.data.item.agentProvider).toBe('claude');
+    await settleWorkItem(result.data.item.id);
   });
 
   it('marks the row failed with the error, and never registers it with the cloud', async () => {

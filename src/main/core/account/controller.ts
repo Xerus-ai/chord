@@ -4,6 +4,7 @@ import { syncQueueService } from '@main/core/work-items/sync-queue-service';
 import { log } from '@main/lib/logger';
 import { capture, identify as telemetryIdentify } from '@main/lib/telemetry';
 import { chordAccountService } from './services/chord-account-service';
+import { describeSignInFailure, SignInCancelled, SignInError } from './services/sign-in-errors';
 
 export const accountController = createRPCController({
   // A failed credential-store read is not a signed-out user. Returning the
@@ -25,14 +26,23 @@ export const accountController = createRPCController({
       void syncQueueService.reconcileLocalChatMessages();
       deviceSocketService.kick();
 
-      return { success: true, user: result.user };
+      return { success: true as const, user: result.user };
     } catch (error) {
+      if (error instanceof SignInCancelled) {
+        return { success: false as const, cancelled: true, error: error.message };
+      }
+      if (error instanceof SignInError) {
+        log.error('Account sign-in failed:', describeSignInFailure(error));
+        return { success: false as const, cancelled: false, error: error.message };
+      }
       log.error('Account sign-in failed:', error);
-      return {
-        success: false,
-        error: error instanceof Error ? error.message : 'Sign-in failed',
-      };
+      return { success: false as const, cancelled: false, error: 'Sign-in failed. Try again.' };
     }
+  },
+
+  /** The waiting `signIn` call then answers `cancelled`, or success when it was already landing. */
+  cancelSignIn: () => {
+    chordAccountService.cancelSignIn();
   },
 
   signOut: async () => {

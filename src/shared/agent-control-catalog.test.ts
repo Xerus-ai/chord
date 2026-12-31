@@ -254,14 +254,13 @@ describe('resolveCatalogSelection', () => {
 
 describe('buildStaticCatalog', () => {
   it('serves the verified per-provider model lists', () => {
-    expect(buildStaticCatalog('gemini').models.length).toBeGreaterThan(0);
     expect(buildStaticCatalog('cursor').models.length).toBeGreaterThan(0);
   });
 
   it('has no permission modes and no fast mode for static providers', () => {
-    const gemini = buildStaticCatalog('gemini');
-    expect(gemini.permissionModes).toEqual([]);
-    expect(gemini.models.every((m) => !m.supportsFast)).toBe(true);
+    const cursor = buildStaticCatalog('cursor');
+    expect(cursor.permissionModes).toEqual([]);
+    expect(cursor.models.every((m) => !m.supportsFast)).toBe(true);
   });
 
   it('is empty for a provider with no model mechanism', () => {
@@ -313,6 +312,6 @@ describe('resolvePermissionMode', () => {
   });
 
   it('is null for a provider with no permission modes', () => {
-    expect(resolvePermissionMode(buildStaticCatalog('gemini'), null, 'plan')).toBeNull();
+    expect(resolvePermissionMode(buildStaticCatalog('cursor'), null, 'plan')).toBeNull();
   });
 });

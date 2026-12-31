@@ -44,6 +44,8 @@ const { encodeClaudeProjectDir } = await import(
 const { ClaudeTranscriptWriter, text, writeTranscript } = await import(
   '@main/core/session-import/_testing/claude-records'
 );
+const { appSettingsService } = await import('@main/core/settings/settings-service');
+const { appSettings } = await import('@main/db/schema');
 const { listWorktrees } = await import('@main/core/worktrees/service');
 const { adoptWorktree } = await import('./adopt-worktree');
 const { discoverRepoWorktrees } = await import('./discover-repo-worktrees');
@@ -113,6 +115,18 @@ beforeEach(async () => {
 });
 
 describe('adoptWorktree', () => {
+  it('gives the work item an agent Chord runs when the stored default is one it no longer does', async () => {
+    // Written as an older version left it: the settings service no longer accepts this value.
+    await appSettingsService.reset('defaultAgent');
+    db.insert(appSettings).values({ key: 'defaultAgent', value: '"gemini"' }).run();
+
+    const adopted = await adopt();
+    await appSettingsService.reset('defaultAgent');
+
+    const [item] = db.select().from(workItems).where(eq(workItems.id, adopted.workItemId)).all();
+    expect(item.agentProvider).toBe('claude');
+  });
+
   it('creates a work item and one primary lane on the existing folder, marked as the user’s', async () => {
     const adopted = await adopt();
 

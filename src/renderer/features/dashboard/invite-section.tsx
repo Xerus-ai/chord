@@ -1,5 +1,7 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { Check, Send } from 'lucide-react';
 import React, { useCallback, useState, type ReactNode } from 'react';
+import { workspacePeopleKey } from '@renderer/features/setup/use-setup-steps';
 import { cloudTeamApi } from '@renderer/lib/cloud-team-api';
 
 /**
@@ -17,6 +19,7 @@ export function InviteTeammateForm({
   onInviteSent?: () => void;
   onInputMount?: (el: HTMLInputElement | null) => void;
 }) {
+  const queryClient = useQueryClient();
   const [email, setEmail] = useState('');
   const [status, setStatus] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle');
   const [errorMsg, setErrorMsg] = useState('');
@@ -31,6 +34,7 @@ export function InviteTeammateForm({
       await cloudTeamApi.inviteToOrg(orgId, trimmed);
       setStatus('sent');
       setEmail('');
+      void queryClient.invalidateQueries({ queryKey: workspacePeopleKey(orgId) });
       onInviteSent?.();
       setTimeout(() => setStatus('idle'), 3000);
     } catch (e) {
@@ -38,7 +42,7 @@ export function InviteTeammateForm({
       setErrorMsg(e instanceof Error ? e.message : 'Failed to send invite');
       setTimeout(() => setStatus('idle'), 3000);
     }
-  }, [email, orgId, onInviteSent]);
+  }, [email, orgId, onInviteSent, queryClient]);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {

@@ -7,10 +7,11 @@ import { err, ok, type Result } from '@shared/result';
 import type { PullRequestCheckoutError } from '@shared/work-item-ticket';
 import { chordAccountService } from '@main/core/account/services/chord-account-service';
 import { deleteWorkItemCheckpoints } from '@main/core/checkpoints/checkpoint-service';
-import { appSettingsService } from '@main/core/settings/settings-service';
+import { readDefaultAgent } from '@main/core/settings/default-agent';
 import { releaseWorkItemSoloForRemoval } from '@main/core/solo/solo-lane-removal';
 import { releaseArchiveRefs } from '@main/core/worktrees/lane-archive-git';
 import { whileRemovingLanes } from '@main/core/worktrees/lane-removal';
+import { isRegisteredRepo } from '@main/core/worktrees/remove-lane-checkout';
 import { db } from '@main/db/client';
 import {
   repos,
@@ -155,7 +156,7 @@ export async function createWorkItem(
   // Every creation path funnels through here, so resolving the user's
   // `defaultAgent` in the main process is what makes the setting take effect —
   // callers that omit an agent inherit it instead of pinning their own literal.
-  const agentProvider = args.agentProvider ?? (await appSettingsService.get('defaultAgent'));
+  const agentProvider = args.agentProvider ?? (await readDefaultAgent());
 
   // The account this row belongs to (schema-work-items.ts owner_account_id):
   // sync acts for it alone. Null while signed out — attributed by the first
@@ -311,24 +312,24 @@ export async function updateWorkItem(args: UpdateWorkItemArgs): Promise<{ item: 
 export async function deleteWorkItem(id: string): Promise<Result<void, DeleteWorkItemError>> {
   const [row] = await db.select().from(workItems).where(eq(workItems.id, id)).limit(1);
 
-  const lanes = await db
-    .select()
-    .from(workItemWorktrees)
-    .where(eq(workItemWorktrees.workItemId, id));
-
   if (row) {
-    // No lane's companion half may hold what a removal would lose: checked first.
-    const removable = await checkLanesRemovable(lanes);
+    const worktreeRows = await db
+      .select()
+      .from(workItemWorktrees)
+      .where(eq(workItemWorktrees.workItemId, id));
+    const laneIds = worktreeRows.map((lane) => lane.id);
+    // A lane never checked out holds the user's repository, itself maybe a linked worktree: never
+    // removed here. Compared before anything goes, because a folder that cannot be read throws.
+    const checkedOut = worktreeRows.filter((lane) => !isRegisteredRepo(lane.path));
+    // No lane's companion half may hold what a removal would lose.
+    const removable = await checkLanesRemovable(worktreeRows);
     if (!removable.success) return removable;
     const solo = await releaseWorkItemSoloForRemoval(id);
     if (!solo.success) return solo;
     try {
       if (await repoIsOnDisk(row.repoPath)) {
         await deleteWorkItemCheckpoints(id, row.repoPath);
-        await releaseArchiveRefs(
-          row.repoPath,
-          lanes.map((lane) => lane.id)
-        );
+        await releaseArchiveRefs(row.repoPath, laneIds);
       } else {
         log.warn('[work-items] repo gone from disk; deleting without releasing checkpoint refs', {
           workItemId: id,
@@ -338,15 +339,13 @@ export async function deleteWorkItem(id: string): Promise<Result<void, DeleteWor
     } catch (error) {
       return err({ type: 'checkpoint_cleanup_failed' as const, message: String(error) });
     }
+
+    await whileRemovingLanes(laneIds, async () => {
+      await removeWorkItemCheckouts(id, checkedOut);
+      await db.delete(workItems).where(eq(workItems.id, id));
+    });
   }
 
-  await whileRemovingLanes(
-    lanes.map((lane) => lane.id),
-    async () => {
-      if (row) await removeWorkItemCheckouts(id, lanes);
-      await db.delete(workItems).where(eq(workItems.id, id));
-    }
-  );
   syncQueueService.enqueueDelete(id, row?.ownerAccountId ?? null);
   return ok();
 }

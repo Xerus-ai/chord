@@ -65,6 +65,8 @@ export async function startClaudeSDKSession(
       options: {
         model: opts.model,
         effort: opts.effort,
+        // Claude Code's own instructions, as in a terminal: the SDK sends none unless asked.
+        systemPrompt: { type: 'preset', preset: 'claude_code' },
         // Chord's settings outrank the repository's: the gate's overrides
         // keep what the user did not approve from running.
         settings: {

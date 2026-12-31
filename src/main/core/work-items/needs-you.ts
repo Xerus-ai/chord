@@ -9,6 +9,7 @@ import type { NeedsYouReason } from '@shared/sidebar-summaries';
 
 export interface NeedsYouInput {
   pendingPermissionCount: number;
+  pendingQuestionCount: number;
   pendingPlanCount: number;
   mentionCount: number;
 }
@@ -17,6 +18,9 @@ export function buildNeedsYouReasons(input: NeedsYouInput): NeedsYouReason[] {
   const reasons: NeedsYouReason[] = [];
   if (input.pendingPermissionCount > 0) {
     reasons.push({ kind: 'pending_permission', count: input.pendingPermissionCount });
+  }
+  if (input.pendingQuestionCount > 0) {
+    reasons.push({ kind: 'pending_question', count: input.pendingQuestionCount });
   }
   if (input.pendingPlanCount > 0) {
     reasons.push({ kind: 'pending_plan', count: input.pendingPlanCount });
