@@ -13,6 +13,17 @@ const execFileAsync = promisify(execFile);
 
 const GIT_TIMEOUT_MS = 5_000;
 
+/** The branch a lane was made for is not in its repository: renamed or deleted outside Chord. */
+export class LaneBranchMissingError extends Error {
+  constructor(
+    readonly branch: string,
+    worktreePath: string
+  ) {
+    super(`Branch ${branch} does not exist in ${worktreePath}`);
+    this.name = 'LaneBranchMissingError';
+  }
+}
+
 async function runGit(cwd: string, args: string[]): Promise<string> {
   const { stdout } = await execFileAsync(GIT_EXECUTABLE, ['-c', 'core.quotePath=false', ...args], {
     cwd,
@@ -66,7 +77,7 @@ export async function resolveLaneCompareBase(
   const branch = lane.branchName ?? lane.branchInfo.currentBranch;
   if (!branch) return { kind: 'no_upstream', branch: null };
   if (!(await refExists(lane.worktreePath, `refs/heads/${branch}`))) {
-    throw new Error(`Branch ${branch} does not exist in ${lane.worktreePath}`);
+    throw new LaneBranchMissingError(branch, lane.worktreePath);
   }
 
   const remoteCopy = await readBranchRemoteCopy(

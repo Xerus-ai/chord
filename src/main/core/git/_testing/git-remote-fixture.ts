@@ -58,7 +58,9 @@ function layout(root: string): GitRemoteFixture {
 
 /** Builds the fixture once, in a folder of its own; remove it with `removeGitFixture`. */
 export async function createGitRemoteTemplate(): Promise<string> {
-  const fixture = layout(fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'git-remote-'))));
+  const fixture = layout(
+    fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'git-remote-')))
+  );
   fs.mkdirSync(fixture.remoteDir);
   await git(['init', '--bare'], fixture.remoteDir);
   await git(['symbolic-ref', 'HEAD', 'refs/heads/main'], fixture.remoteDir);
@@ -80,7 +82,7 @@ export async function createGitRemoteTemplate(): Promise<string> {
  * the copy's remote; nothing else in the fixture names a path.
  */
 export function copyGitRemoteFixture(template: string, prefix: string): GitRemoteFixture {
-  const fixture = layout(fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix))));
+  const fixture = layout(fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix))));
   fs.cpSync(template, fixture.root, { recursive: true });
   const from = remoteUrl(path.join(template, REMOTE));
   for (const repo of [fixture.pusherDir, fixture.cloneDir]) {

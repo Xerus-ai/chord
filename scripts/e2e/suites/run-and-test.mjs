@@ -15,7 +15,10 @@
  *   4. Run tests → Passed. A just-me test script that exits 1 → Failed (exit 1),
  *      and the tab's dot turns red.
  *   5. Repo › Run & test shows the named run scripts, Test and Run mode.
- *   6. Deleting the work item, from the work list, stops every run (no node
+ *   6. A just-me setup script that waits, then exits as told: the Run tab and
+ *      Repo › Run & test call the lane's setup Done, Running…, Failed and Done
+ *      again, the same word on both (devstation-eu3h.2).
+ *   7. Deleting the work item, from the work list, stops every run (no node
  *      process of the lane is left) and runs the team's teardown without a
  *      "Run scripts?" window: the lane's approval still covers it after the
  *      just-me test replaced the team's (devstation-5b3.5). The item leaves
@@ -27,12 +30,16 @@
  * folder. Its work item is deleted in the app, and the suite waits until the
  * cloud no longer has it. Screenshots: <e2e out>/screenshots/run-and-test-*.png.
  */
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { E2E_SHOTS_DIR } from '../lib/experience/run-record.mjs';
+import { createRunRepo } from '../lib/run-and-test-repo.mjs';
 import { openRunTerminal } from '../lib/run-terminal-check.mjs';
+import {
+  checkSetupNames,
+  closeSettings,
+  openRepositorySettings,
+} from '../lib/setup-names-check.mjs';
 import { assertServerHealthy, launchAccount, waitFor } from '../lib/sharing/sharing-accounts.mjs';
 import { answerTrustPrompt, findTrustPrompt, isTrustPromptClosed } from '../lib/trust-prompt.mjs';
 
@@ -49,7 +56,6 @@ function verdict(name, ok, detail) {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name} — ${detail}`);
 }
 
-const git = (cwd, ...args) => execFileSync('git', args, { cwd, stdio: 'pipe' }).toString().trim();
 // eslint-disable-next-line no-control-regex
 const stripAnsi = (text) => text.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07/g, '');
 
@@ -60,66 +66,6 @@ function isAlive(pid) {
   } catch {
     return false;
   }
-}
-
-const WEB_SCRIPT = `const fs = require('node:fs');
-const path = require('node:path');
-const marks = process.argv[2];
-const port = Number(process.env.CHORD_PORT);
-const server = require('node:http').createServer((req, res) => res.end('chord run e2e'));
-server.listen(port, '127.0.0.1', () => {
-  fs.writeFileSync(path.join(marks, 'web.pid'), String(process.pid));
-  console.log('web listening on http://localhost:' + port);
-});
-process.on('SIGINT', () => {
-  fs.writeFileSync(path.join(marks, 'web-graceful.txt'), 'stopped on Ctrl+C');
-  server.close();
-  process.exit(0);
-});
-`;
-
-const WORKER_SCRIPT = `const fs = require('node:fs');
-fs.writeFileSync(require('node:path').join(process.argv[2], 'worker.pid'), String(process.pid));
-setInterval(() => console.log('worker tick'), 1000);
-`;
-
-/** origin (bare) with main = [readme, scripts, .chord.json]; the repo is a clone of it. */
-function createScratchRepo() {
-  const root = mkdtempSync(join(tmpdir(), 'chord-run-and-test-'));
-  const marks = join(root, 'marks');
-  mkdirSync(marks);
-  const marksArg = marks.replace(/\\/g, '/');
-  const origin = join(root, 'origin.git');
-  const author = join(root, 'author');
-  const repo = join(root, 'run-and-test');
-  git(root, 'init', '-q', '--bare', '-b', 'main', origin);
-  git(root, 'clone', '-q', origin, author);
-  git(author, 'config', 'user.email', 'e2e@chord.invalid');
-  git(author, 'config', 'user.name', 'Chord e2e');
-  git(author, 'checkout', '-q', '-b', 'main');
-  mkdirSync(join(author, 'scripts'));
-  writeFileSync(join(author, 'README.md'), '# run and test\n');
-  writeFileSync(join(author, 'scripts', 'web.cjs'), WEB_SCRIPT);
-  writeFileSync(join(author, 'scripts', 'worker.cjs'), WORKER_SCRIPT);
-  writeFileSync(join(author, 'scripts', 'test.cjs'), "console.log('tests ok');\n");
-  const config = {
-    scripts: {
-      run: {
-        web: `node scripts/web.cjs "${marksArg}"`,
-        worker: `node scripts/worker.cjs "${marksArg}"`,
-      },
-      test: 'node scripts/test.cjs',
-      teardown: `node -e "require('fs').writeFileSync('${marksArg}/teardown-ran.txt', process.env.CHORD_LANE_ID)"`,
-    },
-  };
-  writeFileSync(join(author, '.chord.json'), `${JSON.stringify(config, null, 2)}\n`);
-  git(author, 'add', '.');
-  git(author, 'commit', '-q', '-m', 'scripts and team config');
-  git(author, 'push', '-q', 'origin', 'main');
-  git(root, 'clone', '-q', origin, repo);
-  git(repo, 'config', 'user.email', 'e2e@chord.invalid');
-  git(repo, 'config', 'user.name', 'Chord e2e');
-  return { root, repo, marks };
 }
 
 const readMark = (scratch, name) => {
@@ -304,9 +250,7 @@ async function checkTests(account, page, laneId, repoId) {
 }
 
 async function checkRepoPage(page, alias) {
-  await page.getByText(alias, { exact: true }).first().hover();
-  await page.getByRole('button', { name: `${alias} options` }).click();
-  await page.getByRole('menuitem', { name: 'Repository settings' }).click();
+  await openRepositorySettings(page, alias);
   const section = page.getByRole('region', { name: 'Run & test' });
   await section.waitFor({ timeout: 20_000 });
   await section.scrollIntoViewIfNeeded();
@@ -317,6 +261,7 @@ async function checkRepoPage(page, alias) {
     /web/.test(text) && /worker/.test(text) && /Test/.test(text) && /Run mode/.test(text),
     'named scripts, Test and Run mode visible'
   );
+  await closeSettings(page);
 }
 
 async function checkDelete(account, page, app, workItem, laneId, scratch) {
@@ -369,7 +314,7 @@ async function checkDelete(account, page, app, workItem, laneId, scratch) {
 
 async function main() {
   await assertServerHealthy();
-  const scratch = createScratchRepo();
+  const scratch = createRunRepo();
   const account = await launchAccount({ seedProfile: SEED_PROFILE, label: 'run-and-test' });
   const { page, app } = account.instance;
   let workItem = null;
@@ -407,6 +352,15 @@ async function main() {
     await checkStartAndStop(account, page, app, laneId, view.ports, scratch);
     await checkTests(account, page, laneId, repo.id);
     await checkRepoPage(page, alias);
+    await checkSetupNames(account, page, {
+      alias,
+      repoId: repo.id,
+      workItemName: workItem.name,
+      laneId,
+      marks: scratch.marks,
+      shot,
+      verdict,
+    });
     await checkDelete(account, page, app, workItem, laneId, scratch);
     deleted = true;
   } catch (error) {

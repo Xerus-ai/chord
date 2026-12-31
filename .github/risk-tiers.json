@@ -4,8 +4,12 @@
   "harness_verdict": {
     "note": "devstation-2dgv.131: a low or high PR merges only with both reviewers' APPROVE, the chord-verifier App's (verifier) and the harness's verify-run.py, which posts this context on the head with the harness's token. scripts/auto-merge.mjs counts a success of it only from creator; a failure or error from anyone blocks the head.",
     "context": "harness-verdict",
-    "creator": "xerus-chord-bot"
+    "creator": "xerus-chord-bot",
+    "ticket_review_note": "devstation-2dgv.236: a cloud session cannot post this context, and writes its own verdict file. verifier.yml reviews its pull request against the ticket on GitHub and posts the verdict as this App; a success of it counts from this login too.",
+    "ticket_review_creator": "chord-verifier[bot]"
   },
+  "critical_labels_note": "devstation-2dgv.236: the ticket labels that make a change critical whatever its files, for the tier verifier.yml posts; the same areas as the harness's own list.",
+  "critical_labels": ["area:db", "area:pty", "area:ssh", "area:updater", "area:auth"],
   "critical_paths": [
     "src/main/db/**",
     "drizzle/**",
@@ -23,7 +27,10 @@
     "src/main/core/execution-context/github-auth-execution-context.ts",
     ".github/risk-tiers.json",
     ".github/workflows/**",
-    "scripts/auto-merge.mjs"
+    ".github/verifier/**",
+    "scripts/auto-merge.mjs",
+    "scripts/verifier-verdict.mjs",
+    "scripts/ticket-*.mjs"
   ],
   "high_paths": [
     "**/package.json",

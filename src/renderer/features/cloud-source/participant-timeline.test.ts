@@ -1,9 +1,15 @@
 import type { CloudChatMessage } from '@chord/protocol';
 import { describe, expect, it } from 'vitest';
 import type { TranscriptItem } from '@renderer/features/work-list/transcript-rows';
-import { buildCloudTranscript } from './participant-timeline';
+import { buildCloudTranscript as buildFromSessions } from './participant-timeline';
 
 type Divider = Extract<TranscriptItem, { type: 'divider' }>;
+
+/** With no `sessions`: an item whose owner has published no chat. */
+const buildCloudTranscript = (
+  messages: CloudChatMessage[],
+  sessions: Parameters<typeof buildFromSessions>[1] = []
+) => buildFromSessions(messages, sessions);
 
 function row(
   id: string,
@@ -178,5 +184,58 @@ describe('buildCloudTranscript session grouping', () => {
 
     expect(keys(buildCloudTranscript([prompt, reply]))).toEqual(['prompt', 'reply']);
     expect(keys(buildCloudTranscript([prompt, reply, turn]))).toEqual(['prompt', 'turn_1']);
+  });
+});
+
+describe('buildCloudTranscript agent names', () => {
+  const agentTurn = (id: string, sessionId: string | null, senderName: string | null) =>
+    row(id, sessionId, '2026-01-01T00:00:00.000Z', {
+      message_type: 'agent_turn',
+      sender_type: 'agent',
+      sender_name: senderName,
+      metadata: { turnId: id, items: [{ kind: 'text', id: `${id}-text`, text: 'hi' }] },
+    });
+  const turnNames = (items: TranscriptItem[]) =>
+    items.flatMap((item) => (item.type === 'turn' ? [item.turn.agentName] : []));
+
+  it("names a turn after its session's agent, not the placeholder older apps stored", () => {
+    const items = buildCloudTranscript(
+      [agentTurn('t1', 'sess_a', 'Chord Agent'), agentTurn('t2', 'sess_a', 'Claude Code')],
+      [{ id: 'sess_a', agent_provider_id: 'claude' }]
+    );
+    expect(turnNames(items)).toEqual(['Claude Code', 'Claude Code']);
+  });
+
+  it('keeps the stored name where no session says which agent it is', () => {
+    const items = buildCloudTranscript(
+      [
+        agentTurn('no-session', null, 'Codex'),
+        agentTurn('unpublished', 'sess_b', 'Codex'),
+        agentTurn('no-provider', 'sess_c', 'Codex'),
+        agentTurn('nameless', null, null),
+      ],
+      [
+        { id: 'sess_a', agent_provider_id: 'claude' },
+        { id: 'sess_c', agent_provider_id: null },
+      ]
+    );
+    expect(turnNames(items)).toEqual(['Codex', 'Codex', 'Codex', 'Agent']);
+  });
+
+  it("names pty-era replies after their session's agent, and leaves people's names alone", () => {
+    const items = buildCloudTranscript(
+      [
+        row('prompt', 'sess_a', '2026-01-01T00:00:00.000Z', { sender_name: 'Ana' }),
+        row('reply', 'sess_a', '2026-01-01T00:00:01.000Z', {
+          sender_type: 'agent',
+          sender_name: 'Chord Agent',
+        }),
+      ],
+      [{ id: 'sess_a', agent_provider_id: 'codex' }]
+    );
+    const names = items.map((item) =>
+      item.type === 'message' && item.entry.kind === 'message' ? item.entry.name : null
+    );
+    expect(names).toEqual(['Ana', 'Codex']);
   });
 });

@@ -1,15 +1,7 @@
 import { eq, sql } from 'drizzle-orm';
+import type { SessionRowSummary } from '@shared/session-row-summary';
 import { db } from '@main/db/client';
 import { agentSessions } from '@main/db/schema-work-items';
-
-/** What a session row in the Work item map shows beyond its own columns. */
-export interface SessionRowSummary {
-  sessionId: string;
-  /** Every message attributed to this session, agent turns included. */
-  messageCount: number;
-  /** The most recent message with text, or null when nothing has been said. */
-  preview: string | null;
-}
 
 /**
  * Message count and preview line for every session of one work item.
