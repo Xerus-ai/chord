@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 import type { AgentProviderId } from '@shared/agent-provider-registry';
 import { err, ok, type Result } from '@shared/result';
+import { describeRetiredAgent, getRetiredAgentName } from '@shared/retired-agents';
 import { readJustMeSettings } from '@main/core/repo-config/resolve-repo-config';
 import { LaneWaitCancelledError, waitForLane } from '@main/core/worktrees/lane-readiness';
 import {
@@ -198,6 +199,8 @@ export async function sendMessageToAgent(args: {
     itemProvider: item.agentProvider,
   });
   if (!providerId) {
+    const retiredAgent = getRetiredAgentName(item.agentProvider);
+    if (retiredAgent) return err(describeRetiredAgent(retiredAgent));
     return err({ type: 'no_agent_provider' as const });
   }
 

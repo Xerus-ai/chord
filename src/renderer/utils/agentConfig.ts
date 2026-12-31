@@ -11,7 +11,6 @@ import continueLogo from '../../assets/images/continue.png';
 import cursorLogoSvg from '../../assets/images/cursor.svg?raw';
 import devinLogo from '../../assets/images/devin.png';
 import factoryLogoSvg from '../../assets/images/droid.svg?raw';
-import geminiLogo from '../../assets/images/gemini.png';
 import copilotLogoSvg from '../../assets/images/gh-copilot.svg?raw';
 import gooseLogo from '../../assets/images/goose.png';
 import hermesLogo from '../../assets/images/hermesagent.jpg';
@@ -38,7 +37,6 @@ export const agentConfig: Record<AgentProviderId, AgentInfo> = {
   codex: { name: 'Codex', logo: openaiLogoSvg, alt: 'Codex', isSvg: true },
   devin: { name: 'Devin', logo: devinLogo, alt: 'Devin' },
   cursor: { name: 'Cursor', logo: cursorLogoSvg, alt: 'Cursor CLI', isSvg: true },
-  gemini: { name: 'Gemini', logo: geminiLogo, alt: 'Gemini CLI' },
   mistral: { name: 'Mistral Vibe', logo: mistralLogo, alt: 'Mistral Vibe CLI' },
   qwen: { name: 'Qwen Code', logo: qwenLogo, alt: 'Qwen Code' },
   droid: { name: 'Droid', logo: factoryLogoSvg, alt: 'Factory Droid', isSvg: true },

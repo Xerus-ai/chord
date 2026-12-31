@@ -149,6 +149,9 @@ export function translateResultMessage(
       type: 'error',
       message: `Session ended: ${detail}`,
     });
+    // A failed or interrupted turn is over too: what waited inside it can no
+    // longer be answered.
+    events.push({ type: 'turn_completed', ...(historyRef ? { historyRef } : {}) });
   }
 
   return events;

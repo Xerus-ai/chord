@@ -1,5 +1,7 @@
 import { AlertTriangle, Check, Clock } from 'lucide-react';
 import type { ReactNode } from 'react';
+import type { SetupStep } from '@renderer/features/setup/setup-steps';
+import { useStepRetry } from '@renderer/features/setup/use-step-retry';
 import { cn } from '@renderer/utils/utils';
 
 /**
@@ -8,6 +10,13 @@ import { cn } from '@renderer/utils/utils';
  * arrives separately as `isNext` and only affects an unfinished section.
  */
 export type SectionState = 'todo' | 'done' | 'pending' | 'error';
+
+/** What the page hands every section: its place, and the shared step it finishes. */
+export interface OnboardingStepProps {
+  index: number;
+  isNext: boolean;
+  step: SetupStep;
+}
 
 /** A time estimate renders with a clock; a label ("Optional") renders bare. */
 export type SectionMeta = { kind: 'estimate'; label: string } | { kind: 'label'; label: string };
@@ -158,15 +167,41 @@ export function SectionFooter({
 }
 
 /** Quiet inline action at the end of a footer line ("Keep it", "Retry"). */
-export function FooterAction({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+export function FooterAction({
+  onClick,
+  disabled,
+  children,
+}: {
+  onClick: () => void;
+  disabled?: boolean;
+  children: ReactNode;
+}) {
   return (
     <button
       type="button"
+      disabled={disabled}
       onClick={onClick}
-      className="ml-auto shrink-0 rounded-xs font-medium text-text-muted transition-colors hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-selected-border"
+      className="ml-auto shrink-0 rounded-xs font-medium text-text-muted transition-colors hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-selected-border disabled:cursor-default disabled:text-text-disabled"
     >
       {children}
     </button>
+  );
+}
+
+/** Runs a failed check again, where that could help. */
+export function RetryAction({ step, onClick }: { step: SetupStep; onClick?: () => void }) {
+  const { isRetrying, runRetry } = useStepRetry(step);
+  if (!step.retry) return null;
+  return (
+    <FooterAction
+      disabled={isRetrying}
+      onClick={() => {
+        onClick?.();
+        runRetry();
+      }}
+    >
+      {isRetrying ? 'Checking…' : 'Retry'}
+    </FooterAction>
   );
 }
 

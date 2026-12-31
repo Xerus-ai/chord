@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { AgentTurn } from '@shared/stream-items';
 import type { ChatEntry } from './chat-types';
 import {
+  buildReadOnlyTranscript,
   buildSessionTranscript,
   selectPendingPermission,
   selectPendingQuestion,
@@ -83,6 +84,24 @@ describe('buildSessionTranscript', () => {
       't1',
       'p2',
     ]);
+  });
+});
+
+describe('buildReadOnlyTranscript', () => {
+  const rows = [
+    message('reply', 'agent', 15),
+    systemEvent('turn-placeholder', '', 16),
+    message('ask', 'human', 10),
+  ];
+  const order = (items: ReturnType<typeof buildReadOnlyTranscript>) =>
+    items.map((i) => (i.type === 'turn' ? i.turn.id : i.entry.id));
+
+  it('shows the replies of an agent that ran in a terminal and left no turns', () => {
+    expect(order(buildReadOnlyTranscript(rows, []))).toEqual(['ask', 'reply']);
+  });
+
+  it('shows a reply once where a turn holds it', () => {
+    expect(order(buildReadOnlyTranscript(rows, [turn('t1', 's1', 15)]))).toEqual(['ask', 't1']);
   });
 });
 

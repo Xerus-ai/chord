@@ -171,6 +171,23 @@ describe('createSDKMessageTranslator', () => {
     expect(events.map((e) => e.type)).toEqual(['usage', 'turn_completed']);
   });
 
+  it('ends the turn after a result that failed', () => {
+    const events = createSDKMessageTranslator()(
+      sdk({
+        type: 'result',
+        subtype: 'error_during_execution',
+        errors: ['interrupted'],
+        session_id: 'sess',
+        uuid: 'uuid-result',
+      })
+    );
+
+    expect(events).toEqual([
+      { type: 'error', message: 'Session ended: interrupted' },
+      { type: 'turn_completed' },
+    ]);
+  });
+
   it('counts cached input in the turn’s input tokens', () => {
     // Reported by Claude Code 2.1.265 for one short turn. With prompt caching
     // on, `input_tokens` is only what the cache did not cover.

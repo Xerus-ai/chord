@@ -10,10 +10,12 @@ export class Refusal extends Error {}
 
 // PR #58's 1,817 changed lines hold 1,276 mutants: 19 shards of 67 or 68. Shards 1 and 10, run on
 // their own in a cloud container, took 4 minutes each with the first test run and without setup, and
-// shard 19 took 5. CI runs 20 at once (ci.yml max-parallel): above 2,000 lines they run in waves.
+// shard 19 took 5.
 const LINES_PER_SHARD = 100;
-// The most jobs GitHub takes in one matrix. A larger change gets longer shards, not lost ones.
-const MAX_SHARDS = 256;
+// What CI runs at once (ci.yml max-parallel): more shards would wait, then repeat setup and the first
+// test run. A change above 2,000 lines gets longer shards, not lost mutants; one so large that a shard
+// passes the job's time limit fails the check.
+const MAX_SHARDS = 20;
 
 /** The number of shards for `file:a-b` ranges, at least 1. */
 export function shardCount(ranges) {

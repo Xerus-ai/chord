@@ -35,8 +35,11 @@
 // failure or error of that context counts from any creator and stays on the head, as a posted
 // critical does: a later success does not undo a REQUEST_CHANGES. The harness's token is held by
 // the harness's sessions, so this guards against a PR and a missed review, not a session that
-// forges its own verdict; that is the App's review's job.
+// forges its own verdict; that is the App's review's job. A pull request from a cloud session, which
+// cannot post it, is reviewed against its ticket on GitHub: `ticket_review_creator` is the App that
+// posts that review's verdict under the same context (devstation-2dgv.236).
 import { existsSync, readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
 const PASSED = new Set(['success', 'neutral', 'skipped']);
@@ -83,7 +86,7 @@ export function latestStatuses(list, trusted, guarded) {
 }
 
 /** The PR's files, or null when the workflow could not list them (no file, or a line not JSON). */
-function readFiles(file) {
+export function readFiles(file) {
   if (!existsSync(file)) return null;
   try {
     const lines = readFileSync(file, 'utf8').split('\n');
@@ -166,15 +169,19 @@ function latestRuns(runs, ignored) {
   return [...byName.values()];
 }
 
+const trustedCreators = (harness) => [harness.creator, harness.ticket_review_creator];
+
 /** The harness's verdict on the head: a block (any failure or error, from anyone), an APPROVE
- *  (a success from the trusted creator), or null (none yet, or only pending). */
+ *  (a success from a trusted creator), or null (none yet, or only pending). */
 function harnessVerdict(statusList, harness) {
   const posts = statusList.filter((s) => s.context === harness.context);
   const failed = posts
     .filter((s) => s.state !== 'success' && s.state !== 'pending')
     .sort((a, b) => b.id - a.id)[0];
   if (failed) return { block: `${harness.context} is ${failed.state}: ${failed.description}` };
-  const trusted = posts.some((s) => s.state === 'success' && s.creator?.login === harness.creator);
+  const trusted = posts.some(
+    (s) => s.state === 'success' && trustedCreators(harness).includes(s.creator?.login)
+  );
   return trusted ? { approve: true } : null;
 }
 
@@ -201,7 +208,7 @@ function judge(pr, statuses, tierPosts, runs, computed, opts) {
     return { wait: `no ${opts.verifier} status on the head yet` };
   if (!harness)
     return {
-      wait: `no ${opts.harness.context} APPROVE from ${opts.harness.creator} on the head yet`,
+      wait: `no ${opts.harness.context} APPROVE from ${trustedCreators(opts.harness).join(' or ')} on the head yet`,
     };
   if (latest.length === 0) return { wait: 'no check run on the head yet' };
   if (runs.length < opts.total) return { wait: `${runs.length} of ${opts.total} checks read` };
@@ -246,13 +253,13 @@ export function decide(pr, statusList, checks, computed, opts) {
   return { action: 'none', reason: verdict.wait };
 }
 
-function readTiers(file) {
+export function readTiers(file) {
   const tiers = readJson(file);
   const listed = (k) => Array.isArray(tiers[k]) && tiers[k].every((g) => typeof g === 'string');
-  const lists = ['critical_paths', 'high_paths', 'uncounted'];
+  const lists = ['critical_paths', 'critical_labels', 'high_paths', 'uncounted'];
   if (!lists.every(listed) || !Number.isInteger(tiers.max_changed_lines))
     fail(
-      `${file} needs critical_paths, high_paths and uncounted (lists of globs) and max_changed_lines (a number)`
+      `${file} needs critical_paths, high_paths and uncounted (lists of globs), critical_labels (a list) and max_changed_lines (a number)`
     );
   const hv = tiers.harness_verdict;
   if (
@@ -260,9 +267,13 @@ function readTiers(file) {
     typeof hv.context !== 'string' ||
     !hv.context ||
     typeof hv.creator !== 'string' ||
-    !hv.creator
+    !hv.creator ||
+    typeof hv.ticket_review_creator !== 'string' ||
+    !hv.ticket_review_creator
   )
-    fail(`${file} needs harness_verdict {context, creator}: the harness verdict a merge waits for`);
+    fail(
+      `${file} needs harness_verdict {context, creator, ticket_review_creator}: the harness verdict a merge waits for`
+    );
   return tiers;
 }
 
@@ -309,4 +320,4 @@ function main() {
   process.stdout.write(`${JSON.stringify(result)}\n`);
 }
 
-main();
+if (import.meta.url === pathToFileURL(process.argv[1]).href) main();

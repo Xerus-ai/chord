@@ -11,7 +11,6 @@ import { createCopilotClassifier } from './copilot';
 import { createCursorClassifier } from './cursor';
 import { createDevinClassifier } from './devin';
 import { createDroidClassifier } from './droid';
-import { createGeminiClassifier } from './gemini';
 import { createGenericClassifier } from './generic';
 import { createGooseClassifier } from './goose';
 import { createKilocodeClassifier } from './kilocode';
@@ -37,7 +36,6 @@ const classifierFactories: Partial<Record<AgentProviderId, () => ProviderClassif
   cursor: createCursorClassifier,
   devin: createDevinClassifier,
   droid: createDroidClassifier,
-  gemini: createGeminiClassifier,
   goose: createGooseClassifier,
   kilocode: createKilocodeClassifier,
   kimi: createKimiClassifier,

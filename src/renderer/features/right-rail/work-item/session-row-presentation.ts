@@ -1,3 +1,4 @@
+import { getRetiredAgentName } from '@shared/retired-agents';
 import type { AgentSessionRow } from '@shared/work-item-rows';
 import type { StatusSignal } from '@renderer/lib/status-dot';
 
@@ -46,6 +47,10 @@ export const ENDED_SESSION_WORD = 'ended';
  * as though nothing were wrong.
  */
 export function sessionRowStatus(session: AgentSessionRow): SessionRowStatus {
+  // Nothing resumes it, so it is over whatever its lifecycle says.
+  if (getRetiredAgentName(session.agentProviderId)) {
+    return { live: false, word: ENDED_SESSION_WORD, signal: 'neutral', showAge: true };
+  }
   if (session.lastTurnStatus === TURN_ERROR) {
     return { live: false, word: 'failed', signal: 'danger', showAge: true };
   }
