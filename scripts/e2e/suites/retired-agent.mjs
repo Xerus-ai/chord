@@ -115,7 +115,7 @@ const railRow = (page, saying) =>
 
 async function checkOldSessions(page, item) {
   await page.getByText(item.name, { exact: true }).first().click();
-  await railRow(page, { hasText: PROMPT }).click();
+  await railRow(page, { hasText: '2 msgs' }).click();
   const notice = page.getByText(/^Gemini is no longer supported in Chord/);
   await notice.waitFor({ timeout: 30_000 });
   // Inside the chat: the rail shows the question too, as the work item's brief.
@@ -138,7 +138,7 @@ async function checkOldSessions(page, item) {
     await notice.innerText()
   );
 
-  await railRow(page, { hasNotText: PROMPT }).click();
+  await railRow(page, { hasNotText: 'msgs' }).click();
   const card = page.getByRole('heading', { name: 'Gemini is no longer supported' });
   await card.waitFor({ timeout: 30_000 });
   await page.waitForTimeout(500);

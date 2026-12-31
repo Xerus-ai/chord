@@ -59,8 +59,8 @@ export function RetiredAgentNotice({
     <p className="shrink-0 border-t border-border-subtle bg-surface px-5 py-4 text-body tracking-body text-text-muted">
       {viewer === 'owner'
         ? describeRetiredAgent(agentName).message
-        : `${agentName} is no longer supported in Chord, so this chat takes no more messages.`}{' '}
-      You can still read it.
+        : `${agentName} is no longer supported in Chord, so nobody can write here.`}{' '}
+      You can still read this chat.
     </p>
   );
 }
