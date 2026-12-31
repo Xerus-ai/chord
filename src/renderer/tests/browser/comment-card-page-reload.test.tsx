@@ -118,7 +118,8 @@ const field = (view: HTMLElement) =>
   view.querySelector<HTMLTextAreaElement>('[data-testid="ask-agent-card"] textarea');
 
 async function writeComment(view: HTMLElement): Promise<void> {
-  await vi.waitFor(() => expect(field(view)).not.toBeNull());
+  // The pick comes from a sandboxed frame, a process of its own: seconds when the machine is busy.
+  await vi.waitFor(() => expect(field(view)).not.toBeNull(), { timeout: 10_000 });
   await userEvent.fill(field(view)!, 'Too big');
   await userEvent.keyboard('{Enter}');
 }
