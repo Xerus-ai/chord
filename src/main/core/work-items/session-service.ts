@@ -9,6 +9,7 @@ import { clearSessionEpoch, resetSessionEpoch } from '@main/core/chat-messages/s
 import { permissionPublicationService } from '@main/core/commands/permission-publication-service';
 import { planPublicationService } from '@main/core/commands/plan-publication-service';
 import { ptySessionRegistry } from '@main/core/pty/pty-session-registry';
+import { LaneClosedError } from '@main/core/worktrees/lane-removal';
 import { db } from '@main/db/client';
 import { agentSessions, workItems } from '@main/db/schema-work-items';
 import { events } from '@main/lib/events';
@@ -30,7 +31,9 @@ import {
 import { launchShellProcess } from './launch-shell-session';
 import { markSessionLaunched } from './mark-session-launched';
 import { reconcileSessionsOnStartup } from './reconcile-sessions-on-startup';
+import { refuseInClosedLane, suspendRefusedSession } from './refuse-closed-lane';
 import { notifySessionExited } from './session-exit-waiters';
+import { trackSessionLaunch } from './session-launches';
 import { resolveSessionLaneEnv } from './session-task-env';
 import { teardownSession } from './session-teardown';
 
@@ -136,6 +139,7 @@ export async function startSession(
   workItemId: string,
   opts: StartSessionOptions
 ): Promise<string> {
+  refuseInClosedLane(sessionId);
   const transport = resolveTransport(opts.providerId, opts.kind);
   // The event epoch orders the work item's chat turn stream; a terminal
   // starting must not reset it mid-stream — nor may a second chat session
@@ -177,7 +181,10 @@ export async function startSession(
   };
 
   try {
-    const session = await launchSessionTransport(transport, sessionId, workItemId, opts, callbacks);
+    const session = await trackSessionLaunch(
+      sessionId,
+      launchSessionTransport(transport, sessionId, workItemId, opts, callbacks)
+    );
     registerActiveSession(session);
 
     if (!supervisor.acceptSpawn(sessionId, spawnToken)) {
@@ -203,6 +210,8 @@ export async function startSession(
     }
   } catch (error) {
     supervisor.failSpawn(sessionId, spawnToken);
+    // The lane can also close while the user is asked about its scripts.
+    if (error instanceof LaneClosedError) suspendRefusedSession(sessionId);
     throw error;
   }
 
@@ -219,6 +228,7 @@ export function startShellSession(
   workItemId: string,
   opts: { cwd: string; shell: TerminalShell; taskEnvVars: Record<string, string> }
 ): void {
+  refuseInClosedLane(sessionId);
   const spawnToken = supervisor.beginStart(sessionId, { mode: 'fresh', transport: 'shell' });
   if (!spawnToken) {
     log.info('session-service: concurrent start blocked', { sessionId });

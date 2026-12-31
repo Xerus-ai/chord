@@ -53,7 +53,7 @@ describe('provisionLaneCheckout after an interrupted create', () => {
   let poolDir: string;
 
   beforeEach(async () => {
-    root = fs.mkdtempSync(path.join(os.tmpdir(), 'lane-interrupted-'));
+    root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'lane-interrupted-')));
     remoteDir = path.join(root, 'remote.git');
     repoDir = path.join(root, 'repo');
     poolDir = path.join(root, 'pool');

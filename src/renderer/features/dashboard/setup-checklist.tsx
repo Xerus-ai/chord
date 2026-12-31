@@ -1,134 +1,93 @@
-import { AlertTriangle, Check } from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
+import {
+  listOpenSteps,
+  type SetupStep,
+  type SetupStepId,
+} from '@renderer/features/setup/setup-steps';
+import { useStepRetry } from '@renderer/features/setup/use-step-retry';
+import { FOCUS_RING } from '@renderer/lib/ui/focus-ring';
 import { cn } from '@renderer/utils/utils';
 
+const ACTION_LABELS: Record<SetupStepId, string> = {
+  workspace: 'Name it',
+  agent: 'Set up',
+  github: 'Connect',
+  repository: 'Add',
+  invite: 'Invite',
+  session: 'Create',
+};
+
 /**
- * 'unknown' is not 'pending': it means the check itself failed, so the
- * checklist must not claim the step is undone.
+ * What onboarding left open, under the names it used there, each with the way
+ * to finish it. A finished step leaves the list, and the list leaves with the
+ * last one.
  */
-export type ChecklistState = 'done' | 'pending' | 'unknown';
-
-export interface ChecklistEntry {
-  state: ChecklistState;
-  /** Shown when state is 'unknown' — why the step could not be verified. */
-  unknownNote?: string;
-  onRetry?: () => void;
-}
-
-export interface SetupState {
-  signedIn: ChecklistEntry;
-  githubConnected: ChecklistEntry;
-  hasTeam: ChecklistEntry;
-  hasWorkItems: ChecklistEntry;
-}
-
-export function isSetupComplete(setup: SetupState): boolean {
-  return Object.values(setup).every((entry) => entry.state === 'done');
-}
-
 export function SetupChecklist({
-  setup,
+  steps,
   onAction,
 }: {
-  setup: SetupState;
-  onAction?: (key: string) => void;
+  steps: SetupStep[];
+  onAction: (id: SetupStepId) => void;
 }) {
-  const entries = Object.values(setup);
-  const doneCount = entries.filter((entry) => entry.state === 'done').length;
+  const open = listOpenSteps(steps);
+  if (open.length === 0) return null;
 
   return (
-    <section className="mb-7">
+    <section className="animate-fade-up mb-7" style={{ animationDelay: '240ms' }}>
       <div className="mb-1.5 flex h-6 items-center gap-1.5">
-        <span className="section-header">Get set up</span>
-        <span className="section-header tabular-nums font-medium">
-          {doneCount}/{entries.length}
-        </span>
+        <h2 id="setup-checklist" className="section-header">
+          Get set up
+        </h2>
+        <span className="section-header tabular-nums font-medium">{open.length}</span>
       </div>
-      <ChecklistItem entry={setup.signedIn} label="Sign in to your account" />
-      <ChecklistItem
-        entry={setup.githubConnected}
-        label="Connect GitHub for PR tracking"
-        action="Connect"
-        onAction={() => onAction?.('connect-github')}
-      />
-      <ChecklistItem
-        entry={setup.hasTeam}
-        label="Invite a teammate to collaborate"
-        action="Invite"
-        onAction={() => onAction?.('invite')}
-      />
-      <ChecklistItem
-        entry={setup.hasWorkItems}
-        label="Start your first work session"
-        action="Create"
-        onAction={() => onAction?.('create')}
-      />
+      <ul aria-labelledby="setup-checklist">
+        {open.map((step) => (
+          <ChecklistItem key={step.id} step={step} onAction={() => onAction(step.id)} />
+        ))}
+      </ul>
     </section>
   );
 }
 
-function ChecklistItem({
-  entry,
-  label,
-  action,
-  onAction,
-}: {
-  entry: ChecklistEntry;
-  label: string;
-  action?: string;
-  onAction?: () => void;
-}) {
-  const { state, unknownNote, onRetry } = entry;
-  const done = state === 'done';
-  const unknown = state === 'unknown';
+function ChecklistItem({ step, onAction }: { step: SetupStep; onAction: () => void }) {
+  const unknown = step.state === 'unknown';
+  const { isRetrying, runRetry } = useStepRetry(step);
+  const titleId = `setup-step-${step.id}`;
 
   return (
-    <div className="flex min-h-9 items-center gap-3 rounded-lg px-3 py-1.5 transition-colors hover:bg-surface-hover">
+    <li className="flex min-h-9 items-center gap-3 rounded-lg px-3 py-1.5 transition-colors hover:bg-surface-hover">
       {unknown ? (
         <AlertTriangle className="size-4 shrink-0 text-status-err" />
       ) : (
-        <div
-          className={cn(
-            'flex size-4 shrink-0 items-center justify-center rounded-full border-[1.5px] transition-[background-color,border-color] duration-200',
-            done ? 'border-action-bg bg-action-bg' : 'border-border-strong'
-          )}
-        >
-          {done && <Check className="size-2.5 text-action-fg" strokeWidth={3} />}
-        </div>
+        <span className="size-4 shrink-0 rounded-full border-[1.5px] border-border-strong" />
       )}
-      <div className="flex-1">
-        <span
-          className={cn(
-            'text-body tracking-body',
-            done ? 'text-text-passive line-through decoration-border-strong' : 'text-text-muted'
-          )}
-        >
-          {label}
+      <div className="min-w-0 flex-1">
+        <span id={titleId} data-step-title className="text-body tracking-body text-text-muted">
+          {step.title}
         </span>
-        {unknown && unknownNote && (
-          <p className="mt-0.5 break-words text-tiny tracking-tiny text-status-err">
-            {unknownNote}
+        {step.note && (
+          <p
+            className={cn(
+              'mt-0.5 break-words text-tiny tracking-tiny',
+              unknown ? 'text-status-err' : 'text-text-passive'
+            )}
+          >
+            {step.note}
           </p>
         )}
       </div>
-      {unknown && onRetry ? (
-        <button
-          onClick={onRetry}
-          className="h-6 rounded-md border border-border px-2.5 text-tiny tracking-tiny font-medium text-text-muted transition-colors hover:bg-surface-hover hover:text-text"
-        >
-          Retry
-        </button>
-      ) : (
-        action &&
-        !done &&
-        !unknown && (
-          <button
-            onClick={onAction}
-            className="h-6 rounded-md border border-border px-2.5 text-tiny tracking-tiny font-medium text-text-muted transition-colors hover:bg-surface-hover hover:text-text"
-          >
-            {action}
-          </button>
-        )
-      )}
-    </div>
+      <button
+        type="button"
+        aria-describedby={titleId}
+        disabled={isRetrying}
+        onClick={unknown ? runRetry : onAction}
+        className={cn(
+          'h-6 shrink-0 whitespace-nowrap rounded-md border border-border px-2.5 text-tiny tracking-tiny font-medium text-text-muted transition-colors hover:bg-surface-hover hover:text-text disabled:cursor-default disabled:text-text-disabled',
+          FOCUS_RING
+        )}
+      >
+        {isRetrying ? 'Checking…' : unknown ? 'Retry' : ACTION_LABELS[step.id]}
+      </button>
+    </li>
   );
 }

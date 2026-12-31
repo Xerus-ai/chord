@@ -9,6 +9,7 @@ import {
 function input(overrides: Partial<NeedsYouInput>): NeedsYouInput {
   return {
     pendingPermissionCount: 0,
+    pendingQuestionCount: 0,
     pendingPlanCount: 0,
     mentionCount: 0,
     ...overrides,
@@ -27,6 +28,12 @@ describe('buildNeedsYouReasons', () => {
         { kind: 'pending_plan', count: 1 },
       ]
     );
+  });
+
+  it('names an open question as a question, not a permission request', () => {
+    expect(buildNeedsYouReasons(input({ pendingQuestionCount: 1 }))).toEqual([
+      { kind: 'pending_question', count: 1 },
+    ]);
   });
 
   it('adds unseen mentions with their count', () => {

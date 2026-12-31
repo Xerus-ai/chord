@@ -1,6 +1,6 @@
 import { formatClaudeDefinitions } from '@shared/claude-definitions-text';
+import type { BundleContent } from '@shared/executable-bundle';
 import { DEFAULT_RUN_SCRIPT_ID, formatRunScriptTitle, pairRunScripts } from '@shared/run-scripts';
-import type { BundleContent } from '@main/core/workspaces/executable-bundle';
 
 /**
  * The rows of Repo › Trust: each thing a repository can run, what a new lane

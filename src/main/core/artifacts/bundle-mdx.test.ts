@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -83,6 +83,49 @@ describe('bundleMdx', () => {
     await expect(
       bundleMdx({ filePath: join(repo, 'docs', 'leaky.mdx'), allowedRoots: [repo] })
     ).rejects.toThrow(/outside the work item repository/);
+  });
+
+  // A repository opened through a link, or by its Windows short name (`RUNNER~1`).
+  it('bundles a repository registered under another spelling of its folder', async () => {
+    const linked = join(root, 'linked');
+    symlinkSync(repo, linked, 'junction');
+    const { code } = await bundleMdx({
+      filePath: join(linked, 'docs', 'page.mdx'),
+      allowedRoots: [linked],
+    });
+    expect(code).toMatch(/fileName:\s*"docs\/page\.mdx"/);
+    expect(code).toMatch(/fileName:\s*"ui\/badge\.tsx"/);
+    // Only one of the two through the link: the stamp still names the file in the repository.
+    const mixed = await bundleMdx({
+      filePath: join(repo, 'docs', 'page.mdx'),
+      allowedRoots: [linked],
+    });
+    expect(mixed.code).toMatch(/fileName:\s*"docs\/page\.mdx"/);
+    await expect(
+      bundleMdx({ filePath: join(linked, 'docs', 'leaky.mdx'), allowedRoots: [linked] })
+    ).rejects.toThrow(/outside the work item repository/);
+  });
+
+  it('resolves the imports of a page in a linked folder from where the page is spelled', async () => {
+    mkdirSync(join(repo, 'packages', 'guide'), { recursive: true });
+    symlinkSync(join(repo, 'packages', 'guide'), join(repo, 'guide'), 'junction');
+    const { code } = await bundleMdx({
+      filePath: join(repo, 'guide', 'page.mdx'),
+      allowedRoots: [repo],
+      source: 'import { Badge } from "../ui/badge";\n\n<Badge n={2} />\n',
+    });
+    expect(code).toMatch(/fileName:\s*"ui\/badge\.tsx"/);
+  });
+
+  it('stamps a page in a folder the repository links elsewhere by its name in the repository', async () => {
+    mkdirSync(join(root, 'shared-docs'));
+    symlinkSync(join(root, 'shared-docs'), join(repo, 'shared'), 'junction');
+    const { code } = await bundleMdx({
+      filePath: join(repo, 'shared', 'note.mdx'),
+      allowedRoots: [repo],
+      source: '## Note\n',
+    });
+    expect(code).toMatch(/fileName:\s*"shared\/note\.mdx"/);
   });
 
   it('stamps a stored source against the file’s own path', async () => {

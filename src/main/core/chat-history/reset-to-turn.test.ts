@@ -15,7 +15,7 @@ vi.mock('@main/db/client', async () => {
 });
 
 // The SDK reads CLAUDE_CONFIG_DIR once, at first use.
-const claudeConfigDir = realpathSync(mkdtempSync(join(tmpdir(), 'chord-reset-claude-')));
+const claudeConfigDir = realpathSync.native(mkdtempSync(join(tmpdir(), 'chord-reset-claude-')));
 const previousConfigDir = process.env.CLAUDE_CONFIG_DIR;
 process.env.CLAUDE_CONFIG_DIR = claudeConfigDir;
 
@@ -166,7 +166,7 @@ describe('resetToTurn (real DB, git, checkpoints and Agent SDK fork)', () => {
   // Review round 1 (devstation-4x42.242): a companion lane's chat runs at the companion root, so
   // its conversation is kept there; Reset cuts that one, and puts back the lane's own files.
   it("cuts a companion lane's conversation where its chats run, the companion root", async () => {
-    const companion = realpathSync(mkdtempSync(join(tmpdir(), 'chord-reset-companion-')));
+    const companion = realpathSync.native(mkdtempSync(join(tmpdir(), 'chord-reset-companion-')));
     try {
       db.update(workItemWorktrees)
         .set({ companionPath: companion, companionRepoPath: companion })

@@ -31,6 +31,11 @@ const nodeTestEnv = {
   CHORD_CLOUD_API_URL: 'http://127.0.0.1:9',
 };
 
+// The projects that run main-process code get a temporary home folder, so no test reaches the
+// developer's own agent configs (devstation-tv8n.242). `node-codex` keeps the real one: its suites
+// use the installed codex's login.
+const isolatedHome = [resolve(__dirname, 'scripts/vitest/isolated-home.setup.ts')];
+
 // Suites that start the installed `codex app-server`. A server still going
 // down holds its CODEX_HOME state, and one started meanwhile exits with code 1.
 // The client waits for servers it closed itself (`codex-shutdown-registry.ts`), but
@@ -102,6 +107,7 @@ export default defineConfig({
         test: {
           name: 'node',
           environment: 'node',
+          globalSetup: isolatedHome,
           // The e2e harness's own logic, where it touches the user's files, and the release
           // scripts' publish order (devstation-lj03).
           include: [
@@ -158,6 +164,7 @@ export default defineConfig({
         test: {
           name: 'node-lane-runs',
           environment: 'node',
+          globalSetup: isolatedHome,
           include: laneRunSuites,
           exclude: ['**/_*/**'],
           fileParallelism: false,
@@ -173,6 +180,7 @@ export default defineConfig({
         test: {
           name: 'node-solo',
           environment: 'node',
+          globalSetup: isolatedHome,
           include: soloSuites,
           exclude: ['**/_*/**'],
           // Its own group, after the others: vitest runs a group's projects

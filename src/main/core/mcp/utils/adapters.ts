@@ -33,6 +33,10 @@ function deepClone<T>(obj: T): T {
   return JSON.parse(JSON.stringify(obj));
 }
 
+function objectOrEmpty(value: unknown): object {
+  return typeof value === 'object' && value !== null ? value : {};
+}
+
 function transformHttpServers(
   servers: ServerMap,
   fn: (s: RawServerEntry) => RawServerEntry
@@ -54,7 +58,7 @@ function fwdPassthrough(servers: ServerMap): ServerMap {
   return deepClone(servers);
 }
 
-function fwdGemini(servers: ServerMap): ServerMap {
+function fwdQwen(servers: ServerMap): ServerMap {
   return transformHttpServers(servers, (s) => {
     const url = s.url ?? '';
     const headers: Record<string, string> = {
@@ -107,7 +111,8 @@ function fwdOpencode(servers: ServerMap): ServerMap {
       if (typeof v.command === 'string' && v.command) cmdVec.push(v.command);
       if (Array.isArray(v.args)) cmdVec.push(...(v.args as string[]));
       const entry: RawServerEntry = { type: 'local', command: cmdVec, enabled: true };
-      if (v.env && typeof v.env === 'object') entry.env = v.env;
+      // OpenCode names a local server's variables `environment`, not `env`.
+      if (v.env && typeof v.env === 'object') entry.environment = v.env;
       result[k] = entry;
     } else {
       result[k] = deepClone(v);
@@ -134,7 +139,7 @@ function revPassthrough(servers: ServerMap): ServerMap {
   return deepClone(servers);
 }
 
-function revGemini(servers: ServerMap): ServerMap {
+function revQwen(servers: ServerMap): ServerMap {
   const result: ServerMap = {};
   for (const [k, v] of Object.entries(servers)) {
     if (typeof v === 'object' && v !== null && 'httpUrl' in v) {
@@ -183,6 +188,9 @@ function revOpencode(servers: ServerMap): ServerMap {
       const entry: RawServerEntry = {};
       if (command) entry.command = command;
       if (args.length) entry.args = args;
+      // Earlier Chord versions wrote `env`; its values are kept, and `environment` wins.
+      const env = { ...objectOrEmpty(v.env), ...objectOrEmpty(v.environment) };
+      if (Object.keys(env).length) entry.env = env;
       result[k] = entry;
     } else {
       result[k] = deepClone(v);
@@ -211,7 +219,7 @@ function revCopilot(servers: ServerMap): ServerMap {
 
 const FORWARD: Record<AdapterType, (s: ServerMap) => ServerMap> = {
   passthrough: fwdPassthrough,
-  gemini: fwdGemini,
+  qwen: fwdQwen,
   cursor: fwdCursor,
   codex: fwdCodex,
   opencode: fwdOpencode,
@@ -220,7 +228,7 @@ const FORWARD: Record<AdapterType, (s: ServerMap) => ServerMap> = {
 
 const REVERSE: Record<AdapterType, (s: ServerMap) => ServerMap> = {
   passthrough: revPassthrough,
-  gemini: revGemini,
+  qwen: revQwen,
   cursor: revCursor,
   codex: revCodex,
   opencode: revOpencode,

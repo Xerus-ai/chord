@@ -1,5 +1,6 @@
 import type { CatalogSelection } from '@shared/agent-control-catalog';
 import type { ChatSessionHandle } from '@main/core/agent-sessions/chat-handle';
+import { undeliveredMessagesNotice } from '@main/core/agent-sessions/undelivered-messages';
 import type { AgentEventBridge } from '@main/core/chat-messages/agent-event-bridge';
 import { log } from '@main/lib/logger';
 import type { AcpLiveControls } from './acp-live-controls';
@@ -85,12 +86,9 @@ export class AcpChatSession implements ChatSessionHandle {
       this.bridge.handleError(this.workItemId, new Error('The agent stopped during its turn'));
     }
     if (this.waiting.length > 0) {
-      // A count, not the text: what is queued carries the agent's own context too.
       this.bridge.handleError(
         this.workItemId,
-        new Error(
-          `Messages sent during this turn that the agent never got: ${this.waiting.length}. Send them again.`
-        )
+        new Error(undeliveredMessagesNotice(this.waiting.length))
       );
     }
     this.bridge.handleExit(this.workItemId, code);

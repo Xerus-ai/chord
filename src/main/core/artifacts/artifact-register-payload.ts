@@ -1,7 +1,7 @@
 import { renderClassForArtifactType } from '@shared/artifact-render-class';
+import type { ArtifactStatus } from '@shared/artifacts';
 import type { ArtifactType } from '@shared/stream-items';
 import type { ArtifactRow } from '@main/db/schema-artifacts';
-import type { ArtifactStatus } from './artifact-utils';
 import type { CloudArtifactCreatePayload } from './cloud-artifacts-client';
 
 const STATUSES: ReadonlySet<string> = new Set<ArtifactStatus>([

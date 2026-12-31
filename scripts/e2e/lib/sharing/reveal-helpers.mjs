@@ -10,37 +10,35 @@ import { waitFor } from './sharing-accounts.mjs';
 import { expectStatus } from './sharing-fixtures.mjs';
 
 /**
- * A work item created in the owner's app on a throw-away repo, synced to the
- * cloud and shared with the teammate (Can edit), with two chats the suite
- * owns: ending one never touches a chat of the seed's. Shared before the chats
- * start, since the owner's app publishes chats only for a shared item (it
- * learns of the share on its shared-set refresh, every 60 s). Removed (app
- * and cloud) by cleanup.
+ * A work item created in the owner's app on a throw-away repo holding `files`,
+ * checked out, synced to the cloud and shared with the teammate (Can edit).
+ * Removed (app and cloud) by cleanup.
  */
-export async function createRevealWorkItem({ author, mate, stamp, cleanup }) {
-  const repo = createScratchRepo('reveal', { 'README.md': `# Reveal ${stamp}\n` });
-  cleanup.add('remove the reveal repo', () => removeScratchRepo(repo));
-  const name = `Step 5 reveal ${stamp}`;
+export async function createSharedScratchItem({ author, mate, cleanup, label, name, files }) {
+  const repo = createScratchRepo(label, files);
+  cleanup.add(`remove the ${label} repo`, () => removeScratchRepo(repo));
   const { item } = await author.call('workItems.create', { name, repoPath: repo });
   const workItemId = item.id;
-  cleanup.add('delete the reveal work item in the cloud', () =>
+  cleanup.add(`delete the ${label} work item in the cloud`, () =>
     author.api('DELETE', `/work-items/${workItemId}`)
   );
-  cleanup.add('remove the reveal work item from the app', () =>
+  cleanup.add(`remove the ${label} work item from the app`, () =>
     author.call('workItems.remove', workItemId)
   );
+  let ready = null;
   await waitFor(
     async () => {
       const { items } = await author.call('workItems.getAll');
-      return items.find((w) => w.id === workItemId)?.provisionStatus === 'ready';
+      ready = items.find((w) => w.id === workItemId) ?? null;
+      return ready?.provisionStatus === 'ready';
     },
     60_000,
-    'the reveal work item provisioned'
+    `the ${label} work item provisioned`
   );
   await waitFor(
     async () => (await author.api('GET', `/work-items/${workItemId}`)).status === 200,
     60_000,
-    'the reveal work item synced to the cloud'
+    `the ${label} work item synced to the cloud`
   );
   expectStatus(
     await author.api('POST', `/work-items/${workItemId}/members`, {
@@ -50,6 +48,25 @@ export async function createRevealWorkItem({ author, mate, stamp, cleanup }) {
     [200, 201],
     'share the item, Can edit'
   );
+  return ready;
+}
+
+/**
+ * A shared scratch item with two chats the suite owns: ending one never
+ * touches a chat of the seed's. Shared before the chats start, since the
+ * owner's app publishes chats only for a shared item (it learns of the share
+ * on its shared-set refresh, every 60 s).
+ */
+export async function createRevealWorkItem({ author, mate, stamp, cleanup }) {
+  const name = `Step 5 reveal ${stamp}`;
+  const { id: workItemId } = await createSharedScratchItem({
+    author,
+    mate,
+    cleanup,
+    label: 'reveal',
+    name,
+    files: { 'README.md': `# Reveal ${stamp}\n` },
+  });
 
   const chats = {};
   for (const label of ['A', 'B']) {

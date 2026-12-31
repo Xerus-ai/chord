@@ -1,0 +1,40 @@
+{
+  "version": "1.0.0-canary.2",
+  "date": "2026-12-30",
+  "title": "Steadier chats, safer files",
+  "summary": "This canary makes everyday work more dependable: permission requests wait for your answer, Stop really stops an agent, and discarding or copying files touches only the files you meant. The sidebar and the Changes tab can now be used from the keyboard.",
+  "highlights": [
+    {
+      "title": "Agent chats that tell you what happened",
+      "body": "Stop now stops agents such as OpenCode, Goose and GitHub Copilot in the middle of a turn. When an agent fails, the chat shows the error, and it tells you when a message you sent never reached the agent."
+    },
+    {
+      "title": "Permission requests wait for you",
+      "body": "A permission request stays open until someone picks one of the options the agent offered, and the answer goes only to the request it was given for. When a teammate answers for you, it allows that request once and never sets a standing rule on your computer."
+    },
+    {
+      "title": "Claude Code chats follow Claude Code’s own instructions",
+      "body": "Claude chats in Chord now start with the same instructions as Claude Code in a terminal. The input token count of a turn now includes what came from the cache."
+    },
+    {
+      "title": "Use the sidebar and changes from the keyboard",
+      "body": "Open work items, collapse groups and reach their menus with Tab, Enter, Space and Shift+F10. Stage, unstage or discard a single file, and pick the agent for a new work item, without the mouse. Screen readers now say which setting each switch belongs to."
+    }
+  ],
+  "improvements": [
+    "Uninstalling a skill asks first and names the folder it deletes.",
+    "Saving an MCP server changes only that server’s entry in an agent’s config file. Your comments and formatting stay, and a file Chord cannot read is left as it is.",
+    "Links in chats and documents open in your default browser with a left or a middle click."
+  ],
+  "fixes": [
+    "Discarding a change removes only the file you chose, and on an SSH host no longer follows a linked folder out of the project.",
+    "Archiving a lane no longer removes a repository’s own folder.",
+    "Lanes created at the same time each get a folder of their own.",
+    "Files copied into a new lane stay inside it, and files with accented or other non-English names are copied too.",
+    "Creating or installing a skill no longer replaces a folder you made yourself, and a skill that cannot be downloaded reports the error instead of installing incomplete.",
+    "On Windows, Open in works for folders with spaces or symbols in their names.",
+    "On Windows, a Git command that Chord stops no longer keeps running in the background.",
+    "On Windows, Claude conversations can be resumed, imported and forked when the folder’s path uses a short name.",
+    "Files in a workspace inside a Claude worktree can be published as artifacts."
+  ]
+}

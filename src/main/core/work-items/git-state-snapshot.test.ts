@@ -134,4 +134,105 @@ describe('buildGitStateSnapshot over readGitStateInputs', () => {
       ['tracked.txt', 'deleted'],
     ]);
   });
+
+  // devstation-tv8n.261: the capture read a link's target and uploaded it, so
+  // a link to a file anywhere on the owner's disk published that file to every
+  // teammate. Git's own version of a link is the path it points to.
+  describe('links', () => {
+    const SECRET = 'token=outside-the-repo\n';
+    let outside: string;
+    let secretFile: string;
+
+    beforeEach(() => {
+      outside = fs.mkdtempSync(path.join(os.tmpdir(), 'chord-gitstate-outside-'));
+      secretFile = path.join(outside, 'secret.txt');
+      fs.writeFileSync(secretFile, SECRET);
+    });
+
+    afterEach(() => {
+      removeDirSync(outside);
+    });
+
+    function link(target: string, file: string): void {
+      fs.symlinkSync(target, path.join(repo, file));
+    }
+
+    it('uploads where an untracked link points, never what is there', async () => {
+      link(secretFile, 'notes.txt');
+
+      const { body } = await capture();
+
+      expect(JSON.stringify(body)).not.toContain('token=');
+      expect(body.files).toEqual([
+        expect.objectContaining({ path: 'notes.txt', status: 'added', additions: 1, deletions: 0 }),
+      ]);
+      expect(body.contents).toEqual([{ path: 'notes.txt', original: '', modified: secretFile }]);
+    });
+
+    it('counts an untracked link as its one line, not as the lines of its target', async () => {
+      fs.writeFileSync(secretFile, 'one\ntwo\nthree\n');
+      link(secretFile, 'notes.txt');
+
+      const { body } = await capture();
+
+      expect(body.files).toEqual([
+        expect.objectContaining({ path: 'notes.txt', additions: 1, content_omitted: false }),
+      ]);
+    });
+
+    it('uploads where a tracked file or link now points', async () => {
+      link('gone.txt', 'pointer');
+      git(repo, 'add', 'pointer');
+      git(repo, 'commit', '-q', '-m', 'pointer');
+      fs.rmSync(path.join(repo, 'pointer'));
+      link(secretFile, 'pointer');
+      fs.rmSync(path.join(repo, 'tracked.txt'));
+      link(secretFile, 'tracked.txt');
+
+      const { body } = await capture();
+
+      expect(JSON.stringify(body)).not.toContain('token=');
+      expect(body.contents).toHaveLength(2);
+      expect(body.contents).toContainEqual({
+        path: 'pointer',
+        original: 'gone.txt',
+        modified: secretFile,
+      });
+      expect(body.contents).toContainEqual({
+        path: 'tracked.txt',
+        original: 'one\n',
+        modified: secretFile,
+      });
+    });
+
+    it('captures the other files next to a link to a folder and a link with no target', async () => {
+      link(outside, 'folder');
+      link('nowhere', 'dangling');
+      write(repo, 'notes.md', 'hello\n');
+
+      const { body } = await capture();
+
+      expect(Object.fromEntries(body.contents.map((c) => [c.path, c.modified]))).toEqual({
+        folder: outside,
+        dangling: 'nowhere',
+        'notes.md': 'hello\n',
+      });
+    });
+
+    it('omits the contents of a file git names behind a linked folder', async () => {
+      write(repo, 'docs/secret.txt', 'staged\n');
+      git(repo, 'add', 'docs');
+      fs.rmSync(path.join(repo, 'docs'), { recursive: true });
+      link(outside, 'docs');
+
+      const { body } = await capture();
+
+      expect(JSON.stringify(body)).not.toContain('token=');
+      expect(body.files.find((f) => f.path === 'docs/secret.txt')).toMatchObject({
+        additions: 0,
+        content_omitted: true,
+      });
+      expect(body.contents).toEqual([{ path: 'docs', original: '', modified: outside }]);
+    });
+  });
 });
