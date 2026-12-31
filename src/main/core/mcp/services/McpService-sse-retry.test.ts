@@ -120,6 +120,30 @@ describe('McpService.saveServer after a save that failed', () => {
     expect(await readDocs('copilot')).toEqual({ type: 'sse', url: SSE_URL, tools: ['*'] });
   });
 
+  it('keeps it when the URL is set back after the save of a new one failed', async () => {
+    const codexToml = path.join(home, '.codex', 'config.toml');
+    await fs.mkdir(path.dirname(codexToml));
+    await fs.writeFile(codexToml, `[mcp_servers.docs]\nurl = "${SSE_URL}"\n`);
+    await writeDocs('claude', { type: 'sse', url: SSE_URL });
+    const save = service.saveServer(docsAt(HTTP_URL, ['claude', 'codex']));
+    await expect(save).rejects.toThrow(/codex: .* yourself/);
+
+    await service.saveServer(docsAt(SSE_URL, ['claude', 'codex']));
+
+    expect(await readDocs('claude')).toEqual({ type: 'sse', url: SSE_URL });
+  });
+
+  it('goes by what Chord wrote itself when that config breaks before it is read again', async () => {
+    await writeDocs('claude', { type: 'sse', url: SSE_URL });
+    await writeDocs('cursor', { url: SSE_URL });
+    await service.saveServer(docsAt(HTTP_URL, ['claude', 'cursor']));
+    await write('claude', BROKEN);
+
+    const save = service.saveServer(docsAt(HTTP_URL, ['claude', 'cursor', 'copilot']));
+
+    await expect(save).rejects.toThrow(/copilot: .*config of claude/);
+  });
+
   it('still knows it when another config breaks before the retry', async () => {
     await writeDocs('claude', { type: 'sse', url: SSE_URL });
     await write('copilot', BROKEN);

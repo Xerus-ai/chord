@@ -30,7 +30,7 @@ export class McpService {
 
   private _writeLock = Promise.resolve();
 
-  /** Per agent, the servers its file held when it could last be read. */
+  /** Per agent, the servers its file held when Chord last read or wrote it. */
   private readonly lastRead = new Map<string, ServerMap>();
 
   /** By server name, the last save when it failed for an agent it was meant for. */
@@ -194,7 +194,9 @@ export class McpService {
       const meta = getAgentMcpMeta(agentId, this.homeDir);
       if (!meta) continue;
       try {
-        await updateServers(meta, (servers) => change(meta, servers));
+        let next: ServerMap | null = null;
+        await updateServers(meta, (servers) => (next = change(meta, servers)));
+        if (next) this.lastRead.set(agentId, next);
       } catch (err: unknown) {
         log.error(`Failed to update MCP config for ${agentId}:`, err);
         const error = err instanceof Error ? err : new Error(String(err));
