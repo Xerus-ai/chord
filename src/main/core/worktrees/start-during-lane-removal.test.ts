@@ -117,8 +117,8 @@ async function inRemovalWindow<T, R>(
     return { seen, removed: await removing };
   } finally {
     release();
-    await held;
-    await removing.catch(() => {});
+    // Both over before the next test; the failure to report is the one thrown above.
+    await Promise.allSettled([held, removing]);
   }
 }
 
