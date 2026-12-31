@@ -564,7 +564,8 @@ describe('both reviewers gate the merge (devstation-2dgv.131)', () => {
   it('waits for the harness verdict: the App APPROVE alone enables nothing', () => {
     const wait = {
       action: 'none',
-      reason: 'no harness-verdict APPROVE from xerus-chord-bot on the head yet',
+      reason:
+        'no harness-verdict APPROVE from xerus-chord-bot or chord-verifier[bot] on the head yet',
     };
     expect(decideRaw(pr(), [tierPr53, approve], green)).toEqual(wait);
     const pending = status('harness-verdict', 'pending', 'reviewing', TOKEN_USER);
@@ -580,9 +581,28 @@ describe('both reviewers gate the merge (devstation-2dgv.131)', () => {
       id: 41898282,
     };
     const forged = status('harness-verdict', 'success', 'APPROVE, round 1', actions);
-    const app = status('harness-verdict', 'success', 'APPROVE, round 1', APP_USER);
-    expect(decideRaw(pr(), [tierLow, approve, forged, app], green).reason).toBe(
-      'no harness-verdict APPROVE from xerus-chord-bot on the head yet'
+    // The user a cloud session acts as on GitHub: the session writes its own verdict (2dgv.236).
+    const cloud: Creator = { ...TOKEN_USER, login: 'raghavpatnecha', id: 900000002 };
+    const own = status('harness-verdict', 'success', 'APPROVE, round 1', cloud);
+    expect(decideRaw(pr(), [tierLow, approve, forged, own], green).reason).toBe(
+      'no harness-verdict APPROVE from xerus-chord-bot or chord-verifier[bot] on the head yet'
+    );
+  });
+
+  // devstation-2dgv.236: a pull request from the cloud is reviewed against its ticket on GitHub.
+  it("the ticket review's APPROVE counts, its refusal and its pending do not", () => {
+    const by = (state: string) => status('harness-verdict', state, 'the ticket review', APP_USER);
+    const cloud: Creator = { ...TOKEN_USER, login: 'raghavpatnecha', id: 900000002 };
+    const forged = status('harness-verdict', 'success', 'APPROVE, round 1', cloud);
+    expect(decideRaw(pr(), [tierLow, approve, by('success')], green).action).toBe('enable');
+    expect(decideRaw(on, [tierLow, approve, by('failure'), forged], green).action).toBe('disable');
+    expect(decideRaw(pr(), [tierLow, approve, by('pending'), forged], green).action).toBe('none');
+    // An unfinished review, run again, is not held by its first pending.
+    const again = [by('pending'), by('success')];
+    expect(decideRaw(pr(), [tierLow, approve, ...again], green).action).toBe('enable');
+    // The user still merges a critical change, whoever approved it.
+    expect(decideRaw(pr(), [tierCritical, approve, by('success')], green).reason).toBe(
+      critical('label area:db')
     );
   });
 

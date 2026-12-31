@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
 
 // devstation-4x42.265: verifier.yml posts the required `verifier` status as the chord-verifier App.
 // Its safety is in the workflow text (which tree runs, which secrets reach which step), so the text
@@ -21,7 +22,7 @@ describe('the verifier workflow (devstation-4x42.265)', () => {
   it('runs main’s definition and reaches its secrets only through the main-only environment', () => {
     expect(text).toMatch(/^on:\n {2}pull_request_target:/m);
     expect(text).not.toMatch(/^\s+pull_request:/m);
-    expect(text.match(/^ {4}environment: verifier$/gm)).toHaveLength(2);
+    expect(text.match(/^ {4}environment: verifier$/gm)).toHaveLength(4);
     // A fork's PR is never reviewed with the secrets.
     expect(text).toContain('github.event.pull_request.head.repo.full_name == github.repository');
     // The workflow's checkout is main's; the PR head is fetched by sha into its own folder.
@@ -37,7 +38,8 @@ describe('the verifier workflow (devstation-4x42.265)', () => {
     expect(text.indexOf('- name: Install the Claude CLI')).toBeLessThan(
       text.indexOf('git init -q pr')
     );
-    expect(text.match(/npm install/g)).toHaveLength(1);
+    // Once in each of the two review jobs.
+    expect(text.match(/npm install/g)).toHaveLength(2);
   });
 
   it('reviews the diff of the head it posts on, never running the PR’s files', () => {
@@ -58,7 +60,7 @@ describe('the verifier workflow (devstation-4x42.265)', () => {
   });
 
   it('posts as the App, and error when the review gave no verdict', () => {
-    const post = text.slice(text.indexOf('  post:'));
+    const post = text.slice(text.indexOf('  post:'), text.indexOf('  ticket-review:'));
     expect(post).toContain('actions/create-github-app-token@');
     expect(post).toContain('permission-statuses: write');
     expect(post).toContain('GH_TOKEN: ${{ steps.app.outputs.token }}');
@@ -82,5 +84,53 @@ describe('the verifier workflow (devstation-4x42.265)', () => {
     const at = text.indexOf('- name: Keep the verdict and its findings');
     expect(text.indexOf('- name: The verdict')).toBeLessThan(at);
     expect(at).toBeLessThan(text.indexOf('  post:'));
+  });
+});
+
+// devstation-2dgv.236: the second review reads the private ticket, in a public repository's log.
+describe('the ticket review (devstation-2dgv.236)', () => {
+  type Step = { name?: string; uses?: string; run?: string; with?: Record<string, string> };
+  type Job = { if: string; environment: string; needs?: string; steps: Step[] };
+  const { jobs } = parse(text) as { jobs: Record<string, Job> };
+  const review = jobs['ticket-review'];
+  const post = jobs['ticket-post'];
+  const runs = review.steps.map((s) => s.run ?? '').join('\n');
+
+  it('runs for a same-repository pull request the harness login did not open', () => {
+    expect(review.if).toContain('head.repo.full_name == github.repository');
+    const tiers = JSON.parse(readFileSync(join(app, '.github', 'risk-tiers.json'), 'utf8'));
+    expect(review.if).toContain(`pull_request.user.login != '${tiers.harness_verdict.creator}'`);
+    expect([review.environment, post.environment]).toEqual(['verifier', 'verifier']);
+  });
+
+  it('reads the tickets with a token for them alone, and checks nothing of theirs out', () => {
+    const token = review.steps.find((s) => s.uses?.startsWith('actions/create-github-app-token@'));
+    const { 'permission-contents': contents, ...others } = token?.with ?? {};
+    expect(contents).toBe('read');
+    expect(Object.keys(others).filter((k) => k.startsWith('permission-'))).toEqual([]);
+    expect(others.repositories?.trim()).toMatch(/^[a-z_]+$/);
+    expect(runs).toMatch(/clone -q --bare --single-branch --branch beads-sync/);
+    const checkouts = review.steps.filter((s) => s.uses?.startsWith('actions/checkout@'));
+    expect(checkouts.map((s) => s.with?.repository)).toEqual([undefined]);
+    for (const script of runs.match(/\bnode \S+/g) ?? []) expect(script).toMatch(/^node base\//);
+  });
+
+  it('sends no part of the ticket or the answer to the log, and uploads only the filtered verdict', () => {
+    expect(runs).not.toMatch(
+      /\b(cat|echo|tee|head|tail)\b[^\n]*(ticket\.md|review\.txt)(?![^\n]*>)/
+    );
+    expect(runs).not.toMatch(/set -[a-z]*x/);
+    const upload = review.steps.filter((s) => s.uses?.startsWith('actions/upload-artifact@'));
+    expect(upload.map((s) => s.with?.path)).toEqual(['${{ runner.temp }}/ticket-review.json']);
+  });
+
+  it('posts the tier first, then the verdict, and pending when the review did not finish', () => {
+    const run = post.steps.map((s) => s.run ?? '').join('\n');
+    const steps = JSON.stringify(post.steps);
+    expect(steps).toContain("needs.ticket-review.outputs.state || 'pending'");
+    expect(run.indexOf('context=risk-tier')).toBeGreaterThan(-1);
+    expect(run.indexOf('context=harness-verdict')).toBeGreaterThan(
+      run.indexOf('context=risk-tier')
+    );
   });
 });
