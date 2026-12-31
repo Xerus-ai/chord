@@ -288,6 +288,16 @@ describe('readFileDiff', () => {
     await expect(readFileDiff(repo, 'folder')).rejects.toThrow('EISDIR');
   });
 
+  it('fails on a file a nested repository replaced, which git calls changed, not deleted', async () => {
+    const nested = path.join(repo, 'base.txt');
+    fs.rmSync(nested);
+    fs.mkdirSync(nested);
+    initRepo(nested);
+    git(nested, 'commit', '--allow-empty', '-m', 'nested');
+
+    await expect(readFileDiff(repo, 'base.txt')).rejects.toThrow('EISDIR');
+  });
+
   it('refuses a path outside the checkout however it is spelled', async () => {
     const outside = `${repo}-outside.txt`;
     fs.writeFileSync(outside, 'secret\n');

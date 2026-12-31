@@ -102,6 +102,22 @@ export async function readGitLog(repoPath: string, maxCount: number): Promise<Gi
   });
 }
 
+/** True when git lists this very path as deleted since HEAD. */
+async function isDeletedToGit(repoPath: string, filePath: string): Promise<boolean> {
+  const stdout = await runGit(repoPath, [
+    ...WORKING_TREE_DIFF,
+    '--name-only',
+    '--diff-filter=D',
+    '--no-renames',
+    '-z',
+    'HEAD',
+    '--',
+    filePath,
+  ]);
+  // A folder's path also lists the files deleted inside it.
+  return stdout.split('\0').includes(filePath);
+}
+
 /** A changed path's text on disk, '' when git would call it deleted. */
 async function readModifiedSide(repoPath: string, filePath: string): Promise<string> {
   const relative = relativeInside(repoPath, resolve(repoPath, filePath));
@@ -114,8 +130,8 @@ async function readModifiedSide(repoPath: string, filePath: string): Promise<str
     const { code } = error as NodeJS.ErrnoException;
     // ENOTDIR: the folder it was in is a file now.
     if (code === 'ENOENT' || code === 'ENOTDIR') return '';
-    // A folder took the place of a file HEAD has: git lists that file as deleted.
-    if (code === 'EISDIR' && (await existsInHead(repoPath, filePath))) return '';
+    // A folder took its place; a nested repository there is a change to git, not a deletion.
+    if (code === 'EISDIR' && (await isDeletedToGit(repoPath, filePath))) return '';
     throw error;
   }
 }
