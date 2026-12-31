@@ -17,6 +17,7 @@ import { selectBootWorktrees } from './boot-selection';
 import { resolveLaneBundle } from './lane-bundle';
 import { isAdoptedLane, resolveApprovedLaneScripts, resolveLaneRuntimeConfig } from './lane-config';
 import { buildLaneEnv } from './lane-env';
+import { isLaneBeingRemoved } from './lane-removal';
 import { approveBundleForLane } from './lane-run-approval';
 import { resolveRegistrationTarget } from './registration-target';
 import { repoFetchRegistry } from './repo-fetch-registry-instance';
@@ -47,9 +48,6 @@ interface Registration {
 }
 
 const registeringByWorktreeId = new Map<string, Registration>();
-
-/** Lanes whose checkout is being taken away (`withLanesGoing`), each with how many callers do so. */
-const goingWorktreeIds = new Map<string, number>();
 
 class NoLaneCheckoutError extends Error {}
 
@@ -128,28 +126,6 @@ function notFound(message: string) {
 }
 
 /**
- * Runs `remove`, which releases these lanes, takes their checkouts away and
- * records that in the database. Until it is done no read registers them again:
- * the rail keeps polling a lane while it goes, and a workspace opened on it
- * now would outlive it.
- */
-export async function withLanesGoing<T>(
-  worktreeIds: string[],
-  remove: () => Promise<T>
-): Promise<T> {
-  for (const id of worktreeIds) goingWorktreeIds.set(id, (goingWorktreeIds.get(id) ?? 0) + 1);
-  try {
-    return await remove();
-  } finally {
-    for (const id of worktreeIds) {
-      const left = (goingWorktreeIds.get(id) ?? 1) - 1;
-      if (left > 0) goingWorktreeIds.set(id, left);
-      else goingWorktreeIds.delete(id);
-    }
-  }
-}
-
-/**
  * Acquires the workspace registry entry a worktree's `git.*` and `fs.*` RPC
  * calls are served from (`resolveWorkspace`), keyed by worktree id.
  *
@@ -168,7 +144,7 @@ export async function acquireWorktreeWorkspace(row: WorkItemWorktreeRow): Promis
   const registering = registeringByWorktreeId.get(row.id);
   if (registering) return registering.workspace;
   // For reads, and for Create, Restore and Adopt, which come here directly.
-  if (goingWorktreeIds.has(row.id)) {
+  if (isLaneBeingRemoved(row.id)) {
     throw new NoLaneCheckoutError('This branch is being removed.');
   }
 

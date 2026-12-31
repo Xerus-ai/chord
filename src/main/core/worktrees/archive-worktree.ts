@@ -12,7 +12,7 @@ import {
   type LaneRemovalRefusal,
 } from '@main/core/work-items/work-item-worktree-git';
 import { db } from '@main/db/client';
-import { workItemWorktrees } from '@main/db/schema-work-items';
+import { workItemWorktrees, type WorkItemWorktreeRow } from '@main/db/schema-work-items';
 import { log } from '@main/lib/logger';
 import { canDeleteLaneBranch } from './archive-branch-delete';
 import { inspectWorktreeGitState } from './archive-inspect';
@@ -22,9 +22,10 @@ import {
 } from './decisions';
 import { deleteLaneBranch, snapshotLaneForArchive } from './lane-archive-git';
 import { cancelLaneWaiters } from './lane-readiness';
+import { whileRemovingLanes } from './lane-removal';
 import { isRepoCheckout, removeLaneCheckout } from './remove-lane-checkout';
 import { toWorktreeDto } from './service';
-import { releaseWorktreeWorkspace, withLanesGoing } from './workspace-bridge';
+import { releaseWorktreeWorkspace } from './workspace-bridge';
 import { scheduleWorktreeCloudSync } from './worktree-cloud-sync';
 import { findWorktreeRow, getPrimaryWorktreeRow } from './worktree-lookup';
 
@@ -80,33 +81,42 @@ export async function archiveWorktree(
   const solo = await releaseLaneSoloForRemoval(worktreeId);
   if (!solo.success) return solo;
 
+  return whileRemovingLanes([worktreeId], () =>
+    archiveLane(row, { adopted, deleteBranch: Boolean(opts.deleteBranch) })
+  );
+}
+
+/** The archive itself, once nothing refuses it and the lane is closed to new sessions. */
+async function archiveLane(
+  row: WorkItemWorktreeRow,
+  opts: { adopted: boolean; deleteBranch: boolean }
+): Promise<Result<Worktree, ArchiveWorktreeError>> {
+  const worktreeId = row.id;
   // Before removing the checkout: on Windows, `git worktree remove` fails
   // while a lifecycle terminal or any other process still has its cwd inside
   // the checkout, which is exactly what an acquired workspace and the lane's
   // own sessions (a terminal tab) hold open.
   cancelLaneWaiters(worktreeId, 'lane archived');
   await stopWorktreeSessions(worktreeId);
-  await withLanesGoing([worktreeId], async () => {
-    await releaseWorktreeWorkspace(worktreeId);
+  await releaseWorktreeWorkspace(worktreeId);
 
-    // A checkout already gone from disk (deleted by hand) has nothing to keep.
-    if (!adopted && existsSync(row.path)) {
-      await snapshotLaneForArchive(row.path, row.id);
-    }
-    await removeLaneCheckout(row);
-    if (opts.deleteBranch && row.branchName !== null) {
-      await deleteLaneBranch(getPrimaryWorktreeRow(row.workItemId).path, row.branchName);
-    }
-    await db
-      .update(workItemWorktrees)
-      .set({ archivedAt: Math.floor(Date.now() / 1000) })
-      .where(eq(workItemWorktrees.id, worktreeId));
-  });
+  // A checkout already gone from disk (deleted by hand) has nothing to keep.
+  if (!opts.adopted && existsSync(row.path)) {
+    await snapshotLaneForArchive(row.path, row.id);
+  }
+  await removeLaneCheckout(row);
+  if (opts.deleteBranch && row.branchName !== null) {
+    await deleteLaneBranch(getPrimaryWorktreeRow(row.workItemId).path, row.branchName);
+  }
+  await db
+    .update(workItemWorktrees)
+    .set({ archivedAt: Math.floor(Date.now() / 1000) })
+    .where(eq(workItemWorktrees.id, worktreeId));
 
   log.info('[worktrees] archived lane', {
     worktreeId,
     branchName: row.branchName,
-    branchDeleted: Boolean(opts.deleteBranch),
+    branchDeleted: opts.deleteBranch,
   });
   const updated = findWorktreeRow(worktreeId);
   if (!updated) throw new Error(`Archived worktree ${worktreeId} but could not read it back`);

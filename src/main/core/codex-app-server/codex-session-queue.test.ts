@@ -28,7 +28,7 @@ vi.mock('@main/db/client', async () => {
 });
 
 const { db } = await import('@main/db/client');
-const { agentSessions, chatMessages, repos, workItems } = await import(
+const { agentSessions, chatMessages, repos, workItems, workItemWorktrees } = await import(
   '@main/db/schema-work-items'
 );
 const { getActiveSession } = await import('@main/core/work-items/active-sessions');
@@ -55,6 +55,9 @@ beforeAll(async () => {
   await db
     .insert(workItems)
     .values({ id: WORK_ITEM_ID, repoId: 'r-codex', repoPath: root, name: 'Codex chat' });
+  await db
+    .insert(workItemWorktrees)
+    .values({ id: 'lane-codex-queue', workItemId: WORK_ITEM_ID, path: root, isPrimary: 1 });
 });
 
 afterEach(async () => {
