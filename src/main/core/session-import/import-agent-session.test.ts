@@ -370,9 +370,9 @@ describe('importAgentSession', () => {
 
   it('refuses an agent that has no way to list or load its sessions', async () => {
     const outside = writeOutsideSession();
-    expect(await importInto(outside, { providerId: 'gemini' })).toEqual({
+    expect(await importInto(outside, { providerId: 'cursor' })).toEqual({
       success: false,
-      error: { type: 'provider_unsupported', providerId: 'gemini' },
+      error: { type: 'provider_unsupported', providerId: 'cursor' },
     });
   });
 });

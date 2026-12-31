@@ -97,7 +97,7 @@ describe('listProviderCommands', () => {
     const { listProviderCommands } = await load();
 
     expect((await listProviderCommands('codex')).map((c) => c.name)).toEqual(['for-codex']);
-    expect(await listProviderCommands('gemini')).toEqual([]);
+    expect(await listProviderCommands('cursor')).toEqual([]);
     expect(await listProviderCommands('no-such-agent', repo)).toEqual([]);
   });
 
@@ -142,6 +142,6 @@ describe('getDetectedAgents', () => {
       ],
     });
     expect(byId('codex')).toMatchObject({ installed: true, skills: [], commands: [] });
-    expect(byId('gemini')).toMatchObject({ installed: false, skills: [], commands: [] });
+    expect(byId('cursor')).toMatchObject({ installed: false, skills: [], commands: [] });
   });
 });
