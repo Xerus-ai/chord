@@ -103,7 +103,10 @@ const handlers = {
    */
   listRemotes: async () => ok({ remotes: await listRepoOrigins() }),
 
-  /** Attaches a folder that is already a git repository. */
+  /**
+   * Attaches a folder that is already a git repository. One Chord knows keeps
+   * its row, name and work items, and comes back from the archive.
+   */
   create: async (args: { path: string; alias: string }) => {
     if (!(await isGitRepo(args.path))) {
       return err({
@@ -112,6 +115,13 @@ const handlers = {
         message: `${args.path} is not a git repository.`,
       });
     }
+
+    const [known] = await db
+      .update(repos)
+      .set({ archivedAt: null })
+      .where(eq(repos.path, args.path))
+      .returning();
+    if (known) return ok({ repo: known });
 
     const id = randomUUID();
     await db.insert(repos).values({ id, path: args.path, alias: args.alias });

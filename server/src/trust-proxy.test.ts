@@ -1,6 +1,7 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { readTrustedProxyHops } from './middleware/client-ip';
 
 /**
  * Who the sign-in endpoints think is calling, and what an anonymous caller
@@ -35,11 +36,26 @@ afterEach(async () => {
 });
 
 describe('TRUST_PROXY', () => {
-  it('stops the server at boot unless it is a hop count', async () => {
+  // Each load is the whole server's module graph, seconds on a busy CI runner: one refused value and
+  // one accepted value go through it, the rest through the reader it calls at boot.
+  it('stops the server at boot on a value that is no hop count', async () => {
+    await expect(loadServer('true')).rejects.toThrow(/TRUST_PROXY must be/);
+    await expect(loadServer('2')).resolves.toHaveProperty('createApp');
+  }, 30_000);
+
+  it('takes a hop count and nothing else', () => {
     for (const value of ['true', 'false', '0', '-1', '1.5', 'loopback', '']) {
-      await expect(loadServer(value), value).rejects.toThrow(/TRUST_PROXY must be/);
+      vi.stubEnv('TRUST_PROXY', value);
+      expect(readTrustedProxyHops, value).toThrow(/TRUST_PROXY must be/);
     }
-    for (const value of [undefined, '1', '2']) await loadServer(value);
+    for (const [value, hops] of [
+      [undefined, null],
+      ['1', 1],
+      ['2', 2],
+    ] as const) {
+      vi.stubEnv('TRUST_PROXY', value);
+      expect(readTrustedProxyHops()).toBe(hops);
+    }
   });
 
   it('keys the sign-in limits on the address the proxy saw, whatever the client claims', async () => {

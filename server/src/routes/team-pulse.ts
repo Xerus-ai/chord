@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { and, desc, eq, gte, inArray } from 'drizzle-orm';
 import { Router } from 'express';
 import { z } from 'zod';
+import { workItemReachableBy } from '../access/resolve-access.js';
 import { db } from '../db/client.js';
 import { teamPulseSummaries } from '../db/schema-platform.js';
 import { presence } from '../db/schema-sharing.js';
@@ -13,7 +14,8 @@ export const teamPulseRouter = Router();
 
 // Every route below is scoped to a single :org_id and must not leak data
 // across tenants — requireOrgMembership confirms the caller belongs to that
-// org before any query runs (mirrors organizations.ts).
+// org before any query runs (mirrors organizations.ts). Being in the org does
+// not open every work item in it: workItemReachableBy decides which are shown.
 teamPulseRouter.get('/:org_id', requireOrgMembership, async (req, res) => {
   const orgId = req.params.org_id as string;
 
@@ -45,6 +47,7 @@ teamPulseRouter.get('/:org_id', requireOrgMembership, async (req, res) => {
 
 teamPulseRouter.get('/:org_id/activity', requireOrgMembership, async (req, res) => {
   const orgId = req.params.org_id as string;
+  const { user } = req as unknown as AuthenticatedRequest;
 
   // Presence has no org_id column, so scope it to the requesting org's
   // membership roster instead — same shape as access/org-teammates.ts's orgTeammateIds,
@@ -59,7 +62,8 @@ teamPulseRouter.get('/:org_id/activity', requireOrgMembership, async (req, res) 
     .select({
       user_id: presence.user_id,
       status: presence.status,
-      work_item_id: presence.work_item_id,
+      // From the joined item, so one the caller cannot reach reads as null.
+      work_item_id: workItems.id,
       active_view: presence.active_view,
       last_seen: presence.last_seen,
       user_name: users.name,
@@ -68,6 +72,10 @@ teamPulseRouter.get('/:org_id/activity', requireOrgMembership, async (req, res) 
     })
     .from(presence)
     .innerJoin(users, eq(presence.user_id, users.id))
+    .leftJoin(
+      workItems,
+      and(eq(presence.work_item_id, workItems.id), workItemReachableBy(user.userId))
+    )
     .where(inArray(presence.user_id, orgMemberIds))
     .orderBy(desc(presence.last_seen))
     .limit(500);
@@ -77,6 +85,7 @@ teamPulseRouter.get('/:org_id/activity', requireOrgMembership, async (req, res) 
 
 teamPulseRouter.get('/:org_id/activity-context', requireOrgMembership, async (req, res) => {
   const orgId = req.params.org_id as string;
+  const { user } = req as unknown as AuthenticatedRequest;
   const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
 
   const orgMemberIds = db
@@ -106,7 +115,13 @@ teamPulseRouter.get('/:org_id/activity-context', requireOrgMembership, async (re
         updated_at: workItems.updated_at,
       })
       .from(workItems)
-      .where(and(eq(workItems.org_id, orgId), gte(workItems.updated_at, oneDayAgo)))
+      .where(
+        and(
+          eq(workItems.org_id, orgId),
+          gte(workItems.updated_at, oneDayAgo),
+          workItemReachableBy(user.userId)
+        )
+      )
       .orderBy(desc(workItems.updated_at))
       .limit(200),
   ]);

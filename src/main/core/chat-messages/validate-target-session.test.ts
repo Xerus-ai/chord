@@ -51,6 +51,16 @@ describe('validateTargetSession', () => {
     expect(!result.success && result.error.type).toBe('session_not_found');
   });
 
+  it('rejects a chat of an agent Chord no longer runs, ended or not', () => {
+    for (const status of ['suspended', 'done']) {
+      const result = validateTargetSession(
+        makeRow({ agentProviderId: 'gemini', status }),
+        'item-1'
+      );
+      expect(!result.success && result.error.type).toBe('agent_retired');
+    }
+  });
+
   it('rejects a terminal session', () => {
     const row = makeRow({ kind: 'terminal' });
     const result = validateTargetSession(row, 'item-1');

@@ -3,7 +3,11 @@ import { parseArgs } from 'node:util';
 import { readCiRan } from './lib/ci-ran.ts';
 import { readDeployedTag } from './lib/deployed-tag.ts';
 import { fail, info } from './lib/log.ts';
-import { formatReleaseOutputs, readReleaseDecision } from './lib/release-preflight.ts';
+import {
+  formatReleaseOutputs,
+  readReleaseDecision,
+  readTrialDecision,
+} from './lib/release-preflight.ts';
 
 /**
  * release.yml's preflight (devstation-pqub, C4): decides whether the CI-green commit `--sha`
@@ -15,35 +19,50 @@ import { formatReleaseOutputs, readReleaseDecision } from './lib/release-preflig
  *
  *   node --experimental-strip-types scripts/release/release-preflight.ts --sha <commit> \
  *     --health-url <https://api.../health>
+ *
+ * `--trial <branch> --onto <main>` in place of `--sha` asks before the merge: exit 0 only when
+ * merging the branch would make a release. It needs no GitHub, writes no output and moves no ref.
  */
 const { values } = parseArgs({
-  options: { sha: { type: 'string' }, 'health-url': { type: 'string' } },
+  options: {
+    sha: { type: 'string' },
+    'health-url': { type: 'string' },
+    trial: { type: 'string' },
+    onto: { type: 'string' },
+  },
   strict: true,
 });
 const healthUrl = values['health-url'];
-if (!values.sha || !healthUrl) {
-  fail('Usage: release-preflight.ts --sha <commit> --health-url <url>');
+const USAGE =
+  'Usage: release-preflight.ts (--sha <commit> | --trial <branch> --onto <main>) --health-url <url>';
+if (!healthUrl || Boolean(values.sha) === Boolean(values.trial)) fail(USAGE);
+const readDeployed = async () => {
+  const deployed = await readDeployedTag(healthUrl);
+  info(`the server runs ${deployed ?? 'no release'}`);
+  return deployed;
+};
+if (values.trial) {
+  if (!values.onto) fail(USAGE);
+  try {
+    const { tag } = await readTrialDecision(process.cwd(), values.trial, values.onto, readDeployed);
+    info(`merging ${values.trial} would release ${tag}`);
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error));
+  }
+  process.exit(0);
 }
+if (!values.sha) fail(USAGE);
 const repo = process.env.GITHUB_REPOSITORY;
 const token = process.env.GH_TOKEN;
 if (!repo || !token) fail('release-preflight.ts needs GITHUB_REPOSITORY and GH_TOKEN');
 
 let decision;
 try {
-  decision = await readReleaseDecision(
-    process.cwd(),
-    values.sha,
-    async () => {
-      const deployed = await readDeployedTag(healthUrl);
-      info(`the server runs ${deployed ?? 'no release'}`);
-      return deployed;
-    },
-    async (merge) => {
-      const ran = await readCiRan('https://api.github.com', repo, token, merge);
-      info(`CI ${ran ? 'ran' : 'never ran'} on ${merge}`);
-      return ran;
-    }
-  );
+  decision = await readReleaseDecision(process.cwd(), values.sha, readDeployed, async (merge) => {
+    const ran = await readCiRan('https://api.github.com', repo, token, merge);
+    info(`CI ${ran ? 'ran' : 'never ran'} on ${merge}`);
+    return ran;
+  });
 } catch (error) {
   fail(error instanceof Error ? error.message : String(error));
 }

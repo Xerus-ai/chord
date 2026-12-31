@@ -62,6 +62,23 @@ describe('GitService beside the Changes tab on one checkout', () => {
     }
   );
 
+  // A pull that skips its own download does it while holding up every stage and commit.
+  it('pull reports a git failure at once instead of queueing for the index', async () => {
+    let release = () => {};
+    const held = enqueueRepoIndexOp(repo, () => new Promise<void>((done) => (release = done)));
+    fs.writeFileSync(file('.git/config'), '[broken');
+    try {
+      const waited = new Promise((resolve) => setTimeout(resolve, 5_000, 'still waiting'));
+      expect(await Promise.race([service.pull(), waited])).toMatchObject({
+        success: false,
+        error: { type: 'error', message: expect.stringContaining('bad config') },
+      });
+    } finally {
+      release();
+      await held;
+    }
+  });
+
   it.each([
     ['unstageFiles', () => service.unstageFiles(['a.txt'])],
     ['unstageAllFiles', () => service.unstageAllFiles()],

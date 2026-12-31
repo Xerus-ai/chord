@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import type { LaneSetupStatus } from '@shared/events/workItemEvents';
 import type { LaneRunView } from '@shared/lane-runs';
 import { SetupLog } from '@renderer/features/work-list/setup-log';
+import { describeSetupStatus } from '@renderer/features/work-list/setup-status-label';
 import { toast } from '@renderer/lib/hooks/use-toast';
 import { rpc } from '@renderer/lib/ipc';
 import { useNavigate } from '@renderer/lib/layout/navigation-provider';
@@ -62,7 +62,7 @@ function RunPanelBody({ view }: { view: LaneRunView }) {
   return (
     <>
       {view.configError && <RailError message={view.configError} />}
-      <SetupSection laneId={view.laneId} status={view.setupStatus} />
+      <SetupSection view={view} />
       {isRunTabEmpty(view) ? (
         !view.configError && <RunEmptyState onSetUp={openRunSettings} />
       ) : (
@@ -120,16 +120,9 @@ function RunPanelBody({ view }: { view: LaneRunView }) {
   );
 }
 
-const SETUP_LABEL: Record<LaneSetupStatus, string> = {
-  pending: 'Waiting to start',
-  running: 'Running…',
-  ok: 'Done',
-  failed: 'Failed',
-  skipped: "Skipped — you chose Don't run",
-};
-
 /** The lane's setup: its state, its log, and Run setup (which asks about an unapproved script). */
-function SetupSection({ laneId, status }: { laneId: string; status: LaneSetupStatus | null }) {
+function SetupSection({ view }: { view: LaneRunView }) {
+  const { laneId, setupStatus: status } = view;
   const [running, setRunning] = useState(false);
   const runSetup = async () => {
     setRunning(true);
@@ -151,9 +144,7 @@ function SetupSection({ laneId, status }: { laneId: string; status: LaneSetupSta
     <RailSection sectionId="run-setup" title="Setup" defaultOpen={status !== 'ok'}>
       <div className="flex flex-col gap-1.5 px-3 py-1">
         <div className="flex items-center gap-2">
-          <span className="flex-1 text-list-row text-text">
-            {status ? SETUP_LABEL[status] : 'Not tracked for this lane'}
-          </span>
+          <span className="flex-1 text-list-row text-text">{describeSetupStatus(view)}</span>
           <Button
             variant="outline"
             size="xs"

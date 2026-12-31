@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { hangNextCommand } from '@main/core/execution-context/_testing/hung-command';
 import {
   copyGitRemoteFixture,
   createGitRemoteTemplate,
@@ -8,7 +9,7 @@ import {
   removeGitFixture,
 } from '@main/core/git/_testing/git-remote-fixture';
 import { removeDirSync } from '@main/lib/remove-dir-sync';
-import { resolveLaneBase } from './resolve-lane-base';
+import { resolveDefaultBaseRef, resolveLaneBase } from './resolve-lane-base';
 
 async function configureIdentity(dir: string): Promise<void> {
   await git(['config', 'user.email', 'test@test.com'], dir);
@@ -65,6 +66,31 @@ describe('resolveLaneBase', () => {
     expect(result.data.forkSource).toBe('fetched');
     // Resolving never switches the user's checkout.
     expect(await git(['rev-parse', '--abbrev-ref', 'HEAD'], userRepo)).toBe('my-local-work');
+  });
+
+  // Read as "origin has no main", it forked from the clone's own older main and said nothing.
+  it('fails when git does not answer, instead of forking from the local branch', async () => {
+    await pushNewRemoteCommit('teammate change');
+    const hung = hangNextCommand((args) => args.includes('refs/remotes/origin/main'), {
+      cutLimitTo: 300,
+    });
+
+    const resolving = resolveLaneBase({ repoPath: userRepo, baseRef: 'main' });
+    await expect(resolving).rejects.toMatchObject({ killed: true });
+    hung.end();
+  });
+
+  it.each([
+    ['the recorded default branch', 'refs/remotes/origin/HEAD', false],
+    ['the checked-out branch of a repository without a remote', 'HEAD', true],
+  ])('says that git did not answer for %s, not that there is none', async (_what, ref, local) => {
+    if (local) await git(['remote', 'remove', 'origin'], userRepo);
+    const hung = hangNextCommand((args) => args[0] === 'symbolic-ref' && args.at(-1) === ref, {
+      cutLimitTo: 300,
+    });
+
+    await expect(resolveDefaultBaseRef(userRepo)).rejects.toMatchObject({ killed: true });
+    hung.end();
   });
 
   it('resolves an explicit base branch name against the remote and fetches it', async () => {
