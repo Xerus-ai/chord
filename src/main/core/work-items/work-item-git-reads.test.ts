@@ -275,9 +275,25 @@ describe('readFileDiff', () => {
     });
   });
 
-  it('fails on a side it cannot read instead of showing the file as deleted', async () => {
+  it('reads a file whose place a folder took as deleted', async () => {
     fs.rmSync(path.join(repo, 'base.txt'));
-    fs.mkdirSync(path.join(repo, 'base.txt'));
+    write(repo, 'base.txt/new.md', 'new\n');
+
+    expect(await readFileDiff(repo, 'base.txt')).toEqual({ original: 'base\n', modified: '' });
+  });
+
+  it('fails on a side it cannot read instead of showing the file as deleted', async () => {
+    fs.mkdirSync(path.join(repo, 'folder'));
+
+    await expect(readFileDiff(repo, 'folder')).rejects.toThrow('EISDIR');
+  });
+
+  it('fails on a file a nested repository replaced, which git calls changed, not deleted', async () => {
+    const nested = path.join(repo, 'base.txt');
+    fs.rmSync(nested);
+    fs.mkdirSync(nested);
+    initRepo(nested);
+    git(nested, 'commit', '--allow-empty', '-m', 'nested');
 
     await expect(readFileDiff(repo, 'base.txt')).rejects.toThrow('EISDIR');
   });
