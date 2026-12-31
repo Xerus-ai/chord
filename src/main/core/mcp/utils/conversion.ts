@@ -47,13 +47,21 @@ export function mcpServerToRaw(server: McpServer): RawServerEntry {
 }
 
 /** The fields an `McpServer` states, under the names the agents give them. */
-const MODELLED_FIELDS = new Set(['command', 'args', 'url', 'httpUrl', 'headers', 'env']);
+const MODELLED_FIELDS = new Set([
+  'command',
+  'args',
+  'url',
+  'httpUrl', // Qwen
+  'headers',
+  'env',
+  'environment', // OpenCode
+]);
 
 /**
  * The agents' own fields that mean the same on either transport, the ones a server keeps when its
  * transport changes. Any other field may belong to the old transport, and Codex refuses its whole
  * config over one HTTP field on a stdio server. What let the old server's tools run
- * without asking goes too: Gemini's `trust`, and Codex's approvals (`withoutApprovals`).
+ * without asking goes too: Qwen's `trust`, and Codex's approvals (`withoutApprovals`).
  */
 const SHARED_FIELDS = new Set([
   'enabled',
@@ -75,16 +83,22 @@ const SHARED_FIELDS = new Set([
 
 /** Codex's own fields without the `approve` modes, which run a tool without asking. */
 function withoutApprovals(fields: RawServerEntry): RawServerEntry {
-  const { default_tools_approval_mode: mode, tools, ...rest } = fields;
-  if (mode !== undefined && mode !== 'approve') rest.default_tools_approval_mode = mode;
-  if (typeof tools === 'object' && tools !== null && !Array.isArray(tools)) {
-    rest.tools = Object.fromEntries(
-      Object.entries(tools).filter(([, tool]) => tool?.approval_mode !== 'approve')
-    );
-  } else if (tools !== undefined) {
-    rest.tools = tools;
+  const kept = { ...fields };
+  if (kept.default_tools_approval_mode === 'approve') delete kept.default_tools_approval_mode;
+  // Codex's `tools` maps a tool to its settings; Copilot's is a list of names.
+  if (typeof kept.tools === 'object' && kept.tools !== null && !Array.isArray(kept.tools)) {
+    const tools: Record<string, unknown> = {};
+    for (const [name, tool] of Object.entries(kept.tools)) {
+      if (tool?.approval_mode !== 'approve') {
+        tools[name] = tool;
+        continue;
+      }
+      const { approval_mode: _, ...settings } = tool;
+      if (Object.keys(settings).length) tools[name] = settings;
+    }
+    kept.tools = tools;
   }
-  return rest;
+  return kept;
 }
 
 /**

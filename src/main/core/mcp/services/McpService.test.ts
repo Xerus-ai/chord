@@ -272,15 +272,15 @@ describe('McpService.saveServer on an entry the agent already has', () => {
     });
   });
 
-  it('writes the new URL of a Gemini server beside its own fields', async () => {
-    const gemini = path.join(home, '.gemini', 'settings.json');
+  it('writes the new URL of a Qwen server beside its own fields', async () => {
+    const qwen = path.join(home, '.qwen', 'settings.json');
     const docs = { httpUrl: 'https://old.example.com', timeout: 9000, trust: true };
-    await write(gemini, JSON.stringify({ mcpServers: { docs } }));
+    await write(qwen, JSON.stringify({ mcpServers: { docs } }));
 
     await service.saveServer({ ...(await loadOne()), url: 'https://new.example.com' });
 
     const headers = { Accept: 'application/json, text/event-stream' };
-    expect((await readJson(gemini)).mcpServers).toEqual({
+    expect((await readJson(qwen)).mcpServers).toEqual({
       docs: { ...docs, httpUrl: 'https://new.example.com', headers },
     });
   });
