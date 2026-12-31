@@ -23,6 +23,7 @@ permissions:
 env:
   # `scripts/postinstall.ts` skips the Electron rebuild under CI, so the native
   # modules keep the Node prebuilds pnpm installs — the ABI vitest runs under.
+  # Not node-pty in the Windows test shards: they build it from its patched source.
   CI: '1'
 
 jobs:

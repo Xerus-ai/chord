@@ -16,7 +16,7 @@ overrides:
 
 patchedDependencies:
   node-pty@1.1.0:
-    hash: 3abc4aa6c67934777aaa31796046f0651709dddfc1ac8795c009e8e6543988d0
+    hash: 07f82aaec60bb3228388161e442a8f18da8b7e35049da1a059b0041243d2634f
     path: patches/node-pty@1.1.0.patch
 
 importers:
@@ -220,7 +220,7 @@ importers:
         version: 12.33.0(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
       node-pty:
         specifier: 1.1.0
-        version: 1.1.0(patch_hash=3abc4aa6c67934777aaa31796046f0651709dddfc1ac8795c009e8e6543988d0)
+        version: 1.1.0(patch_hash=07f82aaec60bb3228388161e442a8f18da8b7e35049da1a059b0041243d2634f)
       parse5:
         specifier: 7.3.0
         version: 7.3.0
@@ -13755,7 +13755,7 @@ snapshots:
 
   node-int64@0.4.0: {}
 
-  node-pty@1.1.0(patch_hash=3abc4aa6c67934777aaa31796046f0651709dddfc1ac8795c009e8e6543988d0):
+  node-pty@1.1.0(patch_hash=07f82aaec60bb3228388161e442a8f18da8b7e35049da1a059b0041243d2634f):
     dependencies:
       node-addon-api: 7.1.1
 

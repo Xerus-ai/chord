@@ -74,9 +74,10 @@ describe('LocalPtySession', () => {
         [
           "const { spawn } = require('node:child_process');",
           "const { writeFileSync } = require('node:fs');",
+          // It ends by itself after a minute, should the test fail before it knows the child.
           'const child = spawn(process.execPath, [',
           "  '-e',",
-          "  \"require('node:fs').openSync('held.txt', 'w'); setInterval(() => {}, 1000);\",",
+          "  \"require('node:fs').openSync('held.txt', 'w'); setTimeout(() => {}, 60000);\",",
           "], { cwd: __dirname, detached: true, stdio: 'ignore' });",
           "writeFileSync(require('node:path').join(__dirname, 'child.pid'), String(child.pid));",
           'setInterval(() => {}, 1000);',

@@ -1,5 +1,5 @@
 diff --git a/src/win/conpty.cc b/src/win/conpty.cc
-index 7b286d3d644c26141df516929703aa6e129df4b2..323a65d241835b7e9c16ffec26a0cfe90a7a1719 100644
+index 7b286d3d644c26141df516929703aa6e129df4b2..a3963c9de1f8a093a2d22821f1f5c5403baf20b8 100644
 --- a/src/win/conpty.cc
 +++ b/src/win/conpty.cc
 @@ -16,6 +16,7 @@
@@ -15,19 +15,21 @@ index 7b286d3d644c26141df516929703aa6e129df4b2..323a65d241835b7e9c16ffec26a0cfe9
  };
  
 +// Every terminal has its own exit thread, which removes its baton here while the main thread or
-+// another exit thread reads or changes the vector: hold ptyHandlesMutex for every use of it, and of
-+// a baton found in it.
++// another exit thread reads or changes the vector. Hold ptyHandlesMutex for every use of the
++// vector, and of a baton another thread may remove.
 +static std::mutex ptyHandlesMutex;
  static std::vector<std::unique_ptr<pty_baton>> ptyHandles;
  static volatile LONG ptyCounter;
  
-@@ -103,7 +108,10 @@ void SetupExitCallback(Napi::Env env, Napi::Function cb, pty_baton* baton) {
+@@ -102,8 +107,11 @@ void SetupExitCallback(Napi::Env env, Napi::Function cb, pty_baton* baton) {
+     // Get process exit code.
      GetExitCodeProcess(baton->hShell, (LPDWORD)(&exit_event->exit_code));
      // Clean up handles
-     CloseHandle(baton->hShell);
+-    CloseHandle(baton->hShell);
 -    assert(remove_pty_baton(baton->id));
 +    {
 +      std::lock_guard<std::mutex> lock(ptyHandlesMutex);
++      CloseHandle(baton->hShell);
 +      assert(remove_pty_baton(baton->id));
 +    }
  
@@ -79,3 +81,12 @@ index 7b286d3d644c26141df516929703aa6e129df4b2..323a65d241835b7e9c16ffec26a0cfe9
    const pty_baton* handle = get_pty_baton(id);
  
    if (handle != nullptr) {
+@@ -577,6 +594,8 @@ Napi::Object init(Napi::Env env, Napi::Object exports) {
+   exports.Set("resize", Napi::Function::New(env, PtyResize));
+   exports.Set("clear", Napi::Function::New(env, PtyClear));
+   exports.Set("kill", Napi::Function::New(env, PtyKill));
++  // Chord's checks read this to tell this build from the unpatched prebuilt one.
++  exports.Set("ptyHandlesLocked", Napi::Boolean::New(env, true));
+   return exports;
+ };
+ 
