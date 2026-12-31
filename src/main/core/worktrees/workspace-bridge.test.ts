@@ -22,6 +22,8 @@ const { filesController } = await import('@main/core/fs/controller');
 const { workspaceRegistry } = await import('@main/core/workspaces/workspace-registry');
 const { archiveWorktree } = await import('./archive-worktree');
 const { deleteWorktree } = await import('./delete-worktree');
+const { deleteWorkItem } = await import('@main/core/work-items/work-item-crud');
+const { repoFetchRegistry } = await import('./repo-fetch-registry-instance');
 const { restoreWorktree } = await import('./restore-worktree');
 const { acquireActiveWorktreeWorkspaces, acquireWorktreeWorkspace, releaseWorktreeWorkspace } =
   await import('./workspace-bridge');
@@ -81,6 +83,19 @@ describe('a call for a lane the boot pass has not reached', () => {
     // A second registration would leave the lane held after its one release.
     await releaseWorktreeWorkspace(LAST);
     expect(workspaceRegistry.get(LAST)).toBeUndefined();
+  });
+
+  // A new lane is read the moment it says it is ready, just before create registers it.
+  it('shares its registration with a create or restore that comes right after', async () => {
+    const read = readLog(LAST);
+    await acquireWorktreeWorkspace(readLaneRow(LAST));
+
+    expect((await read).success).toBe(true);
+    expect(workspaceRegistry.refCount(LAST)).toBe(1);
+    await releaseWorktreeWorkspace(LAST);
+    expect(workspaceRegistry.refCount(LAST)).toBe(0);
+    // One left over would keep fetching the repository until the app closes.
+    expect(repoFetchRegistry.refCount(REPO_ID)).toBe(0);
   });
 
   it('shares the registration with a boot pass that runs meanwhile', async () => {
@@ -153,14 +168,14 @@ describe('a lane that must not be registered', () => {
 });
 
 describe('a lane that goes while it is being read', () => {
-  /** Reads the lane over and over, as the rail's polls do, until `done` settles. */
-  async function readUntil(done: Promise<unknown>): Promise<void> {
+  /** Asks for the lane over and over, as the rail's polls do, until `done` settles. */
+  async function askUntil(done: Promise<unknown>, ask: () => Promise<unknown>): Promise<void> {
     let settled = false;
     void done.finally(() => {
       settled = true;
     });
     while (!settled) {
-      await readLog(LAST);
+      await ask();
       await new Promise((resolve) => setImmediate(resolve));
     }
   }
@@ -168,15 +183,28 @@ describe('a lane that goes while it is being read', () => {
   it.each([
     ['archived', () => archiveWorktree(LAST)],
     ['deleted', () => deleteWorktree(LAST)],
+    ['deleted with its work item', () => deleteWorkItem(ITEM_ID)],
   ])('is not brought back when %s with a registration in flight', async (_what, remove) => {
     const inFlight = readLog(LAST);
     const removal = remove();
-    await readUntil(removal);
+    await askUntil(removal, () => readLog(LAST));
     await inFlight;
 
     expect((await removal).success).toBe(true);
     expect(fs.existsSync(lastPath)).toBe(false);
     expect(workspaceRegistry.get(LAST)).toBeUndefined();
+  });
+
+  // Restore pressed while a delete of the same lane runs.
+  it('is not registered by a restore that overlaps its delete', async () => {
+    const row = readLaneRow(LAST);
+    await acquireWorktreeWorkspace(row);
+    const removal = deleteWorktree(LAST);
+    while (workspaceRegistry.get(LAST)) await new Promise((r) => setImmediate(r));
+    await askUntil(removal, () => Promise.allSettled([acquireWorktreeWorkspace(row)]));
+
+    expect((await removal).success).toBe(true);
+    expect(workspaceRegistry.refCount(LAST)).toBe(0);
   });
 
   it('is not registered by a boot pass that listed it before it was archived', async () => {
@@ -223,6 +251,21 @@ describe('a registration that fails', () => {
     expect(await readRefusal(LAST)).toEqual(first);
 
     vi.setSystemTime(Date.now() + 61_000);
+    expect((await readLog(LAST)).success).toBe(true);
+  });
+
+  // The Files list asks again after 1, 2 and 4 s and then not until it is reopened.
+  it('is tried again within seconds the first time, and later each time it fails again', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    breakRepository();
+    await readRefusal(LAST);
+    vi.setSystemTime(Date.now() + 3_000);
+    await readRefusal(LAST);
+
+    mendRepository();
+    vi.setSystemTime(Date.now() + 3_000);
+    await readRefusal(LAST);
+    vi.setSystemTime(Date.now() + 2_000);
     expect((await readLog(LAST)).success).toBe(true);
   });
 

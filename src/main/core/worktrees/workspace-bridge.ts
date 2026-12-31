@@ -40,9 +40,16 @@ const acquiringByWorktreeId = new Map<string, Promise<Workspace>>();
 /** Lanes whose checkout is being taken away (`withLanesGoing`), each with how many callers do so. */
 const goingWorktreeIds = new Map<string, number>();
 
-/** The last registration a read asked for that failed, so the next polls do not repeat it. */
-const failedByWorktreeId = new Map<string, { message: string; at: number }>();
-const FAILED_REGISTRATION_KEPT_MS = 60_000;
+/**
+ * A lane whose registration failed when a read asked for it. Until `until`
+ * reads get the same answer, so polls do not repeat it without end: briefly
+ * at first, for a cause that passes, then twice as long each time it fails again.
+ */
+const failedByWorktreeId = new Map<string, { message: string; until: number; keptMs: number }>();
+const FIRST_FAILURE_KEPT_MS = 2_000;
+const FAILURE_KEPT_MAX_MS = 60_000;
+
+const BEING_REMOVED = 'This branch is being removed.';
 
 class LaneFolderMissingError extends Error {
   constructor(folder: string) {
@@ -70,46 +77,60 @@ export async function resolveWorkspace(
 ): Promise<Result<Workspace, ResolveWorkspaceError>> {
   const held = workspaceRegistry.get(worktreeId);
   if (held) return ok(held);
-  if (goingWorktreeIds.has(worktreeId)) return notFound('This branch is being removed.');
+  if (goingWorktreeIds.has(worktreeId)) return notFound(BEING_REMOVED);
 
-  let registration = acquiringByWorktreeId.get(worktreeId);
-  if (!registration) {
-    const lane = db
-      .select({ row: workItemWorktrees, provisionStatus: workItems.provisionStatus })
-      .from(workItemWorktrees)
-      .innerJoin(workItems, eq(workItemWorktrees.workItemId, workItems.id))
-      .where(eq(workItemWorktrees.id, worktreeId))
-      .limit(1)
-      .all()[0];
-    if (!lane) return notFound('This branch no longer exists.');
-    if (lane.row.archivedAt !== null) {
-      return notFound('This branch is archived. Restore it to see its files and commits.');
-    }
-    // Until then its row points at the user's own repository, not at a checkout.
-    if (lane.provisionStatus !== 'ready') {
-      return notFound(
-        lane.provisionStatus === 'failed'
-          ? 'This branch could not be created, so it has no folder.'
-          : 'This branch is still being created.'
-      );
-    }
-    const failed = failedByWorktreeId.get(worktreeId);
-    if (failed && Date.now() - failed.at < FAILED_REGISTRATION_KEPT_MS) {
-      return err({ type: 'workspace_failed' as const, message: failed.message });
-    }
-    registration = acquireWorktreeWorkspace(lane.row);
+  const pending = acquiringByWorktreeId.get(worktreeId);
+  if (pending) return settleRegistration(pending);
+
+  const lane = db
+    .select({ row: workItemWorktrees, provisionStatus: workItems.provisionStatus })
+    .from(workItemWorktrees)
+    .innerJoin(workItems, eq(workItemWorktrees.workItemId, workItems.id))
+    .where(eq(workItemWorktrees.id, worktreeId))
+    .limit(1)
+    .all()[0];
+  if (!lane) return notFound('This branch no longer exists.');
+  if (lane.row.archivedAt !== null) {
+    return notFound('This branch is archived. Restore it to see its files and commits.');
+  }
+  // Until then its row points at the user's own repository, not at a checkout.
+  if (lane.provisionStatus !== 'ready') {
+    return notFound(
+      lane.provisionStatus === 'failed'
+        ? 'This branch could not be created, so it has no folder.'
+        : 'This branch is still being created.'
+    );
+  }
+  const failed = failedByWorktreeId.get(worktreeId);
+  if (failed && Date.now() < failed.until) {
+    return err({ type: 'workspace_failed' as const, message: failed.message });
   }
 
+  const result = await settleRegistration(acquireWorktreeWorkspace(lane.row));
+  if (!result.success && result.error.type === 'workspace_failed') {
+    const { message } = result.error;
+    const keptMs = failed
+      ? Math.min(failed.keptMs * 2, FAILURE_KEPT_MAX_MS)
+      : FIRST_FAILURE_KEPT_MS;
+    failedByWorktreeId.set(worktreeId, { message, until: Date.now() + keptMs, keptMs });
+    log.warn('[worktrees] failed to register a lane', { worktreeId, error: message, keptMs });
+  }
+  return result;
+}
+
+async function settleRegistration(
+  registration: Promise<Workspace>
+): Promise<Result<Workspace, ResolveWorkspaceError>> {
   try {
     return ok(await registration);
   } catch (error) {
-    // Looked at again on every read: it costs one file access, and the folder may come back.
+    // Never remembered: looking again costs one file access, and the folder may come back.
     if (error instanceof LaneFolderMissingError) return notFound(error.message);
     const cause = error instanceof Error ? error.message : String(error);
-    const message = `Chord could not open its folder: ${cause}`;
-    log.warn('[worktrees] failed to register a lane', { worktreeId, error: cause });
-    failedByWorktreeId.set(worktreeId, { message, at: Date.now() });
-    return err({ type: 'workspace_failed' as const, message });
+    return err({
+      type: 'workspace_failed' as const,
+      message: `Chord could not open its folder: ${cause}`,
+    });
   }
 }
 
@@ -157,6 +178,8 @@ export async function acquireWorktreeWorkspace(row: WorkItemWorktreeRow): Promis
   // fetch-service ref that no release ever gives back. Share the pending one.
   const pending = acquiringByWorktreeId.get(row.id);
   if (pending) return pending;
+  // Create, Restore and Adopt come here directly, and can overlap a delete.
+  if (goingWorktreeIds.has(row.id)) throw new Error(BEING_REMOVED);
 
   failedByWorktreeId.delete(row.id);
   const acquisition = acquireWorktreeWorkspaceOnce(row).finally(() => {
