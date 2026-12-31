@@ -1,8 +1,8 @@
-import { and, desc, eq, exists, isNull, ne, or } from 'drizzle-orm';
+import { and, desc, ne } from 'drizzle-orm';
 import type { Router } from 'express';
+import { workItemReachableBy } from '../access/resolve-access.js';
 import { db } from '../db/client.js';
-import { resourceMembers } from '../db/schema-sharing.js';
-import { orgMemberships, workItems } from '../db/schema.js';
+import { workItems } from '../db/schema.js';
 import type { AuthenticatedRequest } from '../middleware/auth.js';
 import {
   listArtifactsSharedAlone,
@@ -23,34 +23,11 @@ export function registerSharedWithMeRoute(router: Router): void {
   router.get('/shared-with-me', async (req, res) => {
     const { user } = req as unknown as AuthenticatedRequest;
 
-    // Items reached through the work item itself: a member row, or the
-    // item's team access for a member of its org.
-    const memberRow = db
-      .select({ id: resourceMembers.id })
-      .from(resourceMembers)
-      .where(
-        and(
-          eq(resourceMembers.work_item_id, workItems.id),
-          isNull(resourceMembers.artifact_id),
-          eq(resourceMembers.user_id, user.userId)
-        )
-      );
-    const teamMembership = db
-      .select({ user_id: orgMemberships.user_id })
-      .from(orgMemberships)
-      .where(
-        and(eq(orgMemberships.org_id, workItems.org_id), eq(orgMemberships.user_id, user.userId))
-      );
-
+    // Items reached through the work item itself, not only through artifacts.
     const items = await db
       .select()
       .from(workItems)
-      .where(
-        and(
-          ne(workItems.creator_id, user.userId),
-          or(exists(memberRow), and(eq(workItems.general_access, 'team'), exists(teamMembership)))
-        )
-      )
+      .where(and(ne(workItems.creator_id, user.userId), workItemReachableBy(user.userId)))
       .orderBy(desc(workItems.updated_at));
 
     const urgencyOrder: Record<string, number> = {

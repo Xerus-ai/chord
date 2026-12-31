@@ -19,7 +19,6 @@ import { createBillingRouter } from './routes/billing.js';
 import { startCommandExpirySweep } from './routes/commands-device.js';
 import { mountResourceRoutes } from './routes/mount-resource-routes.js';
 import { registerSyncProfileRoute } from './routes/sync-profile.js';
-import { teamPulseRouter } from './routes/team-pulse.js';
 import { mountPublicWebRoutes } from './web/mount-public-web-routes.js';
 import { ConnectionManager, SERVER_EPOCH } from './ws/connection-manager.js';
 import { createWebSocketServer } from './ws/create-websocket-server.js';
@@ -176,7 +175,6 @@ export function createApp(
 
   mountResourceRoutes(app, connectionManager);
   app.use('/billing', createBillingRouter());
-  app.use('/team-pulse', teamPulseRouter);
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     const message = err instanceof Error ? err.message : 'Internal server error';
