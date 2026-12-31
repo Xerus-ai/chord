@@ -21,7 +21,7 @@ export async function teardownSession(
 ): Promise<void> {
   if (session.chatHandle) {
     try {
-      await withTimeout(session.chatHandle.interrupt(), INTERRUPT_TIMEOUT_MS);
+      await withTimeout(session.chatHandle.interrupt({ closing: true }), INTERRUPT_TIMEOUT_MS);
     } catch (error) {
       log.warn('session-teardown: closing an agent that did not take the interrupt', {
         sessionId: session.sessionId,
