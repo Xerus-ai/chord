@@ -3,7 +3,7 @@ import { StateCard } from '@renderer/lib/components/state-card';
 import { ChatThreadView } from './chat-thread-view';
 import { findSessionWorktree } from './session-tab-model';
 import { TranscriptList } from './transcript-list';
-import { buildSessionTranscript } from './transcript-rows';
+import { buildReadOnlyTranscript } from './transcript-rows';
 import { useAgentTurns } from './turn-stream-context';
 import { useLocalTranscriptSource } from './use-local-transcript-source';
 import { useSessionChatMessages } from './use-session-chat-messages';
@@ -44,7 +44,7 @@ function RetiredAgentChat({ session, agentName }: { session: RetiredSession; age
   const { entries } = useSessionChatMessages(workItemId, session.id);
   const { turns, seedError } = useAgentTurns(session.id);
   const worktrees = useWorkItemWorktrees(workItemId);
-  const items = useMemo(() => buildSessionTranscript(entries, turns), [entries, turns]);
+  const items = useMemo(() => buildReadOnlyTranscript(entries, turns), [entries, turns]);
   const workspaceRoot = findSessionWorktree(worktrees, session.worktreeId)?.path ?? null;
   const { onOpenArtifact } = useLocalTranscriptSource(workItemId, workspaceRoot);
 

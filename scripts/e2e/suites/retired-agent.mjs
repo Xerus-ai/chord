@@ -61,7 +61,6 @@ function writeOldRows(profileDir, workItemId, lane) {
   const db = new DatabaseSync(join(profileDir, 'chord.db'));
   const then = Math.floor(Date.now() / 1000) - 7 * 24 * 3600;
   const ids = { chat: randomUUID(), terminal: randomUUID() };
-  const turnId = randomUUID();
   try {
     db.prepare('UPDATE work_items SET agent_provider = ? WHERE id = ?').run('gemini', workItemId);
     const session = db.prepare(
@@ -71,43 +70,16 @@ function writeOldRows(profileDir, workItemId, lane) {
     );
     for (const kind of ['chat', 'terminal'])
       session.run(ids[kind], workItemId, kind, lane.path, lane.id, then, then);
+    // As the bridge of an agent that ran in a terminal wrote them: replies are text, not turns.
     const message = db.prepare(
       `INSERT INTO chat_messages
-         (id, work_item_id, session_id, sender_type, sender_name, content, message_type, metadata, turn_id, synced_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         (id, work_item_id, session_id, sender_type, sender_name, content, message_type, metadata, synced_at, created_at, created_at_ms)
+       VALUES (?, ?, ?, ?, ?, ?, 'text', '{}', ?, ?, ?)`
     );
-    message.run(
-      randomUUID(),
-      workItemId,
-      ids.chat,
-      'human',
-      'You',
-      PROMPT,
-      'text',
-      '{}',
-      null,
-      then,
-      then
-    );
-    const turn = {
-      turnId,
-      startedAt: then * 1000,
-      completedAt: (then + 5) * 1000,
-      items: [{ id: randomUUID(), kind: 'text', text: REPLY, status: 'completed' }],
-    };
-    message.run(
-      randomUUID(),
-      workItemId,
-      ids.chat,
-      'agent',
-      'Gemini',
-      REPLY,
-      'agent_turn',
-      JSON.stringify(turn),
-      turnId,
-      then,
-      then + 5
-    );
+    const say = (sender, name, text, at) =>
+      message.run(randomUUID(), workItemId, ids.chat, sender, name, text, at, at, at * 1000);
+    say('human', 'You', PROMPT, then);
+    say('agent', 'Gemini', REPLY, then + 5);
     db.prepare(
       `INSERT INTO app_settings (key, value) VALUES ('defaultAgent', '"gemini"')
        ON CONFLICT (key) DO UPDATE SET value = excluded.value`
@@ -144,14 +116,15 @@ async function checkOldSessions(page, item) {
   await railRow(page, 'ended').click();
   const notice = page.getByText(/^Gemini is no longer supported in Chord/);
   await notice.waitFor({ timeout: 30_000 });
-  await page.getByText(PROMPT).first().waitFor({ timeout: 30_000 });
+  // Inside the chat: the rail shows the question too, as the work item's brief.
+  const thread = page.getByTestId('chat-thread').filter({ visible: true });
+  await thread.getByText(PROMPT).waitFor({ timeout: 30_000 });
   await page.waitForTimeout(500);
   await page.screenshot({ path: shot('old-chat') });
   verdict(
     'the old chat shows its history',
-    (await page.getByText(PROMPT).first().isVisible()) &&
-      (await page.getByText(REPLY).first().isVisible()),
-    await page.getByTestId('chat-thread').first().innerText()
+    (await thread.getByText(PROMPT).isVisible()) && (await thread.getByText(REPLY).isVisible()),
+    await thread.innerText()
   );
   verdict(
     'it says Gemini is no longer supported and takes no message',

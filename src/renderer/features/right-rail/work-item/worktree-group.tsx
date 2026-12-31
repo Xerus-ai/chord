@@ -1,4 +1,4 @@
-import { GitPullRequest, Play, Terminal } from 'lucide-react';
+import { GitPullRequest, MessageSquare, Play, Terminal } from 'lucide-react';
 import { labelAgentSession } from '@shared/agent-session-label';
 import { describeCheckoutState, type CheckoutState } from '@shared/work-item-checkout-state';
 import type { Worktree } from '@shared/worktrees';
@@ -9,6 +9,7 @@ import { MiddleTruncate } from '@renderer/lib/components/middle-truncate';
 import { ProviderTile } from '@renderer/lib/components/provider-tile';
 import { statusTextClass, type StatusSignal } from '@renderer/lib/status-dot';
 import { RelativeTime } from '@renderer/lib/ui/relative-time';
+import { findAgentInfo } from '@renderer/utils/agentConfig';
 import { cn } from '@renderer/utils/utils';
 import { ENDED_SESSION_WORD, orderSessionRows, sessionRowStatus } from './session-row-presentation';
 
@@ -235,6 +236,8 @@ function SessionKid({
       <span className="flex w-full items-center gap-1.5">
         {session.kind === 'terminal' ? (
           <Terminal className="size-icon-xs shrink-0 text-text-passive" />
+        ) : !findAgentInfo(session.agentProviderId) ? (
+          <MessageSquare className="size-icon-xs shrink-0 text-text-passive" />
         ) : (
           <span className="flex size-[15px] shrink-0 items-center justify-center">
             <ProviderTile providerId={session.agentProviderId} />
