@@ -38,8 +38,8 @@ const DefaultAgentSettingsCard: React.FC = () => {
       title="Default agent"
       description={
         retiredAgent
-          ? `Your default was ${retiredAgent}, which Chord no longer supports. New work starts with ${defaultName} until you pick another agent.`
-          : 'The agent that will be selected by default when creating a new task.'
+          ? `Your default was ${retiredAgent}, which Chord no longer supports. New work now starts with ${defaultName}. Keep it, or pick another agent.`
+          : 'The agent that will be selected by default when creating a new work item.'
       }
       control={(labelling) => (
         <div className="flex flex-col items-end gap-2">

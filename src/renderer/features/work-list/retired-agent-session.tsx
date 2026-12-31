@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from 'react';
-import { describeRetiredAgent } from '@shared/retired-agents';
+import { ComposerDock, ComposerSurface } from '@renderer/lib/components/chrome/composer-shell';
 import { StateCard } from '@renderer/lib/components/state-card';
 import type { StripTab } from './center-tab';
 import { ChatThreadView } from './chat-thread-view';
@@ -47,7 +47,7 @@ export function RetiredAgentSession({
   return <RetiredAgentChat session={session} agentName={agentName} />;
 }
 
-/** Stands where the composer was. Only the owner can start another session in the work item. */
+/** In the composer's frame, as an ended chat's sentence is. Only the owner can start another session in the work item. */
 export function RetiredAgentNotice({
   agentName,
   viewer,
@@ -56,12 +56,15 @@ export function RetiredAgentNotice({
   viewer: 'owner' | 'member';
 }) {
   return (
-    <p className="shrink-0 border-t border-border-subtle bg-surface px-5 py-4 text-body tracking-body text-text-muted">
-      {viewer === 'owner'
-        ? describeRetiredAgent(agentName).message
-        : `${agentName} is no longer supported in Chord, so nobody can write here.`}{' '}
-      You can still read this chat.
-    </p>
+    <ComposerDock>
+      <ComposerSurface>
+        <p className="text-body tracking-body text-text-muted">
+          {agentName} is no longer supported in Chord. You can still read this chat.
+          {viewer === 'owner' &&
+            ' To go on, start a new session with another agent from the + menu.'}
+        </p>
+      </ComposerSurface>
+    </ComposerDock>
   );
 }
 

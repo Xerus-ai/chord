@@ -200,6 +200,16 @@ async function checkSettings(page) {
   await page.getByRole('button', { name: 'Back to app' }).click();
 }
 
+/** Back from Settings: the work item and its old sessions are where they were, nothing reopened. */
+async function checkStillThere(page) {
+  const tabs = page.getByRole('tab', { name: /Gemini/ });
+  await page.getByRole('button', { name: 'New session', exact: true }).first().waitFor();
+  await page.waitForTimeout(1_500);
+  const kept = await tabs.count();
+  await page.screenshot({ path: shot('back-from-settings') });
+  verdict('both old tabs are still open after Settings', kept === 2, `${kept} tabs`);
+}
+
 async function main() {
   await assertServerHealthy();
   const scratch = createScratchRepo();
@@ -238,6 +248,7 @@ async function main() {
         `agent ${next.agentProvider}`
       );
       await checkSettings(page);
+      await checkStillThere(page);
     } catch (error) {
       // What the user was looking at when a check could not go on.
       await page.screenshot({ path: shot('failure') });
