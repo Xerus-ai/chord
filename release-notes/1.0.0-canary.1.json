@@ -1,0 +1,47 @@
+{
+  "version": "1.0.0-canary.1",
+  "date": "2026-11-25",
+  "title": "The first canary",
+  "summary": "The first public build of Chord, a desktop workspace where your team and your coding agents work on the same pieces of work. It is an early build for people who want to try Chord now, for macOS on Apple silicon, Windows (x64) and Linux (x64).",
+  "media": {
+    "type": "image",
+    "file": "chord-window.jpg",
+    "alt": "A work item in Chord: its plan open in the middle with a teammate and Claude Code editing, the other work items on the left, its ticket, documents, lanes and pull request on the right.",
+    "width": 1241,
+    "height": 641
+  },
+  "highlights": [
+    {
+      "title": "Work items",
+      "body": "Start a piece of work from a name, an issue, a branch or a pull request. Its branch, agent sessions, documents, tickets and pull request stay together in one place."
+    },
+    {
+      "title": "Lanes on their own worktrees",
+      "body": "Each lane is an agent session in its own Git worktree on its own branch, so agents running side by side do not overwrite each other’s files. Solo mode runs one lane at a time in the repository’s own folder instead."
+    },
+    {
+      "title": "The agents you already use",
+      "body": "Codex, Claude Code, Qwen Code, OpenCode, GitHub Copilot and Goose run as a native chat inside Chord. More than a dozen other agent CLIs, including Cursor, Gemini and Amp, run in the built-in terminal. Fork any turn to try another approach, or reset to it to roll the files back."
+    },
+    {
+      "title": "Live documents",
+      "body": "Plans and specs live in the work item and update live for everyone, with each person’s cursor and the agent’s. Comments stay pinned to their passage, any version can be restored, and a document is marked Out of date when the files it describes change."
+    },
+    {
+      "title": "Work with your team",
+      "body": "Share a work item or a single document with the people you invite or with your whole team. Switch on agent driving and teammates who can edit can prompt your agent, approve its plan and answer its permission requests from their own Chord."
+    },
+    {
+      "title": "Commits, pull requests and tickets",
+      "body": "Commit, push and open a GitHub pull request from the right sidebar, follow its checks and reviews there, and hand a failing check to the agent with Fix with AI. Link tickets from Linear, Jira and GitHub Issues."
+    }
+  ],
+  "improvements": [
+    "A repository can name a companion repository, and each lane gets a matching checkout of it.",
+    "Chord tells you when your version is too old for the sync server, and asks you to update."
+  ],
+  "fixes": [
+    "Removing a lane on Windows waits when another program briefly holds its folder, instead of failing.",
+    "Removing a lane stops when its companion repository still holds ignored files."
+  ]
+}

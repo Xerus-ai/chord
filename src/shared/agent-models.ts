@@ -37,16 +37,6 @@ export interface ProviderModelConfig {
 }
 
 const PROVIDER_MODELS: Partial<Record<AgentProviderId, ProviderModelConfig>> = {
-  // PTY chat; `-m` is a global flag and coexists with --resume.
-  gemini: {
-    models: [
-      { id: 'gemini-3-pro-preview', label: 'Gemini 3 Pro' },
-      { id: 'gemini-3-flash-preview', label: 'Gemini 3 Flash' },
-      { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
-      { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash' },
-    ],
-    modelArgs: ['-m', '{model}'],
-  },
   // PTY chat; --model is a global flag. Slugs from cursor.com/docs/models —
   // availability is account-dependent, so an unrecognized slug fails loudly
   // in the session rather than silently.

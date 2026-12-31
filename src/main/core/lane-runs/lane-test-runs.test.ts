@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LANE_PORT_BLOCK_SIZE } from '@main/core/worktrees/lane-env';
+import { db } from '@main/db/client';
+import { workItemWorktrees } from '@main/db/schema-work-items';
 import {
   addLane,
   answer,
@@ -185,6 +187,16 @@ describe('lane test runs and the Run tab', () => {
       scripts: {},
       test: expect.objectContaining({ status: 'idle' }),
     });
+  });
+
+  it('says whether the checkout is one the user adopted, whose skipped setup nobody declined', async () => {
+    await createLane({ scripts: {} });
+    const chordMade = await readLaneRunView(LANE_ID);
+    expect(chordMade.success && chordMade.data.checkoutOrigin).toBe('chord');
+
+    db.update(workItemWorktrees).set({ checkoutOrigin: 'adopted' }).run();
+    const adopted = await readLaneRunView(LANE_ID);
+    expect(adopted.success && adopted.data.checkoutOrigin).toBe('adopted');
   });
 
   it('shows the string-form run script as the one default script, and no scripts when none', async () => {

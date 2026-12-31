@@ -3,6 +3,7 @@ import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseProvisionError } from '@shared/work-item-provision-error';
 import { db } from '@main/db/client';
+import { checkpoints } from '@main/db/schema-checkpoints';
 import { repos } from '@main/db/schema-work-items';
 import {
   closeWorkItemRepo,
@@ -135,6 +136,33 @@ describe('work item create and delete guards', () => {
     expect(fs.readdirSync(lanePoolPath(repo))).toEqual([]);
     expect(await git(['worktree', 'list', '--porcelain'], repo.repoDir)).not.toContain('chord/');
   });
+
+  // Windows reads the disk to compare a short name, so only there can the comparison fail.
+  it.runIf(process.platform === 'win32')(
+    'deletes nothing, checkpoints included, while a registered repository cannot be compared',
+    async () => {
+      const result = await createWorkItem({ name: 'kept', repoPath: repo.repoDir });
+      expect(result.success).toBe(true);
+      if (!result.success) return;
+      const item = await settleWorkItem(result.data.item.id);
+      expect(item.provisionStatus).toBe('ready');
+      const gitRef = 'refs/chord/checkpoints/cp-kept';
+      const commitSha = await git(['rev-parse', 'HEAD'], item.repoPath);
+      await git(['update-ref', gitRef, commitSha], repo.repoDir);
+      db.insert(checkpoints)
+        .values({ id: 'cp-kept', workItemId: item.id, commitSha, gitRef })
+        .run();
+      const unreadable = path.join(repo.root, 'LOOP~1');
+      fs.symlinkSync(unreadable, unreadable, 'junction');
+      db.insert(repos).values({ id: 'repo-lost', path: unreadable, alias: 'lost' }).run();
+
+      await expect(deleteWorkItem(item.id)).rejects.toThrow(/ELOOP/);
+
+      expect(readWorkItem(item.id)).toBeDefined();
+      expect(fs.existsSync(path.join(item.repoPath, '.git'))).toBe(true);
+      expect(await git(['rev-parse', gitRef], repo.repoDir)).toBe(commitSha);
+    }
+  );
 
   describe('deleting a work item whose lane was never created', () => {
     it('never removes the folder registered as the repository, even when it is a linked worktree', async () => {
