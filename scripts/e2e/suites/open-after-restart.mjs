@@ -118,6 +118,8 @@ async function openAndWatch(account, item) {
 
   const changesTab = page.getByRole('tab', { name: 'Changes' });
   await changesTab.click();
+  // Folded until a person opens it.
+  await page.getByRole('button', { name: /^Commits/i }).click();
   const commit = page.getByText(COMMIT).filter({ visible: true }).first();
   const failed = page.getByText(/^(Read|List|Resolve|Compare)[a-z ]* failed|not_found/);
   const seen = new Map();
@@ -138,7 +140,10 @@ async function openAndWatch(account, item) {
     await page.waitForTimeout(100);
   }
   await page.screenshot({ path: shot('after-watching') });
-  const when = (ms) => (ms === null ? `not within ${WATCH_MS} ms` : `${ms} ms after the click`);
+  if (readyAfter === null) {
+    await waitFor(() => readied(account), 120_000, 'every lane to be ready');
+    readyAfter = Date.now() - clicked;
+  }
   verdict(
     'no failed read shows from the click on',
     seen.size === 0,
@@ -146,8 +151,9 @@ async function openAndWatch(account, item) {
   );
   verdict(
     'its commits show before the lanes in line are all ready',
-    commitsAfter !== null && (readyAfter === null || commitsAfter < readyAfter),
-    `commits ${when(commitsAfter)}, all lanes ready ${when(readyAfter)}`
+    commitsAfter !== null && commitsAfter < readyAfter,
+    `commits ${commitsAfter === null ? 'not shown' : `${commitsAfter} ms after the click`}, ` +
+      `all lanes ready ${readyAfter} ms after it`
   );
 
   await page.getByRole('tab', { name: 'Files' }).click();
