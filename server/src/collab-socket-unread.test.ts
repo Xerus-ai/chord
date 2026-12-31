@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { CHORD_VERSION_PARAM, MIN_DESKTOP_VERSION } from '@chord/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { syncRequestFrame, upgradeOutcome } from './test-collab-client.js';
+import { authFrame, queryFrame, syncRequestFrame, upgradeOutcome } from './test-collab-client.js';
 import {
   connect,
   heldMemory,
   joinDocument,
   joinedConnections,
   openDocument,
+  openDocuments,
   startCollab,
   stopCollab,
 } from './test-collab-server.js';
@@ -30,6 +31,16 @@ async function joinedSocket(documentName: string) {
   expect(await upgradeOutcome(socket)).toBe('open');
   await joinDocument(socket, documentName);
   return socket;
+}
+
+/** Buffer bytes something still holds; freed ones leave the count a moment after collection. */
+async function settledBuffers(): Promise<number> {
+  let last = Infinity;
+  for (let held = heldMemory().arrayBuffers; last - held > MIB; held = heldMemory().arrayBuffers) {
+    last = held;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  }
+  return heldMemory().arrayBuffers;
 }
 
 /** An author whose document is 48 MiB, more than the server lets pile up for a client. */
@@ -85,6 +96,49 @@ describe('a collab client that is behind on reading', () => {
         PATIENT
       );
     } finally {
+      author.destroy();
+    }
+  });
+
+  it('does not keep a block of shared memory for each small answer', async () => {
+    const name = `artifact-${randomUUID()}`;
+    const author = openDocument(name);
+    await vi.waitFor(() => expect(author.provider.isSynced).toBe(true), PATIENT);
+    author.document.getMap('images').set('picture', 'x'.repeat(12 * MIB));
+    await vi.waitFor(() => expect(author.provider.unsyncedChanges).toBe(0), PATIENT);
+    // Each message finds the clock 10 ms on, so the limit on messages per second stays far.
+    let clock = Date.now();
+    const now = vi.spyOn(Date, 'now').mockImplementation(() => (clock += 10));
+    try {
+      const socket = await joinedSocket(name);
+      author.destroy();
+      await vi.waitFor(() => expect(joinedConnections()).toBe(1), PATIENT);
+      let answers = 0;
+      socket.on('pong', () => (answers += 1));
+      const before = await settledBuffers();
+      socket.pause();
+      // Fills the kernel's buffers, so that every answer after it waits in the server.
+      socket.send(syncRequestFrame(name));
+      // Joined from two pieces, each message takes half a block of Node's shared
+      // buffer memory: the answer to the next ping starts in a block of its own.
+      const message = Buffer.concat([queryFrame(name)], 4088);
+      for (let i = 0; i < 10_000; i++) {
+        for (let half = 0; half < 2; half++) {
+          socket.send(message.subarray(0, 2000), { fin: false });
+          socket.send(message.subarray(2000));
+        }
+        socket.ping();
+      }
+      // Opened once the server has read everything before it.
+      expect(openDocuments()).toBe(1);
+      socket.send(authFrame(`artifact-${randomUUID()}`));
+      await vi.waitFor(() => expect(openDocuments()).toBe(2), PATIENT);
+      expect((await settledBuffers()) - before).toBeLessThan(40 * MIB);
+      expect(answers).toBe(0);
+      socket.resume();
+      await vi.waitFor(() => expect(answers).toBe(10_000), PATIENT);
+    } finally {
+      now.mockRestore();
       author.destroy();
     }
   });

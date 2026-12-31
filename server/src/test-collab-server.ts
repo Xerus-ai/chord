@@ -17,6 +17,7 @@ import { authFrame, freePort, syncRequestFrame } from './test-collab-client.js';
 export let port: number;
 export let slowDocumentLoads: (ms: number) => void;
 export let joinedConnections: () => number;
+export let openDocuments: () => number;
 let stop: () => Promise<void>;
 let dataDir: string;
 const home = process.cwd();
@@ -41,6 +42,7 @@ export async function startCollab(env: { DEV_MODE: string; TRUST_PROXY?: string 
       onLoadDocument: () => new Promise((resolve) => setTimeout(resolve, ms)),
     });
   joinedConnections = () => server.hocuspocus.getConnectionsCount();
+  openDocuments = () => server.hocuspocus.getDocumentsCount();
   stop = () => server.destroy();
 }
 

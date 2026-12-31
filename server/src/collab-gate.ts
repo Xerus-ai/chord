@@ -19,6 +19,10 @@ const MAX_WAITING_SOCKETS_PER_IP = 50;
 // The same, counting the sockets that were refused a document and stay open.
 const MAX_UNJOINED_SOCKETS_PER_IP = 500;
 
+// Node cuts small Buffers from shared 8 KB blocks, and an answer of a few bytes that a
+// client leaves unread would keep a whole block. On its own it costs what is counted for it.
+Buffer.poolSize = 0;
+
 /**
  * The way into the collab server. Hocuspocus authenticates per document, after
  * the socket is open, and until then keeps whatever the socket sends; its own
