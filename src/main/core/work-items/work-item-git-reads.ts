@@ -114,6 +114,8 @@ async function readModifiedSide(repoPath: string, filePath: string): Promise<str
     const { code } = error as NodeJS.ErrnoException;
     // ENOTDIR: the folder it was in is a file now.
     if (code === 'ENOENT' || code === 'ENOTDIR') return '';
+    // A folder took the place of a file HEAD has: git lists that file as deleted.
+    if (code === 'EISDIR' && (await existsInHead(repoPath, filePath))) return '';
     throw error;
   }
 }
