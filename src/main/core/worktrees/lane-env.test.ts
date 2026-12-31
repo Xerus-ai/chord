@@ -35,6 +35,19 @@ function listen(port: number): Promise<net.Server> {
   });
 }
 
+/** Listens on the first block after `base` it can: Windows reserves runs of ports (EACCES). */
+async function occupyBlockAfter(base: number): Promise<{ server: net.Server; port: number }> {
+  for (let port = base + LANE_PORT_BLOCK_SIZE; port < 60_000; port += LANE_PORT_BLOCK_SIZE) {
+    try {
+      return { server: await listen(port), port };
+    } catch (error) {
+      const { code } = error as NodeJS.ErrnoException;
+      if (code !== 'EACCES' && code !== 'EADDRINUSE') throw error;
+    }
+  }
+  throw new Error(`No port block after ${base} can be listened on`);
+}
+
 describe('lane env', () => {
   beforeEach(() => {
     db.insert(repos).values({ id: 'repo-1', path: REPO_PATH, alias: 'app' }).run();
@@ -85,14 +98,14 @@ describe('lane env', () => {
     insertLane('lane-a');
     const first = await ensureLanePortBlock('lane-a');
     // The next block in order is taken by something outside Chord.
-    const busy = await listen(first + LANE_PORT_BLOCK_SIZE);
+    const busy = await occupyBlockAfter(first);
     try {
       insertLane('lane-b');
       const second = await ensureLanePortBlock('lane-b');
-      expect(second).not.toBe(first + LANE_PORT_BLOCK_SIZE);
+      expect(second).not.toBe(busy.port);
       expect(second).not.toBe(first);
     } finally {
-      busy.close();
+      busy.server.close();
     }
   });
 });

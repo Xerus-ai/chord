@@ -58,7 +58,7 @@ function fwdPassthrough(servers: ServerMap): ServerMap {
   return deepClone(servers);
 }
 
-function fwdGemini(servers: ServerMap): ServerMap {
+function fwdQwen(servers: ServerMap): ServerMap {
   return transformHttpServers(servers, (s) => {
     const url = s.url ?? '';
     const headers: Record<string, string> = {
@@ -139,7 +139,7 @@ function revPassthrough(servers: ServerMap): ServerMap {
   return deepClone(servers);
 }
 
-function revGemini(servers: ServerMap): ServerMap {
+function revQwen(servers: ServerMap): ServerMap {
   const result: ServerMap = {};
   for (const [k, v] of Object.entries(servers)) {
     if (typeof v === 'object' && v !== null && 'httpUrl' in v) {
@@ -219,7 +219,7 @@ function revCopilot(servers: ServerMap): ServerMap {
 
 const FORWARD: Record<AdapterType, (s: ServerMap) => ServerMap> = {
   passthrough: fwdPassthrough,
-  gemini: fwdGemini,
+  qwen: fwdQwen,
   cursor: fwdCursor,
   codex: fwdCodex,
   opencode: fwdOpencode,
@@ -228,7 +228,7 @@ const FORWARD: Record<AdapterType, (s: ServerMap) => ServerMap> = {
 
 const REVERSE: Record<AdapterType, (s: ServerMap) => ServerMap> = {
   passthrough: revPassthrough,
-  gemini: revGemini,
+  qwen: revQwen,
   cursor: revCursor,
   codex: revCodex,
   opencode: revOpencode,

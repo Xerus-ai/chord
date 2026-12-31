@@ -20,8 +20,7 @@ import { pointLaneAtFolder } from './point-lane-at-folder';
 /**
  * Registers the lane's workspace so its Explorer, Source Control and
  * terminals are served. Like a new lane's (`work-item-provisioning.ts`), a
- * failure leaves the panels without a backend until the next boot and must
- * not undo what the user asked for.
+ * failure must not undo what the user asked for: the first read registers it.
  */
 async function acquireLaneWorkspace(laneId: string): Promise<void> {
   const row = findWorktreeRow(laneId);

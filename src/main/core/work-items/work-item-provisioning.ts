@@ -144,9 +144,8 @@ export async function runWorkItemProvisioning(
 
     // Primary row now points at the fresh checkout: publish worktree metadata
     // (a no-op until the item is a sync target) and register the workspace so
-    // `rpc.git.*` / `rpc.fs.*` serve it. A registry failure only leaves the
-    // panels without a backend until the next boot, so it must not mark
-    // provisioning failed.
+    // `rpc.git.*` / `rpc.fs.*` serve it. The first read of the lane
+    // registers it again, so a failure here must not mark provisioning failed.
     scheduleWorktreeCloudSync(id);
     const primary = getPrimaryWorktreeRow(id);
     notifyLaneChanged(primary.id);

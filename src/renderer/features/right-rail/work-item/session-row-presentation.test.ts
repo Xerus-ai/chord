@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { AgentSessionRow } from '@main/db/schema-work-items';
+import type { AgentSessionRow } from '@shared/work-item-rows';
 import { orderSessionRows, sessionRowStatus } from './session-row-presentation';
 
 function session(overrides: Partial<AgentSessionRow> & { id: string }): AgentSessionRow {
@@ -45,6 +45,13 @@ describe('sessionRowStatus', () => {
       signal: 'neutral',
       showAge: true,
     });
+  });
+
+  it('a session of an agent Chord no longer runs reads ended: nothing resumes it', () => {
+    for (const kind of ['chat', 'terminal']) {
+      const old = session({ id: 's-1', kind, agentProviderId: 'gemini', status: 'suspended' });
+      expect(sessionRowStatus(old)).toMatchObject({ live: false, word: 'ended' });
+    }
   });
 
   it('a suspended terminal keeps its lifecycle word: it resumes when opened, not on a send', () => {
