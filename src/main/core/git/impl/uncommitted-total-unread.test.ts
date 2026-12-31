@@ -89,7 +89,7 @@ describe('GitService.getFullStatus with lines it cannot read', () => {
 
   it('counts a new link to a folder on another host as the one line git keeps', async () => {
     fs.mkdirSync(path.join(repo, 'folder'));
-    fs.symlinkSync(path.join(repo, 'folder'), path.join(repo, 'linked'), 'junction');
+    fs.symlinkSync(path.join(repo, 'folder'), path.join(repo, 'linked'), 'dir');
 
     const status = await readStatus(asRemote(new LocalExecutionContext({ root: repo })));
 
