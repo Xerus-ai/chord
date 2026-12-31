@@ -3,7 +3,7 @@ import { err, ok, type Result } from '@shared/result';
 import type { ForkSource } from '@shared/worktrees';
 import { LocalExecutionContext } from '@main/core/execution-context/local-execution-context';
 import type { IExecutionContext } from '@main/core/execution-context/types';
-import { LOCAL_READ_TIMEOUT_MS, within } from '@main/core/git/bounded-git';
+import { LOCAL_READ_TIMEOUT_MS, unlessOutOfTime, within } from '@main/core/git/bounded-git';
 import { readGitFailureOutput } from '@main/core/git/git-failure-output';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
 import { log } from '@main/lib/logger';
@@ -65,10 +65,7 @@ class LaneGit {
   }
 
   async succeeds(args: string[]): Promise<boolean> {
-    return this.run(args).then(
-      () => true,
-      () => false
-    );
+    return this.run(args).then(() => true, unlessOutOfTime(false));
   }
 
   async remotes(): Promise<{ name: string; url: string }[]> {
@@ -91,14 +88,14 @@ class LaneGit {
     }
   }
 
-  async remoteDefaultBranch(remote: string): Promise<string | null> {
+  async remoteDefaultBranch(remote: string, askRemote = true): Promise<string | null> {
     const read = () =>
       this.run(['symbolic-ref', '--short', `refs/remotes/${remote}/HEAD`]).then(
         (ref) => ref.slice(remote.length + 1) || null,
-        () => null
+        unlessOutOfTime(null)
       );
     const recorded = await read();
-    if (recorded) return recorded;
+    if (recorded || !askRemote) return recorded;
     // A remote added by hand (rather than cloned) never recorded its HEAD.
     try {
       await this.network.exec(GIT_EXECUTABLE, ['remote', 'set-head', remote, '--auto'], {
@@ -136,7 +133,9 @@ async function resolveLocalOnlyBase(
 ): Promise<Result<LaneBase, ResolveLaneBaseError>> {
   // With no remote there is nothing upstream to be stale against: the branch
   // the repository itself is on is its default.
-  const checkedOut = await gitOps.run(['symbolic-ref', '--short', 'HEAD']).catch(() => '');
+  const checkedOut = await gitOps
+    .run(['symbolic-ref', '--short', 'HEAD'])
+    .catch(unlessOutOfTime(''));
   if (!checkedOut) {
     return err({
       type: 'base_not_found' as const,
@@ -213,13 +212,17 @@ async function resolveNamedBase(
  */
 export async function resolveDefaultBaseRef(
   repoPath: string,
-  networkContext?: IExecutionContext
+  networkContext?: IExecutionContext,
+  /** False: only what the clone recorded, for a caller that asked the remote just now. */
+  askRemote = true
 ): Promise<Result<string, ResolveLaneBaseError>> {
   const local = new LocalExecutionContext({ root: repoPath });
   const gitOps = new LaneGit(local, networkContext ?? local);
   const remotes = await gitOps.remotes();
   if (remotes.length === 0) {
-    const checkedOut = await gitOps.run(['symbolic-ref', '--short', 'HEAD']).catch(() => '');
+    const checkedOut = await gitOps
+      .run(['symbolic-ref', '--short', 'HEAD'])
+      .catch(unlessOutOfTime(''));
     if (!checkedOut) {
       return err({
         type: 'base_not_found' as const,
@@ -230,7 +233,7 @@ export async function resolveDefaultBaseRef(
     return ok(checkedOut);
   }
   const remote = selectPreferredRemote(undefined, remotes).name;
-  const defaultBranch = await gitOps.remoteDefaultBranch(remote);
+  const defaultBranch = await gitOps.remoteDefaultBranch(remote, askRemote);
   if (!defaultBranch) {
     return err({
       type: 'remote_default_unknown' as const,

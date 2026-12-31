@@ -38,6 +38,17 @@ export function ranOutOfTime(error: unknown): boolean {
   return failure?.killed === true || isTimeoutError(error) || isTimeoutError(failure?.cause);
 }
 
+/**
+ * For a read whose failure is an answer ("there is no such ref"): `answer`,
+ * unless git never got to say so.
+ */
+export function unlessOutOfTime<T>(answer: T): (error: unknown) => T {
+  return (error) => {
+    if (ranOutOfTime(error)) throw error;
+    return answer;
+  };
+}
+
 /** `ctx` with that limit on each `exec`, for a queued operation that also reads. */
 export function limited(ctx: IExecutionContext, limitMs = QUEUED_TIMEOUT_MS): IExecutionContext {
   return {

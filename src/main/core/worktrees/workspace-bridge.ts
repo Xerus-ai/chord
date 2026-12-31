@@ -18,6 +18,7 @@ import { resolveLaneBundle } from './lane-bundle';
 import { isAdoptedLane, resolveApprovedLaneScripts, resolveLaneRuntimeConfig } from './lane-config';
 import { buildLaneEnv } from './lane-env';
 import { approveBundleForLane } from './lane-run-approval';
+import { resolveRegistrationTarget } from './registration-target';
 import { repoFetchRegistry } from './repo-fetch-registry-instance';
 import { resolveMainRepoPathForWorkItem } from './repo-path';
 
@@ -171,25 +172,23 @@ export async function acquireWorktreeWorkspace(row: WorkItemWorktreeRow): Promis
     throw new NoLaneCheckoutError('This branch is being removed.');
   }
 
-  let callOff = () => {};
-  const calledOff = new Promise<never>((_, reject) => {
-    callOff = () => reject(new Error('the branch was removed or moved meanwhile.'));
-  });
-  const workspace = registerLane(row, calledOff).finally(() => {
+  const callingOff = new AbortController();
+  const workspace = registerLane(row, callingOff.signal).finally(() => {
     registeringByWorktreeId.delete(row.id);
   });
-  registeringByWorktreeId.set(row.id, { workspace, callOff });
+  registeringByWorktreeId.set(row.id, { workspace, callOff: () => callingOff.abort() });
   return workspace;
 }
 
-async function registerLane(
-  row: WorkItemWorktreeRow,
-  calledOff: Promise<never>
-): Promise<Workspace> {
+async function registerLane(row: WorkItemWorktreeRow, calledOff: AbortSignal): Promise<Workspace> {
   // Git is read only here, where a removal can call it off instead of waiting for it.
   const { projectId, mainRepoPath, config, laneEnv } = await Promise.race([
-    readLaneForRegistration(row),
-    calledOff,
+    readLaneForRegistration(row, calledOff),
+    new Promise<never>((_, reject) => {
+      calledOff.addEventListener('abort', () =>
+        reject(new Error('the branch was removed or moved meanwhile.'))
+      );
+    }),
   ]);
   const targetBranch = laneEnv.CHORD_DEFAULT_BRANCH;
 
@@ -225,13 +224,13 @@ async function registerLane(
     throw error;
   }
   projectIdByWorktreeId.set(row.id, projectId);
-  for (const listener of registeredListeners) listener(row.id, workspace);
   events.emit(laneRegisteredChannel, { worktreeId: row.id });
+  for (const listener of registeredListeners) listener(row.id, workspace);
   return workspace;
 }
 
 /** What a registration needs from the database, the repository and the disk. */
-async function readLaneForRegistration(row: WorkItemWorktreeRow) {
+async function readLaneForRegistration(row: WorkItemWorktreeRow, calledOff: AbortSignal) {
   if (!(await repoIsOnDisk(row.path))) {
     const what = existsSync(row.path) ? 'is not a git checkout' : 'is missing';
     throw new NoLaneCheckoutError(`Its folder ${what}: ${row.path}`);
@@ -244,15 +243,21 @@ async function readLaneForRegistration(row: WorkItemWorktreeRow) {
   if (!workItem) {
     throw new Error(`Worktree ${row.id} references missing work item ${row.workItemId}`);
   }
-  const mainRepoPath = await resolveMainRepoPathForWorkItem(workItem, row);
+  // Runs in the lane's own folder, which on Windows it keeps from being removed: ended when
+  // called off. Everything after it runs in the repository.
+  const mainRepoPath = await resolveMainRepoPathForWorkItem(workItem, row, calledOff);
+  const known = {
+    sourcePath: mainRepoPath,
+    targetRef: await resolveRegistrationTarget(row, mainRepoPath),
+  };
   return {
     mainRepoPath,
     projectId: workItem.repoId ?? mainRepoPath,
     // `.chord.json` at the lane's target ref — never the checkout's own copy,
     // which the agent working in it can edit. Only what executes nothing is
     // read here; scripts are resolved, approval-checked, when they run.
-    config: await resolveLaneRuntimeConfig(row),
-    laneEnv: await buildLaneEnv(row.id),
+    config: await resolveLaneRuntimeConfig(row, known),
+    laneEnv: await buildLaneEnv(row.id, known),
   };
 }
 
