@@ -14,13 +14,17 @@ import {
   type LaneRemovalRefusal,
 } from '@main/core/work-items/work-item-worktree-git';
 import { db } from '@main/db/client';
-import { agentSessions, workItemWorktrees } from '@main/db/schema-work-items';
+import {
+  agentSessions,
+  workItemWorktrees,
+  type WorkItemWorktreeRow,
+} from '@main/db/schema-work-items';
 import { log } from '@main/lib/logger';
 import { planWorktreeDelete, type DeleteWorktreeDecisionError } from './decisions';
 import { releaseArchiveRefs } from './lane-archive-git';
 import { cancelLaneWaiters } from './lane-readiness';
 import { isRepoCheckout, removeLaneCheckout } from './remove-lane-checkout';
-import { releaseWorktreeWorkspace } from './workspace-bridge';
+import { releaseWorktreeWorkspace, withLanesGoing } from './workspace-bridge';
 import { scheduleWorktreeCloudSync } from './worktree-cloud-sync';
 import { findWorktreeRow, getPrimaryWorktreeRow } from './worktree-lookup';
 
@@ -73,6 +77,30 @@ export async function deleteWorktree(
 
   cancelLaneWaiters(worktreeId, 'lane deleted');
   await stopWorktreeSessions(worktreeId);
+  const removed = await withLanesGoing([worktreeId], () => removeLaneAndRows(row));
+  if (!removed.success) return removed;
+  const { sessionIds } = removed.data;
+  for (const sessionId of sessionIds) forgetEndedSession(sessionId);
+
+  log.info('[worktrees] deleted lane', {
+    workItemId: row.workItemId,
+    worktreeId,
+    branchName: row.branchName,
+    sessions: sessionIds.length,
+  });
+  scheduleWorktreeCloudSync(row.workItemId);
+  if (sessionIds.length > 0) {
+    scheduleSessionCloudSync(row.workItemId);
+    announceSessionsChanged(row.workItemId);
+  }
+  return ok({ workItemId: row.workItemId });
+}
+
+/** Steps 1 (the workspace) to 4 of `deleteWorktree`; the ids of the sessions that went with the lane. */
+async function removeLaneAndRows(
+  row: WorkItemWorktreeRow
+): Promise<Result<{ sessionIds: string[] }, DeleteWorktreeError>> {
+  const worktreeId = row.id;
   await releaseWorktreeWorkspace(worktreeId);
 
   // Refs live in the repo's shared object store, so the primary — which is
@@ -111,18 +139,5 @@ export async function deleteWorktree(
     tx.delete(agentSessions).where(eq(agentSessions.worktreeId, worktreeId)).run();
     tx.delete(workItemWorktrees).where(eq(workItemWorktrees.id, worktreeId)).run();
   });
-  for (const sessionId of sessionIds) forgetEndedSession(sessionId);
-
-  log.info('[worktrees] deleted lane', {
-    workItemId: row.workItemId,
-    worktreeId,
-    branchName: row.branchName,
-    sessions: sessionIds.length,
-  });
-  scheduleWorktreeCloudSync(row.workItemId);
-  if (sessionIds.length > 0) {
-    scheduleSessionCloudSync(row.workItemId);
-    announceSessionsChanged(row.workItemId);
-  }
-  return ok({ workItemId: row.workItemId });
+  return ok({ sessionIds });
 }

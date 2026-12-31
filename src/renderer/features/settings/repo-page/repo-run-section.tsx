@@ -4,6 +4,7 @@ import { laneSetupChangedChannel } from '@shared/events/workItemEvents';
 import type { AgentStartMode, ScriptKind } from '@shared/repo-config';
 import type { RunMode } from '@shared/run-scripts';
 import { SetupLog } from '@renderer/features/work-list/setup-log';
+import { describeSetupStatus } from '@renderer/features/work-list/setup-status-label';
 import { toast } from '@renderer/lib/hooks/use-toast';
 import { events, rpc } from '@renderer/lib/ipc';
 import { Button } from '@renderer/lib/ui/button';
@@ -222,10 +223,11 @@ function RunSetupNow({ repo }: { repo: Repo }) {
                   <div className="truncate font-mono text-tiny tracking-tiny text-text-passive">
                     {lane.branchName ?? lane.path}
                   </div>
+                  {/* On its own line: beside the name, a long one left the name no room. */}
+                  <div className="text-tiny tracking-tiny text-text-passive">
+                    {describeSetupStatus(lane)}
+                  </div>
                 </div>
-                <span className="shrink-0 text-tiny tracking-tiny text-text-passive">
-                  {lane.setupStatus ? `Setup ${lane.setupStatus}` : 'Setup not tracked'}
-                </span>
                 {lane.setupStatus && (
                   <Button
                     variant="ghost"

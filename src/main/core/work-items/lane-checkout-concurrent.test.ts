@@ -125,7 +125,10 @@ describe('lane checkouts changed at the same time', () => {
 
     const [, refused, made] = await Promise.all([
       removeWorkItemWorktree(gone.worktreePath),
-      restoreLaneCheckout(repoDir, back.worktreePath, 'a/back'),
+      // As `restoreWorktree` calls it: inside the repository's turn.
+      withWorktreeLock({ repoPaths: [repoDir], poolPath }, () =>
+        restoreLaneCheckout(repoDir, back.worktreePath, 'a/back')
+      ),
       create('a/made'),
     ]);
 

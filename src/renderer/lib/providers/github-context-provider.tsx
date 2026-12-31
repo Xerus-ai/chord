@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
   githubAuthErrorChannel,
@@ -17,6 +17,7 @@ import {
   type GithubStatusFreshness,
 } from '@renderer/lib/providers/github-status-state';
 import { log } from '@renderer/utils/logger';
+import { GITHUB_STATUS_KEY, useGithubStatus } from '../hooks/use-github-status';
 import { useToast } from '../hooks/use-toast';
 import { useAccountSession, useFetchAccountHealth } from '../hooks/useAccount';
 import { useModalContext } from '../modal/modal-provider';
@@ -56,7 +57,6 @@ type GithubContextValue = {
   checkStatus: () => Promise<GitHubStatusResponse>;
 };
 
-const GITHUB_STATUS_KEY = ['github:status'] as const;
 const ISSUE_CONNECTION_STATUS_QUERY_KEY = ['issues:connection-status'] as const;
 
 const GithubContext = createContext<GithubContextValue | null>(null);
@@ -77,12 +77,7 @@ export function GithubContextProvider({ children }: { children: React.ReactNode 
     isFetching,
     error: statusQueryError,
     refetch: refetchStatus,
-  } = useQuery<GitHubStatusResponse>({
-    queryKey: GITHUB_STATUS_KEY,
-    queryFn: () => rpc.github.getStatus(),
-    staleTime: 30_000,
-    refetchOnWindowFocus: true,
-  });
+  } = useGithubStatus();
 
   const authenticated = statusData?.authenticated ?? false;
   const user: GitHubUser | null = statusData?.user ?? null;

@@ -1,6 +1,6 @@
 import { useHotkey } from '@tanstack/react-hotkeys';
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
-import type { WorkItemRow } from '@main/db/schema-work-items';
+import type { WorkItemRow } from '@shared/work-item-rows';
 import { useWorkItemArtifacts } from '@renderer/features/artifacts/use-work-item-artifacts';
 import { LocalWorkItemRail } from '@renderer/features/right-rail/local-rail';
 import { useAppSettingsKey } from '@renderer/features/settings/use-app-settings-key';

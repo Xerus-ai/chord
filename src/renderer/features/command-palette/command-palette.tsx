@@ -9,7 +9,7 @@ import {
 } from 'cmdk';
 import { Circle, FileText, GitPullRequest, MessageSquare, Search } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import type { WorkItemRow } from '@main/db/schema-work-items';
+import type { WorkItemRow } from '@shared/work-item-rows';
 import { artifactPathTab } from '@renderer/features/work-list/center-tab';
 import { openCenterTab } from '@renderer/features/work-list/center-tabs-store';
 import { rpc } from '@renderer/lib/ipc';

@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import type { WorkItemRow } from '@main/db/schema-work-items';
+import type { WorkItemRow } from '@shared/work-item-rows';
 import { useLanePullRequests } from '@renderer/features/work-list/use-lane-pull-requests';
 import { useWorkItemSource } from '@renderer/features/work-list/work-item-source';
 import type { StatusSignal } from '@renderer/lib/status-dot';

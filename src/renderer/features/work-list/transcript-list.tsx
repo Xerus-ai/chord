@@ -1,6 +1,7 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAccountSession } from '@renderer/lib/hooks/useAccount';
+import { findAgentBylines } from './agent-bylines';
 import { AgentTurnView } from './agent-turn';
 import { MessageRow, SystemEventRow } from './chat-message-row';
 import { findForgottenRows } from './history-reset-rows';
@@ -89,6 +90,8 @@ export function TranscriptList({
 
   // What a Reset dropped from an agent's memory renders dimmed, for everyone.
   const forgotten = useMemo(() => findForgottenRows(items), [items]);
+  // Who is speaking, where the chat holds more than one agent.
+  const bylines = useMemo(() => findAgentBylines(items), [items]);
   // Kept per handlers: a turn whose Reset did not change keeps its object, so
   // the memoized turn rows don't all re-render on every streamed item.
   const historyCacheRef = useRef<{
@@ -318,6 +321,7 @@ export function TranscriptList({
             const entryId = item.type === 'message' ? item.entry.id : undefined;
             const litHere = lit !== null && lit.id === entryId;
             const forgottenRow = forgotten.get(virtualRow.index);
+            const byline = bylines.get(virtualRow.index);
             return (
               <div
                 key={virtualRow.key}
@@ -343,6 +347,11 @@ export function TranscriptList({
                 <div
                   className={`flex flex-col rounded-md transition-colors duration-1000 ease-out motion-reduce:transition-none ${litHere && !lit.fading ? 'bg-reveal-bg' : ''} ${forgottenRow ? 'opacity-50' : ''}`}
                 >
+                  {byline && (
+                    <div className="mb-1 text-tiny tracking-tiny font-medium text-text-muted">
+                      {byline}
+                    </div>
+                  )}
                   {item.type === 'turn' ? (
                     <AgentTurnView
                       turn={item.turn}

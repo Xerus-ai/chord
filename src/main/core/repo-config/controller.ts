@@ -1,8 +1,10 @@
 import { and, eq, isNull } from 'drizzle-orm';
 import { ZodError } from 'zod';
+import type { LaneSetupStatus } from '@shared/events/workItemEvents';
 import { createRPCController } from '@shared/ipc/rpc';
 import type { JustMePatch, TeamConfigPatch } from '@shared/repo-config';
 import { err, ok } from '@shared/result';
+import type { CheckoutOrigin } from '@shared/worktree-sources';
 import { revokeAllApprovals, revokeRepoApproval } from '@main/core/workspaces/script-approval';
 import { db } from '@main/db/client';
 import { repos, workItems, workItemWorktrees } from '@main/db/schema-work-items';
@@ -86,12 +88,18 @@ const handlers = {
         branchName: workItemWorktrees.branchName,
         path: workItemWorktrees.path,
         setupStatus: workItemWorktrees.setupStatus,
+        checkoutOrigin: workItemWorktrees.checkoutOrigin,
       })
       .from(workItemWorktrees)
       .innerJoin(workItems, eq(workItems.id, workItemWorktrees.workItemId))
       .where(and(eq(workItems.repoId, repoId), isNull(workItemWorktrees.archivedAt)))
       .orderBy(workItems.name)
-      .all();
+      .all()
+      .map((lane) => ({
+        ...lane,
+        setupStatus: lane.setupStatus as LaneSetupStatus | null,
+        checkoutOrigin: lane.checkoutOrigin as CheckoutOrigin,
+      }));
     return ok({ lanes });
   },
 };

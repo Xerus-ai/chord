@@ -17,6 +17,7 @@
 // text inside a fence no finding can close. Either variable missing under Actions exits 2.
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const VERDICTS = new Set(['APPROVE', 'REQUEST_CHANGES']);
 const MAX_DESCRIPTION = 140; // GitHub's limit on a commit status description
@@ -126,4 +127,4 @@ function main() {
   process.stdout.write(`state=${state}\ndescription=${description.replace(/[\r\n]+/g, ' ')}\n`);
 }
 
-main();
+if (import.meta.url === pathToFileURL(process.argv[1]).href) main();

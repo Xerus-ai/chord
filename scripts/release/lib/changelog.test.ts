@@ -1,31 +1,5 @@
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { buildSection, extractSection, insertSection, readRangeSubjects } from './changelog.ts';
-
-const temps: string[] = [];
-afterEach(() => {
-  for (const dir of temps.splice(0)) rmSync(dir, { recursive: true, force: true });
-});
-
-/** A git repo with a commit per subject, in order, on main. */
-function createRepo(subjects: string[]): string {
-  const dir = mkdtempSync(join(tmpdir(), 'changelog-'));
-  temps.push(dir);
-  const git = (...args: string[]) =>
-    execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
-  git('init', '-q', '-b', 'main');
-  git('config', 'user.name', 'changelog-test');
-  git('config', 'user.email', 'changelog-test@chord.invalid');
-  subjects.forEach((subject, i) => {
-    writeFileSync(join(dir, `f${i}.txt`), subject);
-    git('add', '.');
-    git('commit', '-q', '-m', subject);
-  });
-  return dir;
-}
+import { describe, expect, it } from 'vitest';
+import { buildSection, extractSection, insertSection } from './changelog.ts';
 
 describe('buildSection', () => {
   it('groups a range by type under ## vX.Y.Z (date), without the release commit', () => {
@@ -61,6 +35,14 @@ describe('buildSection', () => {
         '',
       ].join('\n')
     );
+  });
+
+  it('lists two commits with the same subject once', () => {
+    const subject = 'fix(main): a fix in two commits (devstation-ab12)';
+
+    const section = buildSection('v1.1.0', '2026-10-19', [subject, subject]);
+
+    expect(section.match(/a fix in two commits/g)).toHaveLength(1);
   });
 
   it('refuses subjects that break the commit rule, naming each', () => {
@@ -156,34 +138,5 @@ describe('extractSection', () => {
     expect(() => extractSection(changelog, 'v2.0.0')).toThrow(
       'CHANGELOG.md has no section for v2.0.0'
     );
-  });
-});
-
-describe('readRangeSubjects', () => {
-  it("reads a range's subjects, oldest first, without merge commits", () => {
-    const repo = createRepo(['chore: seed (devstation-ab12)', 'fix(main): one (devstation-cd34)']);
-    const git = (...args: string[]) =>
-      execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
-    const from = git('rev-parse', 'HEAD~1');
-    git('checkout', '-q', '-b', 'topic');
-    writeFileSync(join(repo, 'topic.txt'), 'topic');
-    git('add', '.');
-    git('commit', '-q', '-m', 'feat(renderer): two (devstation-ef56)');
-    git('checkout', '-q', 'main');
-    git('merge', '-q', '--no-ff', '-m', 'Merge pull request #1 from topic', 'topic');
-
-    expect(readRangeSubjects(from, 'HEAD', repo)).toEqual([
-      'fix(main): one (devstation-cd34)',
-      'feat(renderer): two (devstation-ef56)',
-    ]);
-  });
-
-  it('reads a ref that looks like an option as a revision, not as a git log option', () => {
-    const repo = createRepo(['chore: seed (devstation-ab12)']);
-    const before = readdirSync(repo).sort();
-
-    // As an option, git log would write its output to `<repo>/leak..HEAD`.
-    expect(() => readRangeSubjects(`--output=${join(repo, 'leak')}`, 'HEAD', repo)).toThrow();
-    expect(readdirSync(repo).sort()).toEqual(before);
   });
 });

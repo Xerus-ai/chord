@@ -36,19 +36,12 @@ describe('getAgentMcpMeta', () => {
     expect(meta!.adapter).toBe('passthrough');
   });
 
-  it('returns correct meta for gemini', () => {
-    const meta = getAgentMcpMeta('gemini', HOME);
-    expect(meta).toBeDefined();
-    expect(meta!.configPath).toBe(join('/home/testuser', '.gemini', 'settings.json'));
-    expect(meta!.serversPath).toEqual(['mcpServers']);
-    expect(meta!.adapter).toBe('gemini');
-  });
-
-  it('returns correct meta for qwen (uses gemini adapter)', () => {
+  it('returns correct meta for qwen', () => {
     const meta = getAgentMcpMeta('qwen', HOME);
     expect(meta).toBeDefined();
     expect(meta!.configPath).toBe(join('/home/testuser', '.qwen', 'settings.json'));
-    expect(meta!.adapter).toBe('gemini');
+    expect(meta!.serversPath).toEqual(['mcpServers']);
+    expect(meta!.adapter).toBe('qwen');
   });
 
   it('returns correct meta for opencode', () => {
@@ -82,11 +75,12 @@ describe('getAgentMcpMeta', () => {
     expect(ids).toContain('cursor');
     expect(ids).toContain('codex');
     expect(ids).toContain('amp');
-    expect(ids).toContain('gemini');
     expect(ids).toContain('qwen');
+    // Retired: Chord leaves the user's ~/.gemini/settings.json alone.
+    expect(ids).not.toContain('gemini');
     expect(ids).toContain('opencode');
     expect(ids).toContain('copilot');
     expect(ids).toContain('droid');
-    expect(ids.length).toBe(9);
+    expect(ids.length).toBe(8);
   });
 });
