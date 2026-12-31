@@ -1,10 +1,10 @@
 import { GitPullRequest, MessageSquare, Play, Terminal } from 'lucide-react';
 import { labelAgentSession } from '@shared/agent-session-label';
 import { getRetiredAgentName } from '@shared/retired-agents';
+import type { SessionRowSummary } from '@shared/session-row-summary';
 import { describeCheckoutState, type CheckoutState } from '@shared/work-item-checkout-state';
+import type { AgentSessionRow } from '@shared/work-item-rows';
 import type { Worktree } from '@shared/worktrees';
-import type { SessionRowSummary } from '@main/core/agent-sessions/session-row-summaries';
-import type { AgentSessionRow } from '@main/db/schema-work-items';
 import { DiffText } from '@renderer/lib/components/diff-counts';
 import { MiddleTruncate } from '@renderer/lib/components/middle-truncate';
 import { ProviderTile } from '@renderer/lib/components/provider-tile';

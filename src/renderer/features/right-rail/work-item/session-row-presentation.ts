@@ -1,5 +1,5 @@
 import { getRetiredAgentName } from '@shared/retired-agents';
-import type { AgentSessionRow } from '@main/db/schema-work-items';
+import type { AgentSessionRow } from '@shared/work-item-rows';
 import type { StatusSignal } from '@renderer/lib/status-dot';
 
 /**

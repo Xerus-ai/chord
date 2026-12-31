@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo } from 'react';
+import type { CheckpointRow } from '@shared/checkpoints';
 import { checkpointSavedChannel } from '@shared/events/checkpointEvents';
-import type { CheckpointRow } from '@main/db/schema-checkpoints';
 import { events, rpc } from '@renderer/lib/ipc';
 import { describeRpcFailure } from './describe-action-failure';
 import type { TurnHistoryHandlers } from './turn-history-actions';

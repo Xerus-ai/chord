@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import { workItemProvisionChangedChannel } from '@shared/events/workItemEvents';
-import type { WorkItemRow } from '@main/db/schema-work-items';
+import type { WorkItemRow } from '@shared/work-item-rows';
 import { events, rpc } from '@renderer/lib/ipc';
 import { queryClient } from '@renderer/lib/query-client';
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { AgentSessionRow } from '@main/db/schema-work-items';
+import type { AgentSessionRow } from '@shared/work-item-rows';
 import { orderSessionRows, sessionRowStatus } from './session-row-presentation';
 
 function session(overrides: Partial<AgentSessionRow> & { id: string }): AgentSessionRow {

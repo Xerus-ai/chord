@@ -2,7 +2,7 @@ import { Link2, Send } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgentProviderId } from '@shared/agent-provider-registry';
 import { resolveDefaultAgent } from '@shared/retired-agents';
-import type { RepoRow } from '@main/db/schema-work-items';
+import type { RepoRow } from '@shared/work-item-rows';
 import {
   buildCreateWorkItemArgs,
   toTicketLink,

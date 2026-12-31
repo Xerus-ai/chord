@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { isValidProviderId, type AgentProviderId } from '@shared/agent-provider-registry';
 import { getProvider } from '@shared/agent-providers';
 import { getRetiredAgentName } from '@shared/retired-agents';
-import type { AgentSessionRow } from '@main/db/schema-work-items';
+import type { AgentSessionRow } from '@shared/work-item-rows';
 import { useLocalSharingAvailabilityOf } from '@renderer/features/sharing/use-local-sharing-availability';
 import { StateCard } from '@renderer/lib/components/state-card';
 import { toast } from '@renderer/lib/hooks/use-toast';

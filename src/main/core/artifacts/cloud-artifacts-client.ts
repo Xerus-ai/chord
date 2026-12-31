@@ -1,11 +1,12 @@
 import type { ArtifactCommentImport } from '@chord/protocol';
 import type { ArtifactRenderClass } from '@shared/artifact-render-class';
+import type { ArtifactStatus } from '@shared/artifacts';
 import {
   cloudFetch,
   toSendResult,
   type SendResult,
 } from '@main/core/work-items/cloud-work-items-client';
-import type { ArtifactStatus, ArtifactVersionTrigger } from './artifact-utils';
+import type { ArtifactVersionTrigger } from './artifact-utils';
 
 export interface CloudArtifactCreatePayload {
   work_item_id: string;

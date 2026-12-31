@@ -1,10 +1,10 @@
 import { eq } from 'drizzle-orm';
+import type { ArtifactStatus } from '@shared/artifacts';
 import { syncQueueService } from '@main/core/work-items/sync-queue-service';
 import { db } from '@main/db/client';
 import { artifacts } from '@main/db/schema-artifacts';
 import { resolveStoredArtifactPath } from './artifact-file-path';
 import { artifactRegisterPayload } from './artifact-register-payload';
-import type { ArtifactStatus } from './artifact-utils';
 
 /**
  * Sets an artifact's status, and re-registers it with the cloud so teammates
