@@ -171,6 +171,8 @@ describe("a teammate in the owner's chats", () => {
     await expect.element(page.getByText('Drop one of the two redirects.')).toBeVisible();
     await expect.element(notice()).toBeVisible();
     await expect.element(page.getByText(/You can still read this chat/)).toBeVisible();
+    // Only the owner can start another session in the work item.
+    expect(page.getByText(/start a new session/).query()).toBeNull();
     expect(messageField().query()).toBeNull();
   });
 
@@ -179,6 +181,7 @@ describe("a teammate in the owner's chats", () => {
 
     await expect.element(page.getByText('No messages yet')).toBeVisible();
     await expect.element(messageField()).toBeVisible();
+    await expect.element(messageField()).toBeEnabled();
     expect(notice().query()).toBeNull();
   });
 });
