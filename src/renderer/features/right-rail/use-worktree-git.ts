@@ -1,7 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo } from 'react';
+import { laneRegisteredChannel } from '@shared/events/workItemEvents';
 import { describeRpcFailure } from '@renderer/features/work-list/describe-action-failure';
-import { rpc } from '@renderer/lib/ipc';
+import { events, rpc } from '@renderer/lib/ipc';
+import { queryClient } from '@renderer/lib/query-client';
+import { refetchFailedLaneReads } from './lane-read-recovery';
 import { separateConflicts } from './worktree-status';
 
 /**
@@ -24,6 +27,13 @@ export function useWorktreeProject(worktreeId: string | null) {
     },
     enabled: !!worktreeId,
     staleTime: Infinity,
+  });
+}
+
+/** Main says when it can serve a lane; until then the lane's reads fail. */
+export function wireLaneReadRecovery(): void {
+  events.on(laneRegisteredChannel, ({ worktreeId }) => {
+    void refetchFailedLaneReads(queryClient, worktreeId);
   });
 }
 
