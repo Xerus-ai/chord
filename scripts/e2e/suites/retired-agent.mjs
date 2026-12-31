@@ -26,6 +26,7 @@
 // e2e-proves: src/renderer/features/create-work-item/create-work-item-dialog.tsx
 // e2e-proves: src/renderer/utils/agentConfig.ts, src/renderer/lib/providers/meta.ts
 // e2e-proves: src/renderer/features/settings/components/DefaultAgentSettingsCard.tsx
+// e2e-proves: src/renderer/features/settings/settings-cards.ts
 // e2e-needs: neon
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -220,6 +221,20 @@ async function checkSettings(page) {
     !/Gemini/.test(text) && /Claude Code/.test(text),
     'no mention left'
   );
+  const search = page.getByLabel('Search settings');
+  await search.fill('codex');
+  const none = page.getByText(/^No settings match/);
+  await page.waitForTimeout(500);
+  const finds = (await none.count()) === 0;
+  await search.fill('gemini');
+  await none.waitFor({ timeout: 15_000 });
+  await page.screenshot({ path: shot('settings-search') });
+  verdict(
+    'searching Settings finds Codex, and nothing for Gemini',
+    finds && (await none.isVisible()),
+    await none.innerText()
+  );
+  await search.fill('');
   await page.getByRole('button', { name: 'Back to app' }).click();
 }
 
