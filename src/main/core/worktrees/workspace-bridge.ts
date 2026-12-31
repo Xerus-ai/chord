@@ -50,8 +50,6 @@ const registeringByWorktreeId = new Map<string, Registration>();
 /** Lanes whose checkout is being taken away (`withLanesGoing`), each with how many callers do so. */
 const goingWorktreeIds = new Map<string, number>();
 
-const BEING_REMOVED = 'This branch is being removed.';
-
 class NoLaneCheckoutError extends Error {}
 
 const registeredListeners = new Set<(worktreeId: string, workspace: Workspace) => void>();
@@ -84,7 +82,6 @@ export async function resolveWorkspace(
 ): Promise<Result<Workspace, ResolveWorkspaceError>> {
   const held = workspaceRegistry.get(worktreeId);
   if (held) return ok(held);
-  if (goingWorktreeIds.has(worktreeId)) return notFound(BEING_REMOVED);
 
   try {
     const registering = registeringByWorktreeId.get(worktreeId);
@@ -169,8 +166,10 @@ export async function acquireWorktreeWorkspace(row: WorkItemWorktreeRow): Promis
   // fetch-service ref that no release ever gives back. Share the pending one.
   const registering = registeringByWorktreeId.get(row.id);
   if (registering) return registering.workspace;
-  // Create, Restore and Adopt come here directly, and can overlap a delete.
-  if (goingWorktreeIds.has(row.id)) throw new Error(BEING_REMOVED);
+  // For reads, and for Create, Restore and Adopt, which come here directly.
+  if (goingWorktreeIds.has(row.id)) {
+    throw new NoLaneCheckoutError('This branch is being removed.');
+  }
 
   let callOff = () => {};
   const calledOff = new Promise<never>((_, reject) => {
