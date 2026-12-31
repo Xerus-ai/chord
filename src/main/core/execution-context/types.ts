@@ -31,7 +31,7 @@ export interface IExecutionContext {
    */
   readonly supportsLocalSpawn: boolean;
 
-  /** Run a command and buffer all output. Rejects on non-zero exit code. */
+  /** Run a command and buffer all output. Rejects on non-zero exit code, with it as the error's `code`. */
   exec(command: string, args?: string[], opts?: ExecOptions): Promise<ExecResult>;
 
   /**

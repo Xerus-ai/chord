@@ -78,11 +78,22 @@ export function mapAcpPromptUsage(reply: {
 }): UsageInfo | null {
   const { usage } = reply;
   if (usage === undefined || usage === null) return null;
-  const { inputTokens, outputTokens } = usage as Record<string, unknown>;
-  if (typeof inputTokens !== 'number' || typeof outputTokens !== 'number') {
+  const { inputTokens, outputTokens, cachedReadTokens, cachedWriteTokens } = usage as Record<
+    string,
+    unknown
+  >;
+  // ACP counts cached input apart from `inputTokens`, and an agent may leave it out.
+  const cachedRead = cachedReadTokens ?? 0;
+  const cachedWrite = cachedWriteTokens ?? 0;
+  if (
+    typeof inputTokens !== 'number' ||
+    typeof outputTokens !== 'number' ||
+    typeof cachedRead !== 'number' ||
+    typeof cachedWrite !== 'number'
+  ) {
     throw new Error(`Malformed ACP prompt usage: ${JSON.stringify(usage)}`);
   }
-  return { inputTokens, outputTokens };
+  return { inputTokens: inputTokens + cachedRead + cachedWrite, outputTokens };
 }
 
 /**

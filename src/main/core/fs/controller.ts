@@ -2,8 +2,8 @@ import { planEventChannel } from '@shared/events/appEvents';
 import { fsWatchEventChannel } from '@shared/events/fsEvents';
 import { createRPCController } from '@shared/ipc/rpc';
 import { err, ok } from '@shared/result';
+import { resolveWorkspace } from '@main/core/worktrees/workspace-bridge';
 import { events } from '@main/lib/events';
-import { resolveWorkspace } from '../projects/utils';
 import { filesArgSchemas } from './controller-args';
 import {
   FileSystemErrorCodes,
@@ -27,9 +27,9 @@ const handlers = {
     dirPath: string,
     options?: ListOptions
   ) => {
-    const env = resolveWorkspace(projectId, workspaceId);
-    if (!env)
-      return err({ type: 'not_found' as const, entity: 'filesystem' as const, detail: undefined });
+    const lane = await resolveWorkspace(workspaceId);
+    if (!lane.success) return lane;
+    const env = lane.data;
 
     try {
       const result = await env.fs.list(dirPath, options);
@@ -40,9 +40,9 @@ const handlers = {
   },
 
   readFile: async (projectId: string, workspaceId: string, filePath: string, maxBytes?: number) => {
-    const env = resolveWorkspace(projectId, workspaceId);
-    if (!env)
-      return err({ type: 'not_found' as const, entity: 'filesystem' as const, detail: undefined });
+    const lane = await resolveWorkspace(workspaceId);
+    if (!lane.success) return lane;
+    const env = lane.data;
 
     try {
       const result = await env.fs.read(filePath, maxBytes);
@@ -53,9 +53,9 @@ const handlers = {
   },
 
   writeFile: async (projectId: string, workspaceId: string, filePath: string, content: string) => {
-    const env = resolveWorkspace(projectId, workspaceId);
-    if (!env)
-      return err({ type: 'not_found' as const, entity: 'filesystem' as const, detail: undefined });
+    const lane = await resolveWorkspace(workspaceId);
+    if (!lane.success) return lane;
+    const env = lane.data;
 
     try {
       const result = await env.fs.write(filePath, content);
@@ -77,9 +77,9 @@ const handlers = {
   },
 
   removeFile: async (projectId: string, workspaceId: string, filePath: string) => {
-    const env = resolveWorkspace(projectId, workspaceId);
-    if (!env)
-      return err({ type: 'not_found' as const, entity: 'filesystem' as const, detail: undefined });
+    const lane = await resolveWorkspace(workspaceId);
+    if (!lane.success) return lane;
+    const env = lane.data;
 
     if (!env.fs.remove) {
       return err({
@@ -108,9 +108,9 @@ const handlers = {
   },
 
   readImage: async (projectId: string, workspaceId: string, filePath: string) => {
-    const env = resolveWorkspace(projectId, workspaceId);
-    if (!env)
-      return err({ type: 'not_found' as const, entity: 'filesystem' as const, detail: undefined });
+    const lane = await resolveWorkspace(workspaceId);
+    if (!lane.success) return lane;
+    const env = lane.data;
 
     if (!env.fs.readImage) {
       return err({
@@ -133,9 +133,9 @@ const handlers = {
     query: string,
     options?: SearchOptions
   ) => {
-    const env = resolveWorkspace(projectId, workspaceId);
-    if (!env)
-      return err({ type: 'not_found' as const, entity: 'filesystem' as const, detail: undefined });
+    const lane = await resolveWorkspace(workspaceId);
+    if (!lane.success) return lane;
+    const env = lane.data;
 
     try {
       const result = await env.fs.search(query, options);
@@ -146,9 +146,9 @@ const handlers = {
   },
 
   statFile: async (projectId: string, workspaceId: string, filePath: string) => {
-    const env = resolveWorkspace(projectId, workspaceId);
-    if (!env)
-      return err({ type: 'not_found' as const, entity: 'filesystem' as const, detail: undefined });
+    const lane = await resolveWorkspace(workspaceId);
+    if (!lane.success) return lane;
+    const env = lane.data;
 
     try {
       const entry = await env.fs.stat(filePath);
@@ -159,9 +159,9 @@ const handlers = {
   },
 
   fileExists: async (projectId: string, workspaceId: string, filePath: string) => {
-    const env = resolveWorkspace(projectId, workspaceId);
-    if (!env)
-      return err({ type: 'not_found' as const, entity: 'filesystem' as const, detail: undefined });
+    const lane = await resolveWorkspace(workspaceId);
+    if (!lane.success) return lane;
+    const env = lane.data;
 
     try {
       const exists = await env.fs.exists(filePath);
@@ -177,26 +177,28 @@ const handlers = {
     paths: string[],
     label = 'default'
   ) => {
-    const env = resolveWorkspace(projectId, workspaceId);
-    if (!env) {
-      return err({ type: 'not_found' as const, entity: 'filesystem' as const, detail: undefined });
-    }
-
-    if (!env.fs.watch) {
-      return ok({ supported: false as const });
-    }
-
+    // Asked for before the lane is waited for, so a watchStop that comes
+    // meanwhile takes it back: a watcher nobody stops keeps the folder open.
     const key = `${projectId}::${workspaceId}`;
-    const groups = watcherLabeledPaths.get(key) ?? new Map<string, string[]>();
-    groups.set(label, paths);
-    watcherLabeledPaths.set(key, groups);
+    const asked = watcherLabeledPaths.get(key) ?? new Map<string, string[]>();
+    asked.set(label, paths);
+    watcherLabeledPaths.set(key, asked);
+
+    const lane = await resolveWorkspace(workspaceId);
+    const groups = watcherLabeledPaths.get(key);
+    if (!lane.success || !lane.data.fs.watch) {
+      if (groups?.get(label) === paths) groups.delete(label);
+      if (groups?.size === 0) watcherLabeledPaths.delete(key);
+      return lane.success ? ok({ supported: false as const }) : lane;
+    }
+    if (!groups?.has(label)) return ok({ supported: true as const });
     const union = [...new Set([...groups.values()].flat())];
 
     const existing = watcherRegistry.get(key);
     if (existing) {
       existing.update(union);
     } else {
-      const watcher = env.fs.watch((evts) => {
+      const watcher = lane.data.fs.watch((evts) => {
         events.emit(fsWatchEventChannel, { projectId, workspaceId, events: evts });
       });
       watcher.update(union);

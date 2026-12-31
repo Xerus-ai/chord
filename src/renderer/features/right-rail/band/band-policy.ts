@@ -1,4 +1,4 @@
-import type { ArtifactStatus } from '@main/core/artifacts/artifact-utils';
+import type { ArtifactStatus } from '@shared/artifacts';
 import {
   selectSourceControlActions,
   type SourceControlActionKind,

@@ -46,8 +46,8 @@ describe('resolveInstallCommand', () => {
   });
 
   it('keeps a package-manager command on every platform', () => {
-    const gemini = getProvider('gemini')!;
-    expect(resolveInstallCommand(gemini, 'win32')).toBe('npm install -g @google/gemini-cli');
-    expect(resolveInstallCommand(gemini, 'linux')).toBe('npm install -g @google/gemini-cli');
+    const amp = getProvider('amp')!;
+    expect(resolveInstallCommand(amp, 'win32')).toBe('npm install -g @sourcegraph/amp@latest');
+    expect(resolveInstallCommand(amp, 'linux')).toBe('npm install -g @sourcegraph/amp@latest');
   });
 });

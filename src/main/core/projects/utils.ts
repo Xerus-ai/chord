@@ -1,9 +1,3 @@
-import { workspaceRegistry } from '@main/core/workspaces/workspace-registry';
-
-export function resolveWorkspace(_projectId: string, workspaceId: string) {
-  return workspaceRegistry.get(workspaceId) ?? null;
-}
-
 export class TimeoutSignal extends Error {
   constructor(readonly ms: number) {
     super(`Operation timed out after ${ms}ms`);
