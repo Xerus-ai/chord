@@ -43,14 +43,14 @@ describe('unreadable agent rows in a transcript (devstation-tv8n.150)', () => {
   });
 
   it("are left out of a teammate's feed that has turns", () => {
-    expect(entryIds(buildCloudTranscript([badAgent, badHuman, badCommit, turn]))).toEqual([
+    expect(entryIds(buildCloudTranscript([badAgent, badHuman, badCommit, turn], []))).toEqual([
       'bad-human',
       'bad-commit',
     ]);
   });
 
   it('are shown in a feed without turns, where agent rows are the reply', () => {
-    expect(entryIds(buildCloudTranscript([badAgent, badHuman]))).toEqual([
+    expect(entryIds(buildCloudTranscript([badAgent, badHuman], []))).toEqual([
       'bad-agent',
       'bad-human',
     ]);
