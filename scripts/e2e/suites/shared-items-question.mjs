@@ -17,6 +17,9 @@
  * (two short turns). Everything created is removed at the end; exits non-zero
  * on any failure, a cleanup failure included.
  */
+// e2e-proves: src/shared/question-notice.ts, src/renderer/features/cloud-source/cloud-approval-cards.tsx
+// e2e-proves: src/main/core/commands/permission-publication-service.ts, src/main/core/agent-sessions/respond-to-question.ts
+// e2e-needs: second-instance
 import 'dotenv/config';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
