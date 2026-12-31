@@ -19,14 +19,11 @@ import {
   rawEntryToMcpFields,
   rawToMcpServer,
 } from '../utils/conversion';
-import { createTransportPicker, type AgentServers } from '../utils/saved-transport';
-
-/** What a save of a server with a URL that failed for an agent it was meant for did elsewhere. */
-interface UnfinishedSave {
-  url: string | undefined;
-  /** Per agent it reached: its servers from before that save, and the entry the save left there. */
-  agents: Map<string, { before: ServerMap | null; left: RawServerEntry | undefined }>;
-}
+import {
+  createTransportPicker,
+  type AgentServers,
+  type FailedSave,
+} from '../utils/saved-transport';
 
 export class McpService {
   constructor(private readonly homeDir: string) {}
@@ -36,8 +33,8 @@ export class McpService {
   /** Per agent, the servers its file held when it could last be read. */
   private readonly lastRead = new Map<string, ServerMap>();
 
-  /** By server name: a failed save changed some files, so only this tells its retry what they said. */
-  private readonly unfinished = new Map<string, UnfinishedSave>();
+  /** By server name, the last save when it failed for an agent it was meant for. */
+  private readonly unfinished = new Map<string, FailedSave>();
 
   private async withWriteLock<T>(fn: () => Promise<T>): Promise<T> {
     const prev = this._writeLock;
@@ -109,13 +106,18 @@ export class McpService {
     return this.withWriteLock(async () => {
       const selectedProviders = new Set(server.providers);
       const raw = mcpServerToRaw(server);
-      const agents = await this.agentsBeforeSave(server);
-      const transportFor =
-        server.transport === 'http' ? createTransportPicker(server, agents) : null;
+      const picker =
+        server.transport === 'http'
+          ? createTransportPicker(
+              server,
+              await this.lastKnownServers(),
+              this.unfinished.get(server.name)
+            )
+          : null;
       this.unfinished.delete(server.name);
       const change = (meta: AgentMcpMeta, servers: ServerMap): ServerMap | null => {
         if (!selectedProviders.has(meta.agentId)) return removeEntry(servers, server.name);
-        const wanted = transportFor ? { ...raw, type: transportFor(meta, servers) } : raw;
+        const wanted = picker ? { ...raw, type: picker.transportFor(meta, servers) } : raw;
         const adaptedEntry = adaptForward(meta.adapter, { [server.name]: wanted })[server.name];
         if (!adaptedEntry) {
           // Chord cannot write this server for the agent. That is fine only when the agent's own
@@ -136,23 +138,11 @@ export class McpService {
           : adaptedEntry;
         return { ...servers, [server.name]: entry };
       };
-      const reached: UnfinishedSave['agents'] = new Map();
-      return this.updateEachAgent(
-        (meta, servers) => {
-          const next = change(meta, servers);
-          const before = agents.find((agent) => agent.meta.agentId === meta.agentId)?.servers;
-          reached.set(meta.agentId, {
-            before: before ?? null,
-            left: entryOf(next ?? servers, server.name),
-          });
-          return next;
-        },
-        (failed) => {
-          if (transportFor && failed.some((agentId) => selectedProviders.has(agentId))) {
-            this.unfinished.set(server.name, { url: server.url, agents: reached });
-          }
+      return this.updateEachAgent(change, (failed) => {
+        if (picker && failed.some((agentId) => selectedProviders.has(agentId))) {
+          this.unfinished.set(server.name, picker.save);
         }
-      );
+      });
     });
   }
 
@@ -163,23 +153,13 @@ export class McpService {
     });
   }
 
-  /**
-   * Every agent with its servers from before the save, or from before the failed one it retries.
-   * An entry that is no longer what the failed save left there was changed since, and counts as is.
-   */
-  private async agentsBeforeSave({ name, url }: McpServer): Promise<AgentServers[]> {
-    const unfinished = this.unfinished.get(name);
-    const reached = unfinished?.url === url ? unfinished?.agents : undefined;
-    return (await this.readEachAgent()).map(({ meta, servers }) => {
-      const earlier = reached?.get(meta.agentId);
-      const asLeft =
-        earlier && (!servers || isDeepStrictEqual(entryOf(servers, name), earlier.left));
-      return {
-        meta,
-        servers: (asLeft ? earlier.before : servers) ?? this.lastRead.get(meta.agentId) ?? null,
-        readable: servers !== null,
-      };
-    });
+  /** Every agent's servers; what its file last held when it cannot be read now. */
+  private async lastKnownServers(): Promise<AgentServers[]> {
+    return (await this.readEachAgent()).map(({ meta, servers }) => ({
+      meta,
+      servers: servers ?? this.lastRead.get(meta.agentId) ?? null,
+      readable: servers !== null,
+    }));
   }
 
   /** Every agent's servers; `null`, and a log line, for a config that cannot be read. */
@@ -267,10 +247,6 @@ function storedAgrees(
   return Object.entries(mcpServerToRaw(stored)).every(([key, value]) =>
     isDeepStrictEqual(value, wanted[key])
   );
-}
-
-function entryOf(servers: ServerMap, name: string): RawServerEntry | undefined {
-  return Object.hasOwn(servers, name) ? servers[name] : undefined;
 }
 
 function removeEntry(servers: ServerMap, name: string): ServerMap | null {

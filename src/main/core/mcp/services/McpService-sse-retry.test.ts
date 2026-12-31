@@ -104,6 +104,66 @@ describe('McpService.saveServer after a save that failed', () => {
 
     expect(await readDocs('copilot')).toEqual({ type: 'sse', url: SSE_URL, tools: ['*'] });
   });
+
+  it("goes by Claude's SSE entry once Codex was edited by hand, as the error asked", async () => {
+    const codexToml = path.join(home, '.codex', 'config.toml');
+    await fs.mkdir(path.dirname(codexToml));
+    await fs.writeFile(codexToml, `[mcp_servers.docs]\nurl = "${HTTP_URL}"\n`);
+    await writeDocs('claude', { type: 'sse', url: HTTP_URL });
+    const save = service.saveServer(docsAt(SSE_URL, ['claude', 'codex']));
+    await expect(save).rejects.toThrow(/codex: .* yourself/);
+    await fs.writeFile(codexToml, `[mcp_servers.docs]\nurl = "${SSE_URL}"\n`);
+
+    await service.saveServer(docsAt(SSE_URL, ['claude', 'codex', 'copilot']));
+
+    expect(await readDocs('claude')).toEqual({ type: 'sse', url: SSE_URL });
+    expect(await readDocs('copilot')).toEqual({ type: 'sse', url: SSE_URL, tools: ['*'] });
+  });
+
+  it('still knows it when another config breaks before the retry', async () => {
+    await writeDocs('claude', { type: 'sse', url: SSE_URL });
+    await write('copilot', BROKEN);
+    const moved = docsAt(SSE_URL, ['copilot']);
+    await expect(service.saveServer(moved)).rejects.toThrow(/copilot/);
+    await writeDocs('copilot');
+    await write('claude', BROKEN);
+    await expect(service.saveServer(moved)).rejects.toThrow(/claude/);
+    await writeDocs('claude');
+
+    await service.saveServer(moved);
+
+    expect(await readDocs('copilot')).toEqual({ type: 'sse', url: SSE_URL, tools: ['*'] });
+  });
+
+  it('keeps an SSE entry the save did not reach though another entry was edited since', async () => {
+    await writeDocs('claude', { type: 'sse', url: SSE_URL });
+    await writeDocs('cursor', { url: SSE_URL });
+    await service.loadAll();
+    await write('claude', BROKEN);
+    const docs = docsAt(HTTP_URL, ['claude', 'cursor']);
+    await expect(service.saveServer(docs)).rejects.toThrow(/claude/);
+    await writeDocs('claude', { type: 'sse', url: SSE_URL });
+    await writeDocs('cursor', { url: HTTP_URL, disabled: true });
+
+    await service.saveServer(docs);
+
+    expect(await readDocs('claude')).toEqual({ type: 'sse', url: HTTP_URL });
+  });
+
+  it('does not guess when a config that was read as SSE since then breaks', async () => {
+    await write('copilot', BROKEN);
+    await expect(service.saveServer(docsAt(SSE_URL, ['copilot']))).rejects.toThrow(/copilot/);
+    await writeDocs('claude', { type: 'sse', url: SSE_URL });
+    await writeDocs('copilot');
+    await service.loadAll();
+    await write('claude', BROKEN);
+
+    const save = service.saveServer(docsAt(SSE_URL, ['claude', 'copilot']));
+
+    await expect(save).rejects.toThrow(/copilot: .*config of claude/);
+    const copilotJson = await fs.readFile(path.join(home, ...FILES.copilot), 'utf-8');
+    expect(JSON.parse(copilotJson)).toEqual({ mcpServers: {} });
+  });
 });
 
 describe('McpService.saveServer with an agent that finds the transport itself', () => {
