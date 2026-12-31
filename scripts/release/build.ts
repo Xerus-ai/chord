@@ -2,10 +2,8 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { builderArgs, electronBuilderCli, type BuilderOptions } from './lib/builder-command.ts';
-import { RELEASE_DIR } from './lib/config.ts';
 import { exec, execFile } from './lib/exec.ts';
 import { fail, info, step } from './lib/log.ts';
-import { findNodePtyFault, packagedNodePty } from './lib/win-native-module.ts';
 
 const { values } = parseArgs({
   options: {
@@ -59,11 +57,5 @@ for (const arch of archs) {
   });
 
   execFile(process.execPath, [electronBuilderCli(), ...args], { echo: true });
-  if (platform === 'win') {
-    const load = process.platform === 'win32' && process.arch === arch;
-    const fault = findNodePtyFault(packagedNodePty(RELEASE_DIR, arch), { load });
-    if (fault) fail(`The packaged app would not run the patched node-pty: ${fault}`);
-    info('The packaged app has the patched node-pty');
-  }
   info(`Built ${platform} ${targets} for ${arch}`);
 }

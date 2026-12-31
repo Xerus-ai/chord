@@ -4,8 +4,15 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const SCRIPT = join(import.meta.dirname, '_testing', 'exit-together.cjs');
-/** The exits take about 25 s on 4 CPUs. A crash can also stop in the C runtime's assert dialog. */
-const RUN_TIMEOUT_MS = 110_000;
+/** A run takes about 5 s. Without the lock one can also hang: an exit is never reported. */
+const RUN_TIMEOUT_MS = 30_000;
+/**
+ * Each run ends 33 or 34 terminals and peaks at about 0.8 GB. `resize` and `close` crashed every
+ * run in which a lock they need was missing, the exit threads' own included. `exits` is what
+ * happens to a user, but only by chance: 10 runs without the lock crashed or hung in 10 of 12 tries
+ * on 4 CPUs and in 6 of 10 on 2.
+ */
+const RUNS = { exits: 10, resize: 1, close: 1 };
 
 function runScript(mode: string): Promise<{ exitCode: number | null; output: string }> {
   return new Promise((resolve, reject) => {
@@ -41,15 +48,17 @@ describe.runIf(process.platform === 'win32')('terminals that exit at the same mo
     expect(module.ptyHandlesLocked).toBe(true);
   });
 
-  it.each(['exits', 'resize', 'kill'])(
+  it.each(['exits', 'resize', 'close'] as const)(
     'leave the process that started them running (%s)',
     async (mode) => {
-      const { exitCode, output } = await runScript(mode);
+      for (let run = 1; run <= RUNS[mode]; run += 1) {
+        const { exitCode, output } = await runScript(mode);
 
-      // 3 is node-pty's own failed assert, 3221225477 an access violation, 3221226356 a broken heap.
-      expect(exitCode, output).toBe(0);
-      expect(output).toContain('every terminal exited');
+        // 3 is node-pty's own failed assert, 3221225477 an access violation, null a run that hung.
+        expect(exitCode, `run ${run}: ${output}`).toBe(0);
+        expect(output).toContain('terminals ended as told');
+      }
     },
-    RUN_TIMEOUT_MS + 10_000
+    120_000
   );
 });

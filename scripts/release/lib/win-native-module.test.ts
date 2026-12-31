@@ -2,8 +2,11 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { AfterPackContext } from 'electron-builder';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { findNodePtyFault, packagedNodePty, PATCH_MARKER } from './win-native-module.ts';
+import canaryConfig from '../../../electron-builder.canary.config.ts';
+import stableConfig from '../../../electron-builder.config.ts';
+import { findNodePtyFault, PATCH_MARKER } from './win-native-module.ts';
 
 const NODE_PTY = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -51,11 +54,38 @@ describe('findNodePtyFault', () => {
   });
 });
 
-describe('packagedNodePty', () => {
-  it("is in the folder electron-builder unpacks that arch's app to", () => {
-    const inApp = join('resources', 'app.asar.unpacked', 'node_modules', 'node-pty');
+/** The hook electron-builder runs after packing an app, for a release and for `package:win` alike. */
+describe.each([
+  ['stable', stableConfig],
+  ['canary', canaryConfig],
+])('the %s package', (_channel, config) => {
+  let appOutDir: string;
+  let nodePty: string;
 
-    expect(packagedNodePty('release', 'x64')).toBe(join('release', 'win-unpacked', inApp));
-    expect(packagedNodePty('release', 'arm64')).toBe(join('release', 'win-arm64-unpacked', inApp));
+  const pack = (electronPlatformName: string) => {
+    if (typeof config.afterPack !== 'function') throw new Error('no afterPack hook');
+    return config.afterPack({ appOutDir, electronPlatformName } as AfterPackContext);
+  };
+
+  beforeEach(() => {
+    appOutDir = mkdtempSync(join(tmpdir(), 'chord-packed-'));
+    nodePty = join(appOutDir, 'resources', 'app.asar.unpacked', 'node_modules', 'node-pty');
+    mkdirSync(join(nodePty, 'build', 'Release'), { recursive: true });
+  });
+  afterEach(() => rmSync(appOutDir, { recursive: true, force: true }));
+
+  it('fails for Windows without the patched node-pty', async () => {
+    await expect(async () => pack('win32')).rejects.toThrow('conpty.node is missing');
+  });
+
+  it('fails for Windows with the prebuilt binaries node-pty falls back to', async () => {
+    writeFileSync(join(nodePty, 'build', 'Release', 'conpty.node'), PATCH_MARKER);
+    mkdirSync(join(nodePty, 'prebuilds'));
+
+    await expect(async () => pack('win32')).rejects.toThrow('prebuilds');
+  });
+
+  it('leaves the other platforms alone', async () => {
+    await expect((async () => pack('darwin'))()).resolves.toBeUndefined();
   });
 });

@@ -105,7 +105,8 @@ describe('LocalPtySession', () => {
       await exited;
 
       expect(pty.killedBy()).toBe('tree');
-      // At once: the child held a file in the folder, and reading its start time takes a moment.
+      // At once, before the slower look at the child: Windows removes no folder that is a live
+      // process's cwd, so the child's `cwd` is what makes this fail (its open file would not).
       expect(() => rmSync(dir, { recursive: true })).not.toThrow();
       expect(await isRunning(child)).toBe(false);
     },
