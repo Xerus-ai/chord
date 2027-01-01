@@ -246,7 +246,7 @@ async function checkNameTaken(page) {
   await name.fill('remote');
   const reason = dialog(page).getByRole('alert');
   await reason.waitFor({ timeout: 15_000 });
-  const add = dialog(page).getByRole('button', { name: 'Add', exact: true });
+  const add = dialog(page).getByRole('button', { name: /^Add/ });
   const refused = await add.isDisabled();
   const text = await reason.innerText();
   await dialog(page).screenshot({ path: shot('name-taken') });

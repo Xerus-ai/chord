@@ -91,10 +91,10 @@ it('refuses a name that is already added, says why, and takes another', async ()
   await userEvent.fill(field('my-server')!, ' docs ');
   await expect.poll(nameError).toMatch(/"docs" is already added/);
   expect(field('my-server')!.getAttribute('aria-invalid')).toBe('true');
-  expect(button(/^Add$/, '[role="dialog"]')!.disabled).toBe(true);
+  expect(button(/^Add/, '[role="dialog"]')!.disabled).toBe(true);
 
   await userEvent.fill(field('my-server')!, 'docs-2');
   await expect.poll(nameError).toBeUndefined();
-  await userEvent.click(button(/^Add$/, '[role="dialog"]')!);
+  await userEvent.click(button(/^Add/, '[role="dialog"]')!);
   await expect.poll(() => saved).toEqual(['docs-2']);
 });

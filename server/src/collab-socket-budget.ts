@@ -28,7 +28,8 @@ const BEFORE_SIGN_IN: Allowance = { bytes: 1024 * 1024, frames: 200 };
 const WHILE_LOADING: Allowance = { bytes: MAX_FRAME_BYTES, frames: 10_000 };
 // Under this, a refused socket costs next to nothing and gives its place back.
 const REFUSED_BYTES = 64 * 1024;
-const JOIN_TIMEOUT_MS = 60_000;
+// How long a socket may stay open with no document: before its first, and after its last.
+const NO_DOCUMENT_TIMEOUT_MS = 60_000;
 
 // Far above live editing (a frame per keystroke and per cursor move), and room
 // for a document full of pictures; only a socket over it for three seconds
@@ -67,12 +68,13 @@ export class CollabSocketBudget {
   private readonly beforeSignIn = new Spending(BEFORE_SIGN_IN);
   private readonly whileLoading = new Spending(WHILE_LOADING);
   private readonly rateLimiter = createWsRateLimiter(Date.now, RATE_LIMITS);
-  private readonly joinTimer: NodeJS.Timeout;
+  private noDocumentTimer: NodeJS.Timeout | undefined;
   private rawBytes = 0;
   private rawBytesLimit = BEFORE_SIGN_IN.bytes;
   private waitingMessages = 0;
   private largestMessage = 0;
   private closing = false;
+  private closed = false;
 
   constructor(
     private readonly ws: WebSocket,
@@ -81,8 +83,7 @@ export class CollabSocketBudget {
     private readonly uncount: { notWaiting: () => void; joinedOrClosed: () => void }
   ) {
     socket.on('data', this.countRawBytes);
-    this.joinTimer = setTimeout(() => this.refuse('sign-in timed out'), JOIN_TIMEOUT_MS);
-    this.joinTimer.unref();
+    this.expectDocument();
   }
 
   /** Whether Hocuspocus may have this frame; the socket is closed when it may not. */
@@ -146,13 +147,32 @@ export class CollabSocketBudget {
     this.joined.add(address);
     this.loading.delete(document.name);
     this.asked.delete(address);
-    connection.onClose(() => this.joined.delete(address));
+    connection.onClose(() => {
+      this.joined.delete(address);
+      // What the client has not read is held for as long as its socket is open.
+      if (this.joined.size === 0 && !this.closed) this.expectDocument();
+    });
     this.release();
   }
 
+  /** The socket is gone, and its documents close after it. */
+  socketClosed(): void {
+    this.closed = true;
+    this.release();
+  }
+
+  private expectDocument(): void {
+    clearTimeout(this.noDocumentTimer);
+    this.noDocumentTimer = setTimeout(
+      () => this.refuse('no document open'),
+      NO_DOCUMENT_TIMEOUT_MS
+    );
+    this.noDocumentTimer.unref();
+  }
+
   /** The socket joined a document or closed: nothing about it is waiting any more. */
-  release(): void {
-    clearTimeout(this.joinTimer);
+  private release(): void {
+    clearTimeout(this.noDocumentTimer);
     this.socket.off('data', this.countRawBytes);
     this.uncount.notWaiting();
     this.uncount.joinedOrClosed();
