@@ -14,6 +14,7 @@ import {
   upgradeOutcome,
 } from './test-collab-client.js';
 import {
+  closeDocument,
   connect,
   heldMemory,
   joinDocument,
@@ -350,6 +351,46 @@ describe('a signed-in collab client', () => {
     vi.advanceTimersByTime(120_000);
     await roundTrip(socket);
     expect(socket.readyState).toBe(WebSocket.OPEN);
+  });
+
+  // The bug: a socket left without a document kept what it had not read for as long as it was open.
+  it('is closed a minute after its last document closed, and not while one is open', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const socket = await joinedSocket('artifact-a');
+    await joinDocument(socket, 'artifact-b');
+    closeDocument('artifact-b');
+    await vi.waitFor(() => expect(joinedConnections()).toBe(1), PATIENT);
+    vi.advanceTimersByTime(120_000);
+    await roundTrip(socket);
+    expect(socket.readyState).toBe(WebSocket.OPEN);
+
+    const gone = closed(socket);
+    closeDocument('artifact-a');
+    vi.advanceTimersByTime(59_000);
+    expect(socket.readyState).toBe(WebSocket.OPEN);
+    vi.advanceTimersByTime(1_000);
+    await gone;
+  });
+
+  it('may open another document within that minute, and then stays', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const socket = await joinedSocket('artifact-b');
+    closeDocument('artifact-b');
+    await joinDocument(socket, 'artifact-a');
+    vi.advanceTimersByTime(120_000);
+    await roundTrip(socket);
+    expect(socket.readyState).toBe(WebSocket.OPEN);
+  });
+
+  it('leaves no deadline behind when it closes with its document open', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const warned = vi.spyOn(console, 'warn');
+    const socket = await joinedSocket('artifact-a');
+    socket.terminate();
+    await vi.waitFor(() => expect(joinedConnections()).toBe(0), PATIENT);
+    vi.advanceTimersByTime(120_000);
+    expect(warned).not.toHaveBeenCalledWith(expect.stringContaining('closing a socket'));
+    warned.mockRestore();
   });
 
   it('is closed for flooding its own document for seconds on end', async () => {

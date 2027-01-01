@@ -18,6 +18,8 @@ export let port: number;
 export let slowDocumentLoads: (ms: number) => void;
 export let joinedConnections: () => number;
 export let openDocuments: () => number;
+/** The server closes the document for everyone who has it open; their sockets stay open. */
+export let closeDocument: (name: string) => void;
 let stop: () => Promise<void>;
 let dataDir: string;
 const home = process.cwd();
@@ -43,6 +45,7 @@ export async function startCollab(env: { DEV_MODE: string; TRUST_PROXY?: string 
     });
   joinedConnections = () => server.hocuspocus.getConnectionsCount();
   openDocuments = () => server.hocuspocus.getDocumentsCount();
+  closeDocument = (name) => server.hocuspocus.closeConnections(name);
   stop = () => server.destroy();
 }
 

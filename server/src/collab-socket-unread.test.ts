@@ -57,17 +57,14 @@ async function openLargeDocument(name: string) {
 describe('a collab client that is behind on reading', () => {
   it('is dropped for empty pings before their answers take much memory', async () => {
     const name = `artifact-${randomUUID()}`;
-    const author = openDocument(name);
-    await vi.waitFor(() => expect(author.provider.isSynced).toBe(true), PATIENT);
-    author.document.getMap('images').set('picture', 'x'.repeat(12 * MIB));
-    await vi.waitFor(() => expect(author.provider.unsyncedChanges).toBe(0), PATIENT);
+    const author = await openLargeDocument(name);
     const socket = await joinedSocket(name);
     author.destroy();
     await vi.waitFor(() => expect(joinedConnections()).toBe(1), PATIENT);
     const before = heldMemory().heapUsed;
     let most = 0;
     socket.pause();
-    // Fills the kernel's buffers, which may have room for every answer to come.
+    // 48 MiB: more than the kernel's buffers, which may have room for every answer to come.
     socket.send(syncRequestFrame(name));
     for (let batch = 0; batch < 200 && joinedConnections() > 0 && most < 80 * MIB; batch++) {
       for (let i = 1; i < 50_000; i++) socket.ping();
