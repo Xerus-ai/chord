@@ -4,7 +4,7 @@ import type { SidebarWorktreeSummary } from '@shared/sidebar-summaries';
 import type { ArchivedLane } from '@shared/worktrees';
 import { openCenterTab } from '@renderer/features/work-list/center-tabs-store';
 import { toastRpcFailure } from '@renderer/features/work-list/describe-action-failure';
-import { announceWorkItemSessionsChanged } from '@renderer/features/work-list/use-work-item-sessions';
+import { agentSessionsQueryOptions } from '@renderer/lib/hooks/use-agent-sessions';
 import { rpc } from '@renderer/lib/ipc';
 import { useShowModal } from '@renderer/lib/modal/modal-provider';
 import { describeArchivedLane, describeLaneArchiveConfirm } from './lane-archive-model';
@@ -68,18 +68,14 @@ export function useLaneActions(openWorkItem: (workItemId: string) => void): Lane
   const showConfirm = useShowModal('confirmActionModal');
 
   const refreshLanes = useCallback(
-    (workItemId: string) => {
-      void refreshLaneReaders(queryClient, workItemId);
-      announceWorkItemSessionsChanged(workItemId);
-    },
+    (workItemId: string) => void refreshLaneReaders(queryClient, workItemId),
     [queryClient]
   );
 
   const openLane = useCallback(
     async (workItemId: string, lane: SidebarWorktreeSummary) => {
-      const listed = await rpc.agentSessions.getAll(workItemId);
-      if (!listed.success) throw new Error('Could not read the work item’s sessions');
-      const target = pickLaneOpenTarget(lane, listed.data.sessions);
+      const sessions = await queryClient.fetchQuery(agentSessionsQueryOptions(workItemId));
+      const target = pickLaneOpenTarget(lane, sessions);
       const sessionId =
         target.kind === 'session'
           ? target.sessionId
@@ -88,7 +84,7 @@ export function useLaneActions(openWorkItem: (workItemId: string) => void): Lane
       openWorkItem(workItemId);
       refreshLanes(workItemId);
     },
-    [openWorkItem, refreshLanes]
+    [queryClient, openWorkItem, refreshLanes]
   );
 
   const promoteLane = useCallback(

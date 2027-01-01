@@ -53,7 +53,7 @@ export function registerActiveSession(session: ActiveSession): void {
     workItemSessions.set(session.workItemId, set);
   }
   set.add(session.sessionId);
-  // ...and the renderer, whose sidebar would otherwise wait for its next poll.
+  // ...and the renderer, which reads session rows only when told they changed.
   // The row writes that follow a start run in this same tick, before any
   // re-read the event prompts.
   announceSessionsChanged(session.workItemId);

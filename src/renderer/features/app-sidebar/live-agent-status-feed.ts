@@ -83,10 +83,14 @@ export function createLiveAgentStatusFeed({
     const offs = [
       events.on(agentEventChannel, handleAgentEvent, workItemId),
       events.on(turnStreamChannel, handleTurnStreamEvent, workItemId),
-      events.on(agentSessionsChangedChannel, () => void refresh(), workItemId),
     ];
     return () => offs.forEach((off) => off());
   }
+
+  // Main announces it without a topic: one listener hears every work item's.
+  const stopSessions = events.on(agentSessionsChangedChannel, ({ workItemId }) => {
+    if (listeners.has(workItemId)) void refresh();
+  });
 
   return {
     watch: (workItemIds) => {
@@ -107,6 +111,7 @@ export function createLiveAgentStatusFeed({
     },
     dispose: () => {
       isDisposed = true;
+      stopSessions();
       for (const stop of listeners.values()) stop();
       listeners.clear();
     },

@@ -128,10 +128,15 @@ export function RailEmpty({ children }: { children: ReactNode }) {
 }
 
 /** Inline error: one sentence in the status-danger token, in place. */
-export function RailError({ message }: { message: string }) {
+export function RailError({ message, onRetry }: { message: string; onRetry?: () => void }) {
   return (
     <p role="alert" title={message} className="px-3 py-2 text-tiny tracking-tiny text-status-err">
       {message}
+      {onRetry && (
+        <button type="button" onClick={onRetry} className="ml-2 underline">
+          Try again
+        </button>
+      )}
     </p>
   );
 }

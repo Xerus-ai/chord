@@ -9,6 +9,7 @@ import { wireSoloInvalidation } from '@renderer/features/right-rail/run/use-solo
 import { wireLaneReadRecovery } from '@renderer/features/right-rail/use-worktree-git';
 import { wireLaneSetupInvalidation } from '@renderer/features/work-list/use-work-item-worktrees';
 import { wireCommitHistoryInvalidation } from '@renderer/lib/commit-history-invalidation';
+import { wireAgentSessionsInvalidation } from '@renderer/lib/hooks/use-agent-sessions';
 import { wireRepoIconInvalidation } from '@renderer/lib/hooks/use-repos';
 import { wireWorkItemProvisionInvalidation } from '@renderer/lib/hooks/use-work-items';
 import { wireAccountStateInvalidation } from '@renderer/lib/hooks/useAccount';
@@ -32,6 +33,7 @@ async function bootstrap() {
   wireLaneRunInvalidation();
   wireLaneReadRecovery();
   wireSoloInvalidation();
+  wireAgentSessionsInvalidation();
   wireRepoIconInvalidation();
 
   useUpdateStore.getState().start();

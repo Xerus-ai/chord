@@ -5,6 +5,7 @@ import type { AgentOutputEvent, UsageInfo } from '@shared/events/agentOutputEven
 import type { AgentTurn } from '@shared/stream-items';
 import { convertPermissionRequest, convertSessionUpdate } from '@main/core/acp/acp-adapter';
 import type { PublishArtifactResult } from '@main/core/agent-artifact-tools/publish-artifact';
+import { announceSessionsChanged } from '@main/core/agent-sessions/announce-sessions-changed';
 import { captureTurnCheckpoint } from '@main/core/checkpoints/checkpoint-service';
 import { permissionPublicationService } from '@main/core/commands/permission-publication-service';
 import { scheduleWorktreeCloudSync } from '@main/core/worktrees/worktree-cloud-sync';
@@ -339,6 +340,7 @@ export class AgentEventBridge {
       };
       persistCompletedTurn(workItemId, turn, this.sessionId);
       recordSessionTurnOutcome(this.sessionId, this.stream.isErrored);
+      announceSessionsChanged(workItemId);
       // T0.8: a finished turn can flip the worktree's status bucket (e.g.
       // idle -> ready_to_review) — cheapest real bucket-change trigger, no
       // polling. Debounced and a no-op for non-shared items; see

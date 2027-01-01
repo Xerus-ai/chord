@@ -83,8 +83,9 @@ function turnEvent(ref: typeof S1, action: TurnStreamAction) {
   );
 }
 
+/** As main announces it (`announce-sessions-changed.ts`): without a topic. */
 const sessionsChanged = (workItemId: string) =>
-  bus.events.emit(agentSessionsChangedChannel, { workItemId }, workItemId);
+  bus.events.emit(agentSessionsChangedChannel, { workItemId });
 
 beforeEach(() => {
   useLiveWorktreeStatusStore.setState(useLiveWorktreeStatusStore.getInitialState(), true);
@@ -174,6 +175,13 @@ describe('live agent status feed', () => {
     await main.answer(NOTHING);
     expect(main.requests()).toBe(2);
     expect(store().streamingSessionIds.size).toBe(0);
+  });
+
+  it('reads nothing for a work item it does not follow', async () => {
+    feed.watch(['wi-a']);
+    await main.answer(NOTHING);
+    sessionsChanged('wi-b');
+    expect(main.requests()).toBe(1);
   });
 
   it('says why a read failed until one succeeds', async () => {

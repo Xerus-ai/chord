@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { cloudApi } from '@renderer/lib/cloud-api';
+import { agentSessionsQueryOptions } from '@renderer/lib/hooks/use-agent-sessions';
 import { toast } from '@renderer/lib/hooks/use-toast';
 import { rpc } from '@renderer/lib/ipc';
+import { queryClient } from '@renderer/lib/query-client';
 import { EMPTY_CENTER_LAYOUT } from './center-layout';
 import { openCenterTab, useCenterTabsStore } from './center-tabs-store';
 import { requestMessageReveal } from './message-reveal-request';
@@ -47,11 +49,10 @@ async function loadRevealSource(resolution: ChatResolution, messageId: string) {
       readLocal: null,
     } satisfies RevealSource;
   }
-  const sessions = await rpc.agentSessions.getAll(workItemId);
-  if (!sessions.success) throw new Error('Could not read this work item’s chats');
+  const sessions = await queryClient.fetchQuery(agentSessionsQueryOptions(workItemId));
   return {
     layoutKey: workItemId,
-    chats: sessions.data.sessions.map((s) => ({
+    chats: sessions.map((s) => ({
       id: s.id,
       kind: s.kind,
       status: s.status,
