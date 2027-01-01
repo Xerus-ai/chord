@@ -11,6 +11,14 @@ interface NewComment {
   parent_comment_id?: string;
 }
 
+/** A comment written on an anchor: a document selection or a page element. */
+export interface AnchoredComment {
+  body: string;
+  anchor_key: string | null;
+  anchor_text: string | null;
+  mentioned_user_ids: string[];
+}
+
 interface CommentHandlerOptions {
   workItemId: string;
   addComment: (comment: NewComment) => Promise<CreatedComment | null>;
@@ -25,6 +33,9 @@ interface CommentHandlerOptions {
  * write is what sent teammates to a comment that did not exist — and point at
  * it when it is in the cloud. A comment stored only on this machine (its
  * artifact is not in the cloud yet) has nothing to point at.
+ *
+ * Each handler answers whether the comment was stored, as soon as that is
+ * known: the composer keeps its text until then (use-comment-post.ts).
  */
 export function useWorkspaceCommentHandlers({
   workItemId,
@@ -52,50 +63,47 @@ export function useWorkspaceCommentHandlers({
   );
 
   const handleCommentCreate = useCallback(
-    async (data: {
-      body: string;
-      anchor_key: string | null;
-      anchor_text: string | null;
-      mentioned_user_ids: string[];
-    }) => {
+    async (data: AnchoredComment): Promise<boolean> => {
       const created = await addComment(data);
-      if (!created) return;
+      if (!created) return false;
       onDocumentTouched?.();
-      await notifyMentions(data.mentioned_user_ids, data.body, created);
       onAnchoredCommentCreated();
+      void notifyMentions(data.mentioned_user_ids, data.body, created);
+      return true;
     },
     [addComment, notifyMentions, onDocumentTouched, onAnchoredCommentCreated]
   );
 
   const handleReply = useCallback(
-    async (parentId: string, body: string, mentionedUserIds: string[]) => {
+    async (parentId: string, body: string, mentionedUserIds: string[]): Promise<boolean> => {
       const created = await addComment({ body, parent_comment_id: parentId });
-      if (!created) return;
+      if (!created) return false;
       onDocumentTouched?.();
-      await notifyMentions(mentionedUserIds, body, created);
+      void notifyMentions(mentionedUserIds, body, created);
+      return true;
     },
     [addComment, notifyMentions, onDocumentTouched]
   );
 
   const handleAddComment = useCallback(
-    async (body: string, mentionedUserIds: string[]) => {
+    async (body: string, mentionedUserIds: string[]): Promise<boolean> => {
       const created = await addComment({ body, anchor_key: null, anchor_text: null });
-      if (!created) return;
+      if (!created) return false;
       onDocumentTouched?.();
-      await notifyMentions(mentionedUserIds, body, created);
+      void notifyMentions(mentionedUserIds, body, created);
+      return true;
     },
     [addComment, notifyMentions, onDocumentTouched]
   );
 
   const handleCommentOnElement = useCallback(
-    (element: PickedElement, body: string) => {
-      void handleCommentCreate({
+    (element: PickedElement, body: string): Promise<boolean> =>
+      handleCommentCreate({
         body,
         anchor_key: anchorKeyForPickedElement(element),
         anchor_text: referenceForPickedElement(element),
         mentioned_user_ids: [],
-      });
-    },
+      }),
     [handleCommentCreate]
   );
 
