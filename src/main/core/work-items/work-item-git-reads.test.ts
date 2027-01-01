@@ -115,6 +115,25 @@ describe('readChangedFiles', () => {
     expect(byName.get('image.bin')).toMatchObject({ added: 0, removed: 0 });
   });
 
+  // devstation-tv8n.269: git names a nested repository once, as `vendored/`, and
+  // never its files; reading that folder as a file failed the whole tab (EISDIR).
+  it('lists the other changes when the checkout holds an untracked repository', async () => {
+    write(repo, 'base.txt', 'base\n');
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-m', 'base');
+
+    write(repo, 'base.txt', 'base\nedited\n');
+    write(repo, 'notes.md', 'one\ntwo\n');
+    write(repo, 'vendored/inner.txt', 'theirs\n');
+    initRepo(path.join(repo, 'vendored'));
+
+    const files = await readChangedFiles(repo);
+    expect(files.sort((a, b) => a.name.localeCompare(b.name))).toEqual([
+      { name: 'base.txt', added: 1, removed: 0, staged: false },
+      { name: 'notes.md', added: 2, removed: 0, staged: false },
+    ]);
+  });
+
   it('propagates a git failure instead of reporting an unchanged worktree', async () => {
     const notARepo = fs.mkdtempSync(path.join(os.tmpdir(), 'chord-not-a-repo-'));
     try {
@@ -275,9 +294,25 @@ describe('readFileDiff', () => {
     });
   });
 
-  it('fails on a side it cannot read instead of showing the file as deleted', async () => {
+  it('reads a file whose place a folder took as deleted', async () => {
     fs.rmSync(path.join(repo, 'base.txt'));
-    fs.mkdirSync(path.join(repo, 'base.txt'));
+    write(repo, 'base.txt/new.md', 'new\n');
+
+    expect(await readFileDiff(repo, 'base.txt')).toEqual({ original: 'base\n', modified: '' });
+  });
+
+  it('fails on a side it cannot read instead of showing the file as deleted', async () => {
+    fs.mkdirSync(path.join(repo, 'folder'));
+
+    await expect(readFileDiff(repo, 'folder')).rejects.toThrow('EISDIR');
+  });
+
+  it('fails on a file a nested repository replaced, which git calls changed, not deleted', async () => {
+    const nested = path.join(repo, 'base.txt');
+    fs.rmSync(nested);
+    fs.mkdirSync(nested);
+    initRepo(nested);
+    git(nested, 'commit', '--allow-empty', '-m', 'nested');
 
     await expect(readFileDiff(repo, 'base.txt')).rejects.toThrow('EISDIR');
   });

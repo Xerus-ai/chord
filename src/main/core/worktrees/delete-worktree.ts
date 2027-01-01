@@ -23,8 +23,9 @@ import { log } from '@main/lib/logger';
 import { planWorktreeDelete, type DeleteWorktreeDecisionError } from './decisions';
 import { releaseArchiveRefs } from './lane-archive-git';
 import { cancelLaneWaiters } from './lane-readiness';
+import { whileRemovingLanes } from './lane-removal';
 import { isRepoCheckout, removeLaneCheckout } from './remove-lane-checkout';
-import { releaseWorktreeWorkspace, withLanesGoing } from './workspace-bridge';
+import { releaseWorktreeWorkspace } from './workspace-bridge';
 import { scheduleWorktreeCloudSync } from './worktree-cloud-sync';
 import { findWorktreeRow, getPrimaryWorktreeRow } from './worktree-lookup';
 
@@ -43,7 +44,8 @@ export type DeleteWorktreeError =
  *
  * 0. A companion checkout the lane is nested in must hold nothing a removal
  *    would lose (`checkLaneRemovable`), checked before anything changes.
- * 1. Waiters are cancelled, sessions stopped and the workspace released
+ * 1. The lane is closed to new sessions and reads until the end (`whileRemovingLanes`),
+ *    waiters are cancelled, sessions stopped and the workspace released
  *    first. On Windows `git worktree remove` fails while a terminal or a
  *    lifecycle process has its cwd inside the checkout, and releasing the
  *    workspace is what runs the teardown script, under the trust rules
@@ -75,9 +77,17 @@ export async function deleteWorktree(
   const solo = await releaseLaneSoloForRemoval(worktreeId);
   if (!solo.success) return solo;
 
+  return whileRemovingLanes([worktreeId], () => deleteLane(row));
+}
+
+/** The deletion itself, once nothing refuses it and the lane is closed to new sessions. */
+async function deleteLane(
+  row: WorkItemWorktreeRow
+): Promise<Result<{ workItemId: string }, DeleteWorktreeError>> {
+  const worktreeId = row.id;
   cancelLaneWaiters(worktreeId, 'lane deleted');
   await stopWorktreeSessions(worktreeId);
-  const removed = await withLanesGoing([worktreeId], () => removeLaneAndRows(row));
+  const removed = await removeLaneAndRows(row);
   if (!removed.success) return removed;
   const { sessionIds } = removed.data;
   for (const sessionId of sessionIds) forgetEndedSession(sessionId);

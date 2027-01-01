@@ -26,6 +26,7 @@ import { launchAcpProcess } from './launch-acp-session-process';
 import { launchClaudeSDKProcess } from './launch-claude-sdk-session';
 import { launchCodexProcess } from './launch-codex-session-process';
 import { launchPtyProcess } from './launch-pty-session';
+import { refuseInClosedLane } from './refuse-closed-lane';
 
 export interface StartSessionOptions {
   cwd: string;
@@ -93,6 +94,8 @@ export async function launchSessionTransport(
     ? { preferredFormat: artifactSettings.preferredFormat }
     : null;
 
+  // The reads above can take a while (a catalog asks the installed agent).
+  refuseInClosedLane(sessionId);
   switch (transport) {
     case 'claude-sdk': {
       // Asks about the repository's Claude config if it is unapproved; after

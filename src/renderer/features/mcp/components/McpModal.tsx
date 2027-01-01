@@ -60,6 +60,7 @@ export const McpModal: React.FC<McpModalProps> = ({
     catalogEntry?.credentialKeys.filter((c) => c.required).map((c) => c.key) ?? [];
 
   const initial = getInitialState(mode);
+  const httpHolders = isEdit && initial.transport === 'http' ? initial.providers : [];
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
@@ -274,6 +275,7 @@ export const McpModal: React.FC<McpModalProps> = ({
                   <ProviderSelect
                     providers={providers}
                     selectedProviders={field.state.value}
+                    httpHolders={httpHolders}
                     transport={transport}
                     onToggle={(id) => {
                       field.handleChange(

@@ -23,6 +23,7 @@ permissions:
 env:
   # `scripts/postinstall.ts` skips the Electron rebuild under CI, so the native
   # modules keep the Node prebuilds pnpm installs — the ABI vitest runs under.
+  # Not node-pty in the Windows test shards: they build it from its patched source.
   CI: '1'
 
 jobs:
@@ -280,6 +281,10 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The install keeps node-pty's prebuilt binary, which crashes the test worker when two
+      # terminals exit at the same moment. The fix is in its source (patches/), so it is built here
+      # as the release does (devstation-tv8n.285).
+      - run: pnpm run rebuild
       - name: Git identity for suites that commit in temporary repositories
         run: |
           git config --global user.name "chord-ci"
