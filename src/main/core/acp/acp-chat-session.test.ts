@@ -31,7 +31,9 @@ vi.mock('@main/db/client', async () => {
 });
 
 const { db } = await import('@main/db/client');
-const { chatMessages, repos, workItems } = await import('@main/db/schema-work-items');
+const { chatMessages, repos, workItems, workItemWorktrees } = await import(
+  '@main/db/schema-work-items'
+);
 const { getActiveSession } = await import('@main/core/work-items/active-sessions');
 const { sendInput, stopSession } = await import('@main/core/work-items/session-service');
 
@@ -47,6 +49,9 @@ beforeAll(async () => {
   await db
     .insert(workItems)
     .values({ id: WORK_ITEM_ID, repoId: 'r-acp', repoPath: root, name: 'ACP chat' });
+  await db
+    .insert(workItemWorktrees)
+    .values({ id: 'lane-acp-chat', workItemId: WORK_ITEM_ID, path: root, isPrimary: 1 });
 });
 
 afterEach(async () => {

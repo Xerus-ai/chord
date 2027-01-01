@@ -78,6 +78,9 @@ export function bridgeSDKEvent(
     case 'question_request':
       bridge.handleQuestionRequest(workItemId, event);
       break;
+    case 'question_withdrawn':
+      bridge.resolveQuestionItem(workItemId, event.requestId, null);
+      break;
     default:
       break;
   }

@@ -215,12 +215,15 @@ export async function publishBranch(
   }
 }
 
-/** Whether the current branch has an upstream this clone already tracks. */
+/** Whether the current branch has an upstream this clone already tracks: git exits 1 when not. */
 async function hasTrackedUpstream(ctx: IExecutionContext): Promise<boolean> {
-  return ctx.exec(GIT_EXECUTABLE, ['rev-parse', '--verify', '--quiet', '@{upstream}']).then(
-    () => true,
-    () => false
-  );
+  try {
+    await ctx.exec(GIT_EXECUTABLE, ['rev-parse', '--verify', '--quiet', '@{upstream}']);
+    return true;
+  } catch (error) {
+    if ((error as { code?: unknown }).code === 1) return false;
+    throw error;
+  }
 }
 
 /**

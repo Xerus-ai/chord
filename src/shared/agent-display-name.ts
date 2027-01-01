@@ -1,5 +1,6 @@
 import { isValidProviderId } from './agent-provider-registry';
 import { getProvider } from './agent-providers';
+import { getRetiredAgentName } from './retired-agents';
 
 /** The name an agent's turns and messages are attributed to. */
 export function getAgentDisplayName(providerId: string): string {
@@ -23,5 +24,5 @@ export function resolveTurnAgentName(args: {
   if (isValidProviderId(args.sessionProviderId)) {
     return getAgentDisplayName(args.sessionProviderId);
   }
-  return args.senderName ?? 'Agent';
+  return getRetiredAgentName(args.sessionProviderId) ?? args.senderName ?? 'Agent';
 }

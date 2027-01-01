@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { EMPTY_TREE } from '@main/core/git/working-tree-diff';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
 import { GitAiError } from './git-ai-errors';
 
@@ -7,8 +8,6 @@ const execFileAsync = promisify(execFile);
 
 const GIT_TIMEOUT_MS = 30_000;
 const DIFF_MAX_BUFFER = 64 * 1024 * 1024;
-/** git's id for the empty tree: the base of a checkout with no commit yet. */
-const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 const UNTRACKED_BATCH = 8;
 
 /**

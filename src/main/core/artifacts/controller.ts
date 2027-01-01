@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { and, asc, desc, eq } from 'drizzle-orm';
+import type { ArtifactStatus } from '@shared/artifacts';
 import { createRPCController } from '@shared/ipc/rpc';
 import { err, ok } from '@shared/result';
 import type { ArtifactType } from '@shared/stream-items';
@@ -15,11 +16,7 @@ import { workItems } from '@main/db/schema-work-items';
 import { log } from '@main/lib/logger';
 import { resolveStoredArtifactPath } from './artifact-file-path';
 import { listWorkItemSourceDrift, rebaselineArtifactSources } from './artifact-sources';
-import {
-  inferArtifactType,
-  type ArtifactStatus,
-  type ArtifactVersionTrigger,
-} from './artifact-utils';
+import { inferArtifactType, type ArtifactVersionTrigger } from './artifact-utils';
 import { artifactsArgSchemas } from './controller-args';
 import { deleteArtifact } from './delete-artifact';
 import { artifactOfDeviceComment, isArtifactInCloud } from './device-comments';

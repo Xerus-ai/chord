@@ -1,7 +1,7 @@
 import type { ArtifactsOnlyWorkItem } from '@chord/protocol';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useState } from 'react';
-import type { WorkItemRow } from '@main/db/schema-work-items';
+import type { WorkItemRow } from '@shared/work-item-rows';
 import { cloudApi, type CloudWorkItem } from '@renderer/lib/cloud-api';
 import { CloudApiError } from '@renderer/lib/cloud-fetch';
 import { useAccountSession } from '@renderer/lib/hooks/useAccount';

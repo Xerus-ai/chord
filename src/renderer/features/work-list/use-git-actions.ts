@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import type { WorkItemRow } from '@main/db/schema-work-items';
+import type { WorkItemRow } from '@shared/work-item-rows';
 import { toast } from '@renderer/lib/hooks/use-toast';
 import { useShowModal } from '@renderer/lib/modal/modal-provider';
 import { describeThrownFailure } from './describe-action-failure';

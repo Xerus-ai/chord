@@ -1,7 +1,8 @@
-import { execFileSync } from 'node:child_process';
-import { extractSection } from './changelog.ts';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { repeatedEntries } from './changelog.ts';
 import { meetsMinimum, readMinDesktopVersion } from './min-desktop.ts';
-import { parseReleaseTag } from './release-plan.ts';
+import { NOTES_DIR, parseReleaseNotes } from './release-notes.ts';
+import { parseReleaseTag, readNewestTag, readReleaseCommits, readUntold } from './release-plan.ts';
 
 /**
  * The release decision for a CI-green commit of main (devstation-pqub, C4): release.yml's
@@ -76,25 +77,6 @@ function versionMovedAt(cwd: string, range: string, version: string): string {
   throw new Error(`no first-parent commit of ${range} moves package.json to ${version}`);
 }
 
-/** Release tags rank by version; a canary sorts below its stable release. */
-function rank(tag: string): number[] {
-  const { major, minor, patch, canary } = parseReleaseTag(tag);
-  return [major, minor, patch, canary ?? Number.MAX_SAFE_INTEGER];
-}
-
-function readPreviousTag(cwd: string, sha: string, tag: string): string | null {
-  const tags = git(cwd, ['tag', '--merged', sha, '--list', 'v*'])
-    .split('\n')
-    .map((t) => t.trim())
-    .filter((t) => t !== '' && t !== tag && /^v\d+\.\d+\.\d+(-canary\.\d+)?$/.test(t));
-  tags.sort((a, b) => {
-    const [x, y] = [rank(a), rank(b)];
-    const i = x.findIndex((v, k) => v !== y[k]);
-    return i === -1 ? 0 : x[i] - y[i];
-  });
-  return tags.at(-1) ?? null;
-}
-
 /** The commits of the range with the subject `chore(release): <tag> (<bead>)`, as [sha, subject]. */
 function releaseCommits(cwd: string, range: string, tag: string): string[][] {
   const subject = new RegExp(`^chore\\(release\\): ${tag.replace(/\./g, '\\.')} ${BEAD}$`);
@@ -128,6 +110,50 @@ function assertReleaseCommit(cwd: string, range: string, tag: string): void {
     throw new Error(
       `the release commit ${sha.slice(0, 12)} touches more than ${RELEASE_VERSION_FILES.join(', ')}: ${extra.join(', ')}`
     );
+  }
+}
+
+/** Throws unless CHANGELOG.md has the section for `tag`, telling no change of an earlier release again. */
+function assertSection(cwd: string, head: string, tag: string): void {
+  const text = showFile(cwd, head, 'CHANGELOG.md');
+  const { from, commits } = readReleaseCommits(cwd, tag, head);
+  const repeated = repeatedEntries(
+    text,
+    tag,
+    commits.map((commit) => commit.subject)
+  );
+  if (repeated.length > 0) {
+    throw new Error(
+      `the CHANGELOG section of ${tag} repeats ${repeated.length} entries of earlier releases ` +
+        `(it starts after ${from ?? 'nothing'}; changelog.ts writes it):\n${repeated.join('\n')}`
+    );
+  }
+}
+
+/**
+ * Throws unless `head` has the website's notes for `version`, readable and with their picture. All
+ * notes at the release commit are published, so one for a version without a tag is refused too.
+ */
+function assertReleaseNotes(cwd: string, head: string, version: string): void {
+  const paths = git(cwd, ['ls-tree', '-r', '--name-only', head, '--', `${NOTES_DIR}/`]).split('\n');
+  const versions = paths.flatMap((p) => /^release-notes\/([^/]+)\.json$/.exec(p)?.[1] ?? []);
+  if (!versions.includes(version)) {
+    throw new Error(
+      `the website has no notes for v${version}: write ${NOTES_DIR}/${version}.json (/release, step 1)`
+    );
+  }
+  for (const v of versions) {
+    if (v !== version && tagCommit(cwd, `v${v}`) === null) {
+      throw new Error(`${NOTES_DIR}/${v}.json: v${v} was never released, and would be published`);
+    }
+    // As the publish job reads it: showFile trims, which would hide a byte order mark.
+    const args = ['show', `${head}:${NOTES_DIR}/${v}.json`];
+    const { media } = parseReleaseNotes(execFileSync('git', args, { cwd, encoding: 'utf8' }), v);
+    if (media && !paths.includes(`${NOTES_DIR}/media/${media.file}`)) {
+      throw new Error(
+        `${NOTES_DIR}/${v}.json names ${NOTES_DIR}/media/${media.file}: no such file`
+      );
+    }
   }
 }
 
@@ -229,7 +255,7 @@ export async function readReleaseDecision(
   if (tagged !== null && tagged !== head) {
     return { release: false, reason: `${tag} is already tagged at ${tagged.slice(0, 12)}` };
   }
-  const previous = readPreviousTag(cwd, head, tag);
+  const previous = readNewestTag(cwd, head, 'canary', tag);
   const range = previous ? `${previous}..${head}` : head;
   if (tagged === null) {
     const reason = await untaggedNotRelease(cwd, head, range, version, readCiRan);
@@ -240,8 +266,9 @@ export async function readReleaseDecision(
   if (serverVersion !== version) {
     throw new Error(`package.json names ${version} but server/package.json names ${serverVersion}`);
   }
-  extractSection(showFile(cwd, head, 'CHANGELOG.md'), tag);
+  assertSection(cwd, head, tag);
   assertReleaseCommit(cwd, range, tag);
+  assertReleaseNotes(cwd, head, version);
   const deployed = await readDeployed();
   if (deployed !== null) assertDeployedIn(cwd, deployed, head);
   const server = deployed === null || touchesServer(cwd, deployed, head);
@@ -255,6 +282,55 @@ export async function readReleaseDecision(
     minDesktopRaised: readMinRaised(cwd, head, deployed ?? previous, version),
     deployed,
   };
+}
+
+/** A merge commit of `branch` onto `onto` that no ref points at; throws, naming the files, on a conflict. */
+function trialMerge(cwd: string, branch: string, onto: string): string {
+  const { status, stdout, stderr } = spawnSync(
+    'git',
+    ['merge-tree', '--write-tree', '--name-only', '--end-of-options', onto, branch],
+    { cwd, encoding: 'utf8' }
+  );
+  if (status !== 0) throw new Error(`${branch} does not merge into ${onto}:\n${stdout}${stderr}`);
+  const message = `Trial merge of ${branch} into ${onto}`;
+  return git(cwd, ['commit-tree', stdout.trim(), '-p', onto, '-p', branch, '-m', message]);
+}
+
+/**
+ * The decision release.yml would make once `branch` is merged into `onto`, made before it is;
+ * throws when it would refuse the merge or publish nothing. It also refuses a section that misses a
+ * commit of `onto`, which release.yml lets pass: after the merge only the next release can tell it.
+ * No branch, tag or file changes.
+ */
+export async function readTrialDecision(
+  cwd: string,
+  branch: string,
+  onto: string,
+  readDeployed: () => Promise<string | null>
+): Promise<Extract<ReleaseDecision, { release: true }>> {
+  const merge = trialMerge(cwd, branch, onto);
+  const decision = await readReleaseDecision(
+    cwd,
+    merge,
+    readDeployed,
+    // Asked only when `onto` names the version already, untagged: an earlier merge brought it.
+    async () => {
+      const named = `v${readVersion(cwd, onto, 'package.json')}`;
+      throw new Error(
+        `${onto} already names ${named}: the CI run of the merge that did decides it`
+      );
+    }
+  );
+  if (!decision.release) throw new Error(`merging ${branch} publishes nothing: ${decision.reason}`);
+  const untold = readUntold(cwd, decision.tag, merge);
+  if (untold.length > 0) {
+    const lines = untold.map((commit) => `${commit.sha.slice(0, 12)} ${commit.subject}`);
+    throw new Error(
+      `the CHANGELOG section of ${decision.tag} has no line for ${untold.length} commits it would ship ` +
+        `(cut the branch again from ${onto}, and write the section there):\n${lines.join('\n')}`
+    );
+  }
+  return decision;
 }
 
 /** The decision as `$GITHUB_OUTPUT` lines; a non-release writes only release=false. */

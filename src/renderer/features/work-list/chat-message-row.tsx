@@ -243,7 +243,8 @@ export function AgentMessageRow({
      * pure repetition, and the 30px indent it forced made the agent's prose
      * the only text in the column that didn't start at the margin. Teammates
      * keep their byline (see TeammateMessageRow): there the name is the
-     * information, because it varies.
+     * information, because it varies. Where the agent varies too, the list
+     * names it at each change of speaker (agent-bylines.ts).
      */
     <div className="group flex max-w-full flex-col gap-1">
       <div className="flex flex-col gap-2">

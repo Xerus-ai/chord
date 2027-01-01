@@ -12,6 +12,7 @@ import type { SidebarGroup, SidebarItem, SidebarView } from './sidebar-projectio
 import { GroupHeader } from './sidebar-section';
 import { SoloRepoLine } from './solo-repo-line';
 import type { DiscoveredWorktreesProps } from './use-discovered-worktrees';
+import { useFocusOpenedSession } from './use-focus-opened-session';
 import type { LaneActions } from './use-lane-actions';
 import { WorkItemCardChildren } from './work-item-card-children';
 import { WorkItemRow } from './work-item-row';
@@ -64,6 +65,8 @@ export function SidebarWorkItemList({
   showNeedsYouReason = false,
   indented = false,
 }: ListProps) {
+  const focusOnceOpened = useFocusOpenedSession(activeWorkItemId);
+
   return (
     <>
       {items.map((item) => {
@@ -134,7 +137,10 @@ export function SidebarWorkItemList({
                 agentSessions={options.agentSessions}
                 showBranch={options.properties.branch}
                 laneHandlers={actions}
-                onFocusSession={(sessionId) => actions.onFocusSession(item.id, sessionId)}
+                onFocusSession={(sessionId) => {
+                  focusOnceOpened(sessionId);
+                  actions.onFocusSession(item.id, sessionId);
+                }}
               />
             )}
           </div>

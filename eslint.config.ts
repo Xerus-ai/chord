@@ -3,6 +3,7 @@ import reactHooks from 'eslint-plugin-react-hooks';
 import { globalIgnores } from 'eslint/config';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
+import { chordRules } from './scripts/lint/chord-rules';
 
 // Shared no-restricted-syntax entries — flat-config rule entries replace (not merge)
 // across blocks, so any block that extends the ban must re-include these.
@@ -132,6 +133,20 @@ export default tseslint.config(
       ],
       '@typescript-eslint/await-thenable': 'warn',
     },
+  },
+
+  // The project's own rules (scripts/lint/chord-rules.ts), tests included: a test that swallows an
+  // error passes on a failure. What was there before them is recorded in eslint-suppressions.json,
+  // so only new violations fail. After fixing one, `pnpm run lint:prune-suppressions` removes its
+  // record; after renaming a file, move its entry to the new path.
+  { plugins: { chord: chordRules } },
+  {
+    files: ['src/{main,preload,renderer,shared}/**/*.{ts,tsx}'],
+    rules: { 'chord/process-boundary': 'error' },
+  },
+  {
+    files: ['{src,server,packages}/**/*.{ts,tsx}'],
+    rules: { 'chord/no-silent-catch': 'error' },
   },
 
   // Ban inline hex colors in className/style — use design tokens from index.css instead
