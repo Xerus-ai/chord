@@ -92,6 +92,8 @@ function localWorkItem(id: string) {
 }
 
 const UNTOUCHED = { status: 'pending', retryCount: 0, lastAttemptedAt: null, errorMessage: null };
+/** Claimed, then put off: on record as attempted, for the server may have acted, with no backoff. */
+const PUT_OFF = { ...UNTOUCHED, lastAttemptedAt: 0 };
 
 beforeAll(async () => {
   await signInTestAccount({ username: 'reply', email: 'reply@example.com' });
@@ -188,7 +190,7 @@ describe('a send that got no reply', () => {
     process.env.CHORD_CLOUD_API_URL = `http://127.0.0.1:${port}`;
     await syncQueueService.processQueue();
 
-    expect(queueRow(A)).toMatchObject(UNTOUCHED);
+    expect(queueRow(A)).toMatchObject(PUT_OFF);
     expect(queueRow(B)).toMatchObject(UNTOUCHED);
   });
 
@@ -208,7 +210,7 @@ describe('a send that got no reply', () => {
     await syncQueueService.processQueue();
 
     expect(sent).toEqual([`POST ${A}`]);
-    expect(queueRow(A)).toMatchObject(UNTOUCHED);
+    expect(queueRow(A)).toMatchObject(PUT_OFF);
     expect(queueRow(B)).toMatchObject(UNTOUCHED);
   });
 
@@ -225,7 +227,7 @@ describe('a send that got no reply', () => {
 
     expect(sent).toEqual([`PATCH ${A}`]);
     expect(outcome).toEqual({ proceed: false, delivered: false });
-    expect(queueRow(A)).toMatchObject(UNTOUCHED);
+    expect(queueRow(A)).toMatchObject(PUT_OFF);
   });
 });
 
@@ -266,6 +268,6 @@ describe('a sign-out in the middle of a cycle', () => {
 
     expect(sent).toEqual([`POST ${A}`]);
     expect(queueRow(A)).toBeUndefined();
-    expect(queueRow(B)).toMatchObject(UNTOUCHED);
+    expect(queueRow(B)).toMatchObject(PUT_OFF);
   });
 });

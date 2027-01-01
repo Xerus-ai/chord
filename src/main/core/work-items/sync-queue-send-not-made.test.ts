@@ -26,7 +26,8 @@ const { sendSyncOperation } = await import('./sync-queue-send');
 
 const originalApiUrl = process.env.CHORD_CLOUD_API_URL;
 const DEFERRED = { proceed: false, delivered: false };
-const UNTOUCHED = { status: 'pending', retryCount: 0, lastAttemptedAt: null, errorMessage: null };
+/** Claimed, then put off: on record as attempted, with no retry spent and no backoff. */
+const PUT_OFF = { status: 'pending', retryCount: 0, lastAttemptedAt: 0, errorMessage: null };
 
 function queuedCreate(payload: string) {
   return db
@@ -54,7 +55,7 @@ describe('a send the app could not make', () => {
     });
 
     expect(outcome).toEqual(DEFERRED);
-    expect(db.select().from(syncQueue).get()).toMatchObject(UNTOUCHED);
+    expect(db.select().from(syncQueue).get()).toMatchObject(PUT_OFF);
   });
 
   it('defers a create that has no organization to go to', async () => {
@@ -63,7 +64,7 @@ describe('a send the app could not make', () => {
     );
 
     expect(outcome).toEqual(DEFERRED);
-    expect(db.select().from(syncQueue).get()).toMatchObject(UNTOUCHED);
+    expect(db.select().from(syncQueue).get()).toMatchObject(PUT_OFF);
   });
 
   it('defers when the stored session cannot be read', async () => {
@@ -74,7 +75,7 @@ describe('a send the app could not make', () => {
     });
 
     expect(outcome).toEqual(DEFERRED);
-    expect(db.select().from(syncQueue).get()).toMatchObject(UNTOUCHED);
+    expect(db.select().from(syncQueue).get()).toMatchObject(PUT_OFF);
   });
 });
 
