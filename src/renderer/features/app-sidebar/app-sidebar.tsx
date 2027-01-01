@@ -10,6 +10,7 @@ import { rpc } from '@renderer/lib/ipc';
 import { useNavigate, useParams } from '@renderer/lib/layout/navigation-provider';
 import { useModalContext } from '@renderer/lib/modal/modal-provider';
 import { SidebarRowSkeleton } from '@renderer/lib/ui/skeleton';
+import { useLiveWorktreeStatusStore } from './live-worktree-status-store';
 import type { RepoGroupActions } from './repo-group-menu';
 import { buildRepoIdentityLookup } from './repo-identity-lookup';
 import { SidebarCallout } from './sidebar-callout';
@@ -97,12 +98,8 @@ export function AppSidebar({
     () => items.filter((item) => showsDoneRows || item.status !== 'done').map((item) => item.id),
     [items, showsDoneRows]
   );
-  const {
-    summaryMap,
-    runningIds,
-    runningSeedError,
-    error: summariesError,
-  } = useSidebarSummaries(summaryItemIds);
+  const { summaryMap, runningIds, error: summariesError } = useSidebarSummaries(summaryItemIds);
+  const liveStatusError = useLiveWorktreeStatusStore((s) => s.snapshotError);
 
   const { sidebarItems, setReadState } = useSidebarItems({
     items,
@@ -366,7 +363,7 @@ export function AppSidebar({
                 Repo matching for shared items unavailable
               </p>
             )}
-            {runningSeedError && (
+            {liveStatusError && (
               <p className="px-3 py-1 text-tiny tracking-tiny text-status-err">
                 Agent status unavailable
               </p>

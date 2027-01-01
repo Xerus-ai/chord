@@ -16,7 +16,7 @@ vi.mock('@main/db/client', async () => {
 });
 
 // The SDK reads CLAUDE_CONFIG_DIR once, at first use.
-const claudeConfigDir = realpathSync(mkdtempSync(join(tmpdir(), 'chord-fork-tab-claude-')));
+const claudeConfigDir = realpathSync.native(mkdtempSync(join(tmpdir(), 'chord-fork-tab-claude-')));
 const previousConfigDir = process.env.CLAUDE_CONFIG_DIR;
 process.env.CLAUDE_CONFIG_DIR = claudeConfigDir;
 
@@ -199,7 +199,7 @@ describe('forkToNewTab (real DB, git and Agent SDK fork)', () => {
   // Review round 1 (devstation-4x42.242): a companion lane's chat runs at the companion root;
   // the new tab forks the conversation kept there, and runs there too.
   it("forks a companion lane's conversation at its companion root, and opens the tab there", async () => {
-    const companion = realpathSync(mkdtempSync(join(tmpdir(), 'chord-fork-tab-companion-')));
+    const companion = realpathSync.native(mkdtempSync(join(tmpdir(), 'chord-fork-tab-companion-')));
     try {
       db.update(workItemWorktrees)
         .set({ companionPath: companion, companionRepoPath: companion })

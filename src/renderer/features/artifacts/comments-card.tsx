@@ -17,16 +17,17 @@ interface CommentsCardProps {
   onFilterChange: (filter: CommentFilter) => void;
   selected: number | null;
   onSelect: (n: number | null) => void;
+  /** The comments have not been read yet; reading them again keeps the list, and a reply in it. */
   loading: boolean;
   /** Why the comment list could not be read, when it could not be read. */
   error: string | null;
   /** How a thread is started on this artifact, for the empty state. */
   emptyHint: string;
   onClose: () => void;
-  onReply: (parentId: string, body: string, mentionedUserIds: string[]) => void;
+  onReply: (parentId: string, body: string, mentionedUserIds: string[]) => Promise<boolean>;
   onResolve: (commentId: string) => void;
   onUnresolve: (commentId: string) => void;
-  onAddComment: (body: string, mentionedUserIds: string[]) => void;
+  onAddComment: (body: string, mentionedUserIds: string[]) => Promise<boolean>;
   onAddAllToChat?: () => void;
   onSendThreadToAgent?: (thread: CommentThread) => void;
 }
@@ -96,18 +97,19 @@ export function CommentsCard({
       </div>
 
       <div className="flex min-h-[120px] flex-1 flex-col overflow-y-auto p-2">
+        {error && <PanelError message={error} />}
         {loading ? (
           <p className="py-6 text-center text-tiny tracking-tiny text-text-passive">
             Loading comments…
           </p>
-        ) : error ? (
-          <PanelError message={error} />
         ) : visible.length === 0 ? (
-          <EmptyState
-            title={filter === 'open' ? 'No comments yet' : 'No resolved comments'}
-            body={filter === 'open' ? emptyHint : 'Resolved threads show here.'}
-            icon={<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />}
-          />
+          error ? null : (
+            <EmptyState
+              title={filter === 'open' ? 'No comments yet' : 'No resolved comments'}
+              body={filter === 'open' ? emptyHint : 'Resolved threads show here.'}
+              icon={<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />}
+            />
+          )
         ) : (
           visible.map(({ n, thread }) =>
             n === selected ? (
@@ -239,10 +241,10 @@ function GeneralComposer({
   onSubmit,
 }: {
   workItemId: string;
-  onSubmit: (body: string, mentionedUserIds: string[]) => void;
+  onSubmit: (body: string, mentionedUserIds: string[]) => Promise<boolean>;
 }) {
   const composerRef = useRef<MentionTextareaHandle>(null);
-  const [isEmpty, setIsEmpty] = useState(true);
+  const [canSubmit, setCanSubmit] = useState(false);
 
   return (
     <div className="flex flex-shrink-0 items-end gap-2 border-t border-border-subtle p-2">
@@ -252,14 +254,14 @@ function GeneralComposer({
           workItemId={workItemId}
           placeholder="Comment on the file…"
           onSubmit={onSubmit}
-          onEmptyChange={setIsEmpty}
+          onCanSubmitChange={setCanSubmit}
           className="min-h-[36px] w-full resize-none rounded-md border border-border bg-surface-inset px-2 py-1.5 text-body tracking-body text-text outline-none transition-colors placeholder:text-text-passive focus:border-border-strong"
         />
       </div>
       <button
         type="button"
         onClick={() => composerRef.current?.submit()}
-        disabled={isEmpty}
+        disabled={!canSubmit}
         className="rounded-lg bg-action-bg px-3 py-1.5 text-tiny tracking-tiny font-semibold text-action-fg transition-colors hover:bg-action-bg-hover disabled:cursor-not-allowed disabled:bg-action-bg-disabled disabled:text-action-fg-disabled"
       >
         Post

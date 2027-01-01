@@ -34,7 +34,7 @@ export const McpView: React.FC = () => {
       title: 'Remove MCP server?',
       description: `This will remove "${serverName}" from all agents. This action cannot be undone.`,
       confirmLabel: 'Remove',
-      onSuccess: () => void removeServer(serverName),
+      onSuccess: () => removeServer(serverName),
     });
   };
 

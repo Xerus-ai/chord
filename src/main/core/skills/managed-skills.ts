@@ -1,6 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { agentTargets, type AgentSyncTarget } from '@shared/skills/agentTargets';
+import { agentTargets, retiredSkillDirs, type AgentSyncTarget } from '@shared/skills/agentTargets';
 import { log } from '@main/lib/logger';
 import { pathEntryExists, resolveManagedSkillDir, SKILLS_ROOT } from './skill-paths';
 
@@ -120,8 +120,9 @@ export async function addManagedSkill(skillId: string, skillMd: string): Promise
 /** Removes Chord's links to a skill from every agent, then `~/.agentskills/<skillId>`. */
 export async function removeManagedSkill(skillId: string): Promise<void> {
   const skillDir = resolveManagedSkillDir(skillId);
-  for (const target of await listAgentsToLink()) {
-    const entryPath = target.getSkillDir(skillId);
+  const linked = (await listAgentsToLink()).map((target) => target.getSkillDir(skillId));
+  const linkedOnce = retiredSkillDirs.map((dir) => path.join(dir, skillId));
+  for (const entryPath of [...linked, ...linkedOnce]) {
     if ((await inspectAgentEntry(entryPath, skillDir)) === 'chord-link')
       await fs.promises.unlink(entryPath);
   }

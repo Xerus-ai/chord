@@ -8,6 +8,7 @@ import type { AgentQuestion, AgentQuestionAnswers } from '@shared/agent-question
 import type { AgentOutputEvent } from '@shared/events/agentOutputEvents';
 import type { ChatSessionHandle } from '@main/core/agent-sessions/chat-handle';
 import type { ChatPermissionMode } from '@main/core/agent-sessions/permission-mode-store';
+import { undeliveredMessagesNotice } from '@main/core/agent-sessions/undelivered-messages';
 import { CodexAppServerClient } from './app-server-client';
 import {
   isCodexApprovalRequest,
@@ -93,6 +94,9 @@ class CodexSession implements ChatSessionHandle {
   private activeTurnId: string | null = null;
   private lastCompletedTurnId: string | null = null;
   private turnStarting = false;
+  /** Set once the server is gone or going: no turn can start any more. */
+  private ended = false;
+  /** Messages sent during a turn, which Codex has not been given yet. */
   private readonly queued: string[] = [];
   /** Tool items by id, so an approval request can name what it is about. */
   private readonly items = new Map<string, ThreadItem>();
@@ -120,8 +124,16 @@ class CodexSession implements ChatSessionHandle {
         onNotification: (method, params) => this.handleNotification(method, params),
         onServerRequest: (id, method, params) => this.handleServerRequest(id, method, params),
         onStderr: this.opts.onStderr,
-        onError: (e) => this.opts.onEvent({ type: 'error', message: e.message }),
-        onExit: this.opts.onExit,
+        onError: (e) => {
+          // The client closes the server after this.
+          this.ended = true;
+          this.opts.onEvent({ type: 'error', message: e.message });
+        },
+        onExit: (code) => {
+          this.ended = true;
+          this.reportUndelivered();
+          this.opts.onExit(code);
+        },
       },
     });
     try {
@@ -154,7 +166,7 @@ class CodexSession implements ChatSessionHandle {
   }
 
   sendMessage(text: string): void {
-    if (this.activeTurnId !== null || this.turnStarting) {
+    if (this.ended || this.activeTurnId !== null || this.turnStarting) {
       this.queued.push(text);
       return;
     }
@@ -169,7 +181,9 @@ class CodexSession implements ChatSessionHandle {
   /** The mode is read from `opts.permissionMode` as each turn starts. */
   async setPermissionMode(): Promise<void> {}
 
-  async interrupt(): Promise<void> {
+  async interrupt(opts?: { closing: boolean }): Promise<void> {
+    // The interrupted turn completes before `close`, and would start the next message.
+    if (opts?.closing) this.ended = true;
     if (this.activeTurnId === null) return;
     await this.client.request('turn/interrupt', {
       threadId: this.threadId,
@@ -202,7 +216,19 @@ class CodexSession implements ChatSessionHandle {
   }
 
   close(): void {
+    this.ended = true;
+    // Said now, in a turn of its own: the server exits after Stop has returned,
+    // and a Reset may have cut the chat's history by then.
+    if (this.reportUndelivered()) this.opts.onEvent({ type: 'turn_completed' });
     this.client.close();
+  }
+
+  /** Tells the chat, which shows them as sent, of messages Codex never got. */
+  private reportUndelivered(): boolean {
+    const count = this.queued.splice(0).length;
+    if (count === 0) return false;
+    this.opts.onEvent({ type: 'error', message: undeliveredMessagesNotice(count) });
+    return true;
   }
 
   private async startTurn(text: string): Promise<void> {
@@ -245,7 +271,7 @@ class CodexSession implements ChatSessionHandle {
    * `turn/start` reply is still in flight cannot start a second turn early.
    */
   private startNextQueued(): void {
-    if (this.activeTurnId !== null || this.turnStarting) return;
+    if (this.ended || this.activeTurnId !== null || this.turnStarting) return;
     const next = this.queued.shift();
     if (next !== undefined) void this.startTurn(next);
   }

@@ -18,6 +18,7 @@ import { createPublicLinkCommentsRouter } from './public-link-comments.js';
 import { createPublicLinkResolveRouter } from './public-link-resolve.js';
 import { createArtifactSharingRouter, createWorkItemSharingRouter } from './sharing/index.js';
 import { createSharedByMeRouter } from './sharing/shared-by-me-route.js';
+import { teamPulseRouter } from './team-pulse.js';
 import { createVersionsRouter } from './versions.js';
 import { createWorkItemSessionsRouter } from './work-item-sessions.js';
 import { createWorkItemWorktreesRouter } from './work-item-worktrees.js';
@@ -59,6 +60,7 @@ export function mountResourceRoutes(app: Express, connectionManager: ConnectionM
   app.use('/public-links/:token/resolve', createPublicLinkResolveRouter());
   app.use('/organizations', createOrganizationsRouter(connectionManager));
   app.use('/presence', presenceRouter);
+  app.use('/team-pulse', teamPulseRouter);
   app.use('/agent-edits', createAgentEditsRouter(connectionManager));
   app.use('/notifications', notificationsRouter);
 }

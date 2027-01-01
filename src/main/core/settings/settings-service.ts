@@ -1,14 +1,13 @@
 import { eq } from 'drizzle-orm';
-import { AppSettingsKeys, type AppSettings, type AppSettingsKey } from '@shared/app-settings';
+import type { AppSettings, AppSettingsKey } from '@shared/app-settings';
 import { db } from '@main/db/client';
 import { appSettings } from '@main/db/schema';
 import type { IInitializable } from '@main/lib/lifecycle';
-import { APP_SETTINGS_SCHEMA_MAP } from './schema';
+import { APP_SETTINGS_SCHEMA_MAP, AppSettingsKeys } from './schema';
 import { getDefaultForKey, INTERNAL_SETTINGS_KEYS } from './settings-registry';
 import { computeDelta, computeTrueOverrides, isDeepEqual, isPlainObject, mergeDeep } from './utils';
 
 export type { AppSettings, AppSettingsKey } from '@shared/app-settings';
-export { AppSettingsKeys } from '@shared/app-settings';
 
 export class SettingsStore implements IInitializable {
   private cache: Partial<AppSettings> = {};

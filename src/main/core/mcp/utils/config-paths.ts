@@ -43,20 +43,12 @@ const AGENT_CONFIGS: Record<string, AgentConfigDef> = {
     adapter: 'passthrough',
     supportsHttp: true,
   },
-  gemini: {
-    pathSegments: ['.gemini', 'settings.json'],
-    serversPath: ['mcpServers'],
-    template: { mcpServers: {} },
-    isToml: false,
-    adapter: 'gemini',
-    supportsHttp: true,
-  },
   qwen: {
     pathSegments: ['.qwen', 'settings.json'],
     serversPath: ['mcpServers'],
     template: { mcpServers: {} },
     isToml: false,
-    adapter: 'gemini',
+    adapter: 'qwen',
     supportsHttp: true,
   },
   opencode: {

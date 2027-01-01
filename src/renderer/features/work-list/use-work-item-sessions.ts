@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo } from 'react';
-import type { AgentSessionRow } from '@main/db/schema-work-items';
+import type { AgentSessionRow } from '@shared/work-item-rows';
 import {
   describeSessionsReadError,
   useAgentSessions,

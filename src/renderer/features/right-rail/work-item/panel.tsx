@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Target } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 import { checkoutStateOf } from '@shared/work-item-checkout-state';
-import type { WorkItemRow } from '@main/db/schema-work-items';
+import type { WorkItemRow } from '@shared/work-item-rows';
 import { requestArtifactCard } from '@renderer/features/artifacts/artifact-card-request';
 import { useArtifactRailSummary } from '@renderer/features/artifacts/use-artifact-rail-summary';
 import { useWorkItemArtifacts } from '@renderer/features/artifacts/use-work-item-artifacts';

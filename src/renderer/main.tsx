@@ -6,6 +6,7 @@ import 'devicon/devicon.min.css';
 import type { NavigationSnapshot } from '@shared/view-state';
 import { wireLaneRunInvalidation } from '@renderer/features/right-rail/run/use-lane-runs';
 import { wireSoloInvalidation } from '@renderer/features/right-rail/run/use-solo';
+import { wireLaneReadRecovery } from '@renderer/features/right-rail/use-worktree-git';
 import { wireLaneSetupInvalidation } from '@renderer/features/work-list/use-work-item-worktrees';
 import { wireCommitHistoryInvalidation } from '@renderer/lib/commit-history-invalidation';
 import { wireAgentSessionsInvalidation } from '@renderer/lib/hooks/use-agent-sessions';
@@ -30,6 +31,7 @@ async function bootstrap() {
   wireWorkItemProvisionInvalidation();
   wireLaneSetupInvalidation();
   wireLaneRunInvalidation();
+  wireLaneReadRecovery();
   wireSoloInvalidation();
   wireAgentSessionsInvalidation();
   wireRepoIconInvalidation();

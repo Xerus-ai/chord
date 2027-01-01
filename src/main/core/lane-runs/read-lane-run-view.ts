@@ -3,6 +3,7 @@ import type { LaneSetupStatus } from '@shared/events/workItemEvents';
 import type { LaneRunView } from '@shared/lane-runs';
 import { err, ok, type Result } from '@shared/result';
 import { formatRunScriptRowTitle } from '@shared/run-scripts';
+import type { CheckoutOrigin } from '@shared/worktree-sources';
 import { RepoConfigError } from '@main/core/repo-config/read-team-config';
 import { resolveLaneBundle } from '@main/core/worktrees/lane-bundle';
 import { ensureLanePortBlock, LANE_PORT_BLOCK_SIZE } from '@main/core/worktrees/lane-env';
@@ -25,6 +26,7 @@ export async function readLaneRunView(
   const base = {
     laneId,
     setupStatus: row.setupStatus as LaneSetupStatus | null,
+    checkoutOrigin: row.checkoutOrigin as CheckoutOrigin,
     ports: { base: await ensureLanePortBlock(laneId), size: LANE_PORT_BLOCK_SIZE },
     runs: readLaneRunState(laneId),
   };

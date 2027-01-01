@@ -1,7 +1,7 @@
 import { queryOptions, useMutation, useMutationState, useQuery } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import { agentSessionsChangedChannel } from '@shared/events/agentEvents';
-import type { AgentSessionRow } from '@main/db/schema-work-items';
+import type { AgentSessionRow } from '@shared/work-item-rows';
 import { toast } from '@renderer/lib/hooks/use-toast';
 import { events, rpc } from '@renderer/lib/ipc';
 import { queryClient } from '@renderer/lib/query-client';

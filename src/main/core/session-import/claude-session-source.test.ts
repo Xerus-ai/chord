@@ -16,7 +16,7 @@ import { listClaudeImportableSessions } from './claude-session-source';
  * exists for: by default the SDK lists every worktree's sessions for any one
  * of them (spike S6), and a lane must offer only its own.
  */
-const root = realpathSync(mkdtempSync(join(tmpdir(), 'chord-claude-source-')));
+const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'chord-claude-source-')));
 const configDir = join(root, 'claude-config');
 const repo = join(root, 'repo');
 const lane = join(root, 'lane-ledger');

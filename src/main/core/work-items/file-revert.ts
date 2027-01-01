@@ -38,18 +38,14 @@ export async function getStagedPaths(repoPath: string): Promise<Set<string>> {
   return new Set(stdout.split('\n').filter(Boolean));
 }
 
-/** True when HEAD holds a blob at this path — the state a discard restores to. */
+/** True when HEAD holds a file or a link at this path; a folder has no text of its own. */
 export async function existsInHead(repoPath: string, filePath: string): Promise<boolean> {
-  const stdout = await runGit(repoPath, [
-    '-c',
-    'core.quotepath=false',
-    'ls-tree',
-    '--name-only',
-    'HEAD',
-    '--',
-    filePath,
-  ]);
-  return stdout.split('\n').filter(Boolean).includes(filePath);
+  // One `<mode> <type> <object>\t<path>` entry each, the path unquoted.
+  const stdout = await runGit(repoPath, ['ls-tree', '-z', 'HEAD', '--', filePath]);
+  return stdout.split('\0').some((entry) => {
+    const path = entry.slice(entry.indexOf('\t') + 1);
+    return path === filePath && entry.split(' ')[1] === 'blob';
+  });
 }
 
 /**

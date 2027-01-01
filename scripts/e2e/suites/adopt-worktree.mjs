@@ -12,7 +12,8 @@
  *      with that session ticked. Adopting makes one primary lane on the
  *      folder, marked adopted, setup not run, with the session imported; the
  *      chat shows its history.
- *   4. The bar reads "Adopted — setup not run". Run setup runs the approved
+ *   4. The bar reads "Adopted — setup not run", and so do the Run tab and
+ *      Repo › Run & test (devstation-eu3h.2). Run setup runs the approved
  *      setup script and copies the missing files, but the folder's own `.env`
  *      survives.
  *   5. Delete's confirm says the checkpoints go and the folder stays. After
@@ -44,6 +45,7 @@ import {
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { E2E_SHOTS_DIR } from '../lib/experience/run-record.mjs';
+import { checkSetupName } from '../lib/setup-names-check.mjs';
 import { assertServerHealthy, launchAccount, waitFor } from '../lib/sharing/sharing-accounts.mjs';
 import { answerTrustPrompt, isTrustPromptClosed } from '../lib/trust-prompt.mjs';
 
@@ -206,13 +208,22 @@ async function checkAdopted(account, page, scratch, outsideId, codeWord) {
   return { workItem, lane };
 }
 
-async function checkRunSetup(account, page, app, scratch, lane) {
+async function checkRunSetup(account, page, app, scratch, { workItem, lane }) {
   const bar = page.getByText('Adopted — setup not run').first();
   await bar.waitFor({ timeout: 30_000 }).catch(() => {});
   await page.screenshot({ path: shot('setup-not-run-bar') });
   verdict('the bar says the adopted checkout has not had setup run', await bar.isVisible(), 'bar');
 
-  await page.getByRole('button', { name: 'Run setup' }).click();
+  await checkSetupName(page, {
+    alias: 'adopt-worktree',
+    workItemName: workItem.name,
+    name: 'Adopted — setup not run',
+    shot: (screen) => shot(`setup-name-${screen}`),
+    verdict,
+  });
+
+  // The bar's own button: the Run tab, open now, has one too.
+  await bar.locator('..').getByRole('button', { name: 'Run setup' }).click();
   await answerTrustPrompt(app, 'run', { shotPath: shot('run-setup-prompt') });
   await waitFor(
     async () =>
@@ -316,7 +327,7 @@ async function main() {
     await adoptThroughDialog(page, row, outside.session_id);
     const adopted = await checkAdopted(account, page, scratch, outside.session_id, codeWord);
     workItem = adopted.workItem;
-    await checkRunSetup(account, page, app, scratch, adopted.lane);
+    await checkRunSetup(account, page, app, scratch, adopted);
     await deleteThroughRail(account, page, app, scratch, workItem, worktreesBefore);
     deleted = true;
     await checkHideForRepo(page, repo.id);
