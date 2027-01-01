@@ -54,11 +54,11 @@ async function timeUntil(holds) {
 
 const tabs = (page) => page.getByRole('tab').filter({ has: page.getByLabel(/^Close terminal/) });
 const mapSection = (page) => page.getByRole('button', { name: /^Worktrees/ });
-/** The rail's rows that say `word`. */
+/** The rail's rows that say `word`; a session that is over also says how long ago. */
 const railRows = (page, word) =>
   page
     .locator('.list-card button')
-    .filter({ hasText: new RegExp(`${word}$`) })
+    .filter({ hasText: new RegExp(`${word}(now|\\d+\\w+)?$`) })
     .filter({ visible: true });
 /** The sessions listed under a lane in the sidebar's open card. */
 const sidebarRows = (page) => page.locator('[data-session-row]');
@@ -69,8 +69,7 @@ async function takePictures(page, name) {
   const tickets = await page.getByRole('button', { name: /^Tickets/ }).boundingBox();
   if (!strip || !map || !tickets) throw new Error('the strip or the rail is not shown');
   const rail = await page.getByRole('tab', { name: 'Work item' }).boundingBox();
-  const first = await page.getByRole('tab').first().boundingBox();
-  const left = first.x;
+  const left = (await tabs(page).first().boundingBox()).x;
   await page.screenshot({
     path: shot(`${name}-strip`),
     clip: { x: left, y: strip.y - 8, width: rail.x - left - 24, height: strip.height + 16 },

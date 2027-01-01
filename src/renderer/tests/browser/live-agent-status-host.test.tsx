@@ -73,7 +73,7 @@ it('turns the tab idle when the agent process ends with no sidebar mounted', asy
   await vi.waitFor(() => expect(page.textContent).toBe('working'));
 
   liveStatus = NOTHING_LIVE;
-  listeners.get('agent:sessions-changed.wi-1')!({ workItemId: 'wi-1' });
+  listeners.get('agent:sessions-changed')!({ workItemId: 'wi-1' });
   await vi.waitFor(() => expect(page.textContent).toBe('idle'));
 });
 
