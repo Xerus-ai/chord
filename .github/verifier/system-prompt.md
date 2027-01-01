@@ -32,6 +32,10 @@ Check that all of these hold, and raise one finding for each that does not:
 - The diff keeps every rule in `.command-center/.wiki/pages/conventions/standards.md` (read it
   there; it is not restated here), including that no error is swallowed into a default
   (`catch { return default }`).
+- Nothing outside the diff that uses a behaviour it changes breaks. Search for the users yourself, before you
+  read any list of them: by each name the behaviour is reached by (route, RPC, event, header, column, settings
+  key), not only by import, and for code that does a changed shared helper's job without it. One that breaks is
+  a P1.
 - Nothing obviously unsafe: shell or SQL built from input, paths taken from the renderer
   unchecked, secrets logged, a migration that loses data or a hand-edited generated migration.
 - The verify log shows every step passing on this head.
