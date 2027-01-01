@@ -227,9 +227,7 @@ async function checkForkToWorktree(ctx, chat, workItemId, source) {
   // tab must read differently (devstation-6z9s).
   // What the tab shows, not its textContent: Codex's logo is an inline SVG
   // whose <title>OpenAI</title> would otherwise lead every label.
-  const tabLabels = (await ctx.page.getByRole('tab').allInnerTexts())
-    .map((label) => label.trim())
-    .filter((label) => label.includes(ctx.agent.name));
+  const { shown: tabLabels } = await readChatTabs(ctx);
   ctx.r.check(
     'the chat tabs of the source and both forks read differently',
     tabLabels.length === 3 && new Set(tabLabels).size === 3,
@@ -270,16 +268,15 @@ async function checkForkToWorktree(ctx, chat, workItemId, source) {
   return lane;
 }
 
-/** The agent's chat tabs as shown, and the one that is active. */
+/**
+ * The chat tabs as shown, and the one that is active. Found by the control that ends a chat: a tab
+ * is titled by its first message, so its text need not name the agent.
+ */
 async function readChatTabs(ctx) {
-  const shown = (await ctx.page.getByRole('tab').allInnerTexts())
-    .map((label) => label.trim())
-    .filter((label) => label.includes(ctx.agent.name));
-  // The right rail's panel tabs are tabs too ("Work item" is selected there).
-  const selected = await ctx.page.locator('[role="tab"][aria-selected="true"]').allInnerTexts();
-  const activeLabel =
-    selected.map((label) => label.trim()).find((label) => label.includes(ctx.agent.name)) ?? '';
-  return { shown, activeLabel };
+  const tabs = ctx.page.locator('[role="tab"]:has([aria-label^="End session"])');
+  const read = async (found) => (await found.allInnerTexts()).map((label) => label.trim());
+  const [activeLabel = ''] = await read(tabs.and(ctx.page.locator('[aria-selected="true"]')));
+  return { shown: await read(tabs), activeLabel };
 }
 
 async function checkArchiveRestore(ctx, workItemId, lane) {
@@ -317,7 +314,7 @@ async function checkArchiveRestore(ctx, workItemId, lane) {
   ctx.r.check(
     "Archive closes the archived lane's chat tab and shows another chat",
     tabsAfter.shown.length === tabsBefore.shown.length - 1 &&
-      tabsAfter.activeLabel.includes(ctx.agent.name) &&
+      tabsAfter.shown.includes(tabsAfter.activeLabel) &&
       !tabsAfter.shown.some((label) => label.includes('· fork')),
     `before: ${tabsBefore.shown.join(' | ')} (active ${tabsBefore.activeLabel}); after: ${tabsAfter.shown.join(' | ')} (active ${tabsAfter.activeLabel})`
   );
