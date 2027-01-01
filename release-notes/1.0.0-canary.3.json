@@ -1,0 +1,49 @@
+{
+  "version": "1.0.0-canary.3",
+  "date": "2027-01-02",
+  "title": "Clearer chats, safer settings",
+  "summary": "This canary shows more of what is going on: which agent wrote what, when an agent waits for an answer, and why something failed. Comments and agent settings are no longer lost when a save goes wrong, and syncing with your team is steadier. Gemini is no longer supported.",
+  "highlights": [
+    {
+      "title": "See who wrote what, and who is waited for",
+      "body": "When a chat holds turns of more than one agent, the agent’s name shows where the speaker changes. When an agent has asked the owner a question, teammates see that it is waiting for an answer instead of a chat that looks idle."
+    },
+    {
+      "title": "One setup checklist",
+      "body": "Onboarding and the dashboard now show the same setup steps under the same names. The dashboard lists only the steps still open, takes you to where each one is finished, and hides the list when you are done."
+    },
+    {
+      "title": "Sign-in you can cancel",
+      "body": "Cancel a sign-in while Chord waits for your browser, and try again at once. If the sign-in server does not answer, Chord says so within about ten seconds."
+    },
+    {
+      "title": "MCP servers keep their settings",
+      "body": "Saving an MCP server keeps the settings Chord does not show, its environment variables, and whether it is switched off. An SSE server stays an SSE server, and a server is removed only from the agents you take it off. Chord also tells you when a name is already taken."
+    },
+    {
+      "title": "Gemini is no longer supported",
+      "body": "Gemini can no longer be chosen for new work. Your old Gemini chats still open and can be read, with a note where the message field was, and you can carry on in the same work item with another agent. If Gemini was your default agent, Claude Code takes its place."
+    }
+  ],
+  "improvements": [
+    "Live sessions in the left sidebar open with the keyboard, and screen readers hear their full title.",
+    "The left sidebar and the dashboard keep showing which agents are working or waiting, whichever screen you were on.",
+    "When Chord cannot read a work item’s folder, it says why in plain words and what to do about it.",
+    "A lane’s setup has the same names in Settings and in the Run tab.",
+    "Team pulse and online status follow the same access rules as your work items."
+  ],
+  "fixes": [
+    "A comment that cannot be posted stays in its box, so you can send it again.",
+    "A chat with one damaged message shows the rest of the chat instead of nothing.",
+    "When Codex stops before it has read your waiting messages, the chat says how many never arrived.",
+    "A message sent while a chat is being reset continues the reset conversation.",
+    "Stop waits for an agent that is still starting, so none is left running.",
+    "A lane that is being archived or deleted no longer starts a session.",
+    "A lane opened right after Chord starts shows its files, changes and commits, and a lane that failed to open recovers by itself.",
+    "The Changes total counts a line once when you edit it again after staging it, and a repository inside your project no longer hides your own changes.",
+    "Linked files are shown as links in Changes and in shared work items.",
+    "A deleted work item no longer comes back after a sync problem.",
+    "One change that cannot be synced no longer holds up the others, and a conflict Chord cannot read no longer overwrites a teammate’s edit.",
+    "On Windows, Chord no longer closes by itself when several terminals end at the same moment."
+  ]
+}
