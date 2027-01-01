@@ -15,7 +15,7 @@ import type { McpProvidersResponse, McpServer } from '@shared/mcp/types';
 import '@renderer/index.css';
 import { mount, unmountAll } from './mount';
 
-const UNREADABLE = 'Failed to update MCP config for gemini: Unexpected token } in settings.json';
+const UNREADABLE = 'Failed to update MCP config for cursor: Unexpected token } in mcp.json';
 
 const agent = (id: string, name: string, supportsHttp: boolean): McpProvidersResponse => ({
   id,
@@ -25,7 +25,7 @@ const agent = (id: string, name: string, supportsHttp: boolean): McpProvidersRes
 });
 const AGENTS = [
   agent('claude', 'Claude Code', true),
-  agent('gemini', 'Gemini', true),
+  agent('cursor', 'Cursor', true),
   agent('codex', 'Codex', false),
 ];
 
@@ -159,7 +159,7 @@ async function openServer(name: string): Promise<void> {
 
 describe('MCP list after a change some agents did not take', () => {
   it('shows what a partly failed save wrote, with the error still in the dialog', async () => {
-    unreadableAgent = 'gemini';
+    unreadableAgent = 'cursor';
     openMcpSettings([
       { name: 'docs', transport: 'stdio', command: 'old-cmd', providers: ['claude'] },
     ]);
@@ -180,7 +180,7 @@ describe('MCP list after a change some agents did not take', () => {
   });
 
   it('drops a server from the list when only an agent without it failed the remove', async () => {
-    unreadableAgent = 'gemini';
+    unreadableAgent = 'cursor';
     openMcpSettings([
       { name: 'docs', transport: 'stdio', command: 'npx', providers: ['claude'] },
       { name: 'other', transport: 'stdio', command: 'npx', providers: ['claude'] },
@@ -228,6 +228,6 @@ describe('agents an HTTP server can be synced to', () => {
     await openServer('remote');
 
     expect((await dialogButton('Codex')).disabled).toBe(true);
-    expect((await dialogButton('Gemini')).disabled).toBe(false);
+    expect((await dialogButton('Cursor')).disabled).toBe(false);
   });
 });
