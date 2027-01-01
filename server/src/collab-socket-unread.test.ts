@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { CHORD_VERSION_PARAM, MIN_DESKTOP_VERSION } from '@chord/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type WebSocket from 'ws';
 import { authFrame, queryFrame, syncRequestFrame, upgradeOutcome } from './test-collab-client.js';
 import {
   connect,
@@ -54,20 +55,31 @@ async function openLargeDocument(name: string) {
   return author;
 }
 
+/**
+ * Asks for the large document on a socket that does not read: the kernel's buffers are full, and
+ * every answer after it waits in the server. Returns what the server holds by then.
+ */
+async function fillBuffers(socket: WebSocket, name: string): Promise<number> {
+  const empty = await settledBuffers();
+  socket.send(syncRequestFrame(name));
+  await vi.waitFor(
+    () => expect(heldMemory().arrayBuffers - empty).toBeGreaterThan(10 * MIB),
+    PATIENT
+  );
+  return settledBuffers();
+}
+
 describe('a collab client that is behind on reading', () => {
   it('is dropped for empty pings before their answers take much memory', async () => {
     const name = `artifact-${randomUUID()}`;
-    const author = openDocument(name);
-    await vi.waitFor(() => expect(author.provider.isSynced).toBe(true), PATIENT);
-    author.document.getMap('images').set('picture', 'x'.repeat(12 * MIB));
-    await vi.waitFor(() => expect(author.provider.unsyncedChanges).toBe(0), PATIENT);
+    const author = await openLargeDocument(name);
     const socket = await joinedSocket(name);
     author.destroy();
     await vi.waitFor(() => expect(joinedConnections()).toBe(1), PATIENT);
     const before = heldMemory().heapUsed;
     let most = 0;
     socket.pause();
-    // Fills the kernel's buffers, which may have room for every answer to come.
+    // 48 MiB: more than the kernel's buffers, which may have room for every answer to come.
     socket.send(syncRequestFrame(name));
     for (let batch = 0; batch < 200 && joinedConnections() > 0 && most < 80 * MIB; batch++) {
       for (let i = 1; i < 50_000; i++) socket.ping();
@@ -80,16 +92,11 @@ describe('a collab client that is behind on reading', () => {
 
   it('does not keep the network chunk that each of its pings arrived in', async () => {
     const name = `artifact-${randomUUID()}`;
-    const author = openDocument(name);
+    const author = await openLargeDocument(name);
     try {
-      await vi.waitFor(() => expect(author.provider.isSynced).toBe(true), PATIENT);
-      author.document.getMap('images').set('picture', 'x'.repeat(12 * MIB));
-      await vi.waitFor(() => expect(author.provider.unsyncedChanges).toBe(0), PATIENT);
       const socket = await joinedSocket(name);
       socket.pause();
-      // Fills the kernel's buffers, so that every answer after it waits in the server.
-      socket.send(syncRequestFrame(name));
-      const before = heldMemory().arrayBuffers;
+      const before = await fillBuffers(socket, name);
       // One byte to answer in each 64 KB that arrives; a pong gets no answer.
       const padding = Buffer.alloc(125);
       for (let i = 0; i < 1000; i++) {
@@ -110,10 +117,7 @@ describe('a collab client that is behind on reading', () => {
 
   it('does not keep a block of shared memory for each small answer', async () => {
     const name = `artifact-${randomUUID()}`;
-    const author = openDocument(name);
-    await vi.waitFor(() => expect(author.provider.isSynced).toBe(true), PATIENT);
-    author.document.getMap('images').set('picture', 'x'.repeat(12 * MIB));
-    await vi.waitFor(() => expect(author.provider.unsyncedChanges).toBe(0), PATIENT);
+    const author = await openLargeDocument(name);
     // Each message finds the clock 10 ms on, so the limit on messages per second stays far.
     let clock = Date.now();
     const now = vi.spyOn(Date, 'now').mockImplementation(() => (clock += 10));
@@ -123,10 +127,8 @@ describe('a collab client that is behind on reading', () => {
       await vi.waitFor(() => expect(joinedConnections()).toBe(1), PATIENT);
       let answers = 0;
       socket.on('pong', () => (answers += 1));
-      const before = await settledBuffers();
       socket.pause();
-      // Fills the kernel's buffers, so that every answer after it waits in the server.
-      socket.send(syncRequestFrame(name));
+      const before = await fillBuffers(socket, name);
       // Joined from two pieces, each message takes half a block of Node's shared
       // buffer memory: the answer to the next ping starts in a block of its own.
       const message = Buffer.concat([queryFrame(name)], 4088);

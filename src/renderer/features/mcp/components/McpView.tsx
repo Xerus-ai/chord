@@ -44,6 +44,7 @@ export const McpView: React.FC = () => {
     showModal('mcpServerModal', {
       mode,
       providers,
+      addedNames: installed.map((s) => s.name),
       onSave: (server, deselected) => saveServer(server, deselected, source),
       onRemove: handleRemoveRequest,
     });

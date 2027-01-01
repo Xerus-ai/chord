@@ -1,6 +1,6 @@
 import { useForm } from '@tanstack/react-form';
 import { Trash2 } from 'lucide-react';
-import React, { useRef, useState } from 'react';
+import React, { useId, useRef, useState } from 'react';
 import type { McpProvidersResponse, McpServer } from '@shared/mcp/types';
 import type { BaseModalProps } from '@renderer/lib/modal/modal-provider';
 import { Button } from '@renderer/lib/ui/button';
@@ -11,7 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@renderer/lib/ui/dialog';
-import { Field, FieldGroup, FieldLabel } from '@renderer/lib/ui/field';
+import { Field, FieldError, FieldGroup, FieldLabel } from '@renderer/lib/ui/field';
 import { Input } from '@renderer/lib/ui/input';
 import {
   Select,
@@ -24,6 +24,7 @@ import { KeyValueSection, type KVEntry } from './KeyValueSection';
 import {
   agentsForTransport,
   findMissingCredentials,
+  findNameTaken,
   getCatalogEntry,
   getInitialState,
   McpSaveError,
@@ -34,6 +35,8 @@ import { ProviderSelect } from './ProviderSelect';
 interface McpModalProps extends BaseModalProps {
   mode: McpModalMode;
   providers: McpProvidersResponse[];
+  /** The servers there were when the form opened. */
+  addedNames: string[];
   /** `deselected`: the agents that have the server, as far as the form knows, and lose it. */
   onSave: (server: McpServer, deselected: string[]) => Promise<void>;
   onRemove?: (serverName: string) => void;
@@ -42,6 +45,7 @@ interface McpModalProps extends BaseModalProps {
 export const McpModal: React.FC<McpModalProps> = ({
   mode,
   providers,
+  addedNames,
   onSave,
   onRemove,
   onSuccess,
@@ -53,6 +57,8 @@ export const McpModal: React.FC<McpModalProps> = ({
     catalogEntry?.credentialKeys.map((c) => [c.key, c.required] as const) ?? []
   );
 
+  const nameId = useId();
+  const nameErrorId = useId();
   const nextId = useRef(0);
   const makeId = () => nextId.current++;
 
@@ -141,18 +147,29 @@ export const McpModal: React.FC<McpModalProps> = ({
         <FieldGroup>
           {/* Name */}
           <form.Field name="name">
-            {(field) => (
-              <Field>
-                <FieldLabel>Server Name</FieldLabel>
-                <Input
-                  value={field.state.value}
-                  onChange={(e) => field.handleChange(e.target.value)}
-                  // An agent has the server under this name, or is being given it.
-                  disabled={isCatalog || isEdit || saving || agentsWithServer.length > 0}
-                  placeholder="my-server"
-                />
-              </Field>
-            )}
+            {(field) => {
+              const nameTaken = findNameTaken(mode, addedNames, field.state.value);
+              return (
+                <Field>
+                  <FieldLabel htmlFor={nameId}>Server Name</FieldLabel>
+                  <Input
+                    id={nameId}
+                    value={field.state.value}
+                    onChange={(e) => field.handleChange(e.target.value)}
+                    // An agent has the server under this name, or is being given it.
+                    disabled={isCatalog || isEdit || saving || agentsWithServer.length > 0}
+                    placeholder="my-server"
+                    aria-invalid={nameTaken !== undefined}
+                    aria-describedby={nameTaken === undefined ? undefined : nameErrorId}
+                  />
+                  {nameTaken !== undefined && (
+                    <FieldError id={nameErrorId}>
+                      {`"${nameTaken}" is already added. Choose another name, or edit that server.`}
+                    </FieldError>
+                  )}
+                </Field>
+              );
+            }}
           </form.Field>
 
           {/* Transport */}
@@ -326,6 +343,7 @@ export const McpModal: React.FC<McpModalProps> = ({
             ]);
             const canSave =
               !!values.name.trim() &&
+              findNameTaken(mode, addedNames, values.name) === undefined &&
               !saving &&
               agentsForTransport(values.selectedProviders, values.transport, initial, providers)
                 .length > 0 &&

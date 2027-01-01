@@ -15,6 +15,16 @@ export function findMissingCredentials(requiredKeys: string[], entries: KVEntry[
   );
 }
 
+/** The name of an already added server that adding this one would overwrite. */
+export function findNameTaken(
+  mode: McpModalMode,
+  addedNames: string[],
+  name: string
+): string | undefined {
+  if (mode.type !== 'add-custom') return undefined;
+  return addedNames.find((added) => added === name.trim());
+}
+
 /** A save that failed for some agents; `updated` are the agents it changed all the same. */
 export class McpSaveError extends Error {
   constructor(

@@ -9,6 +9,8 @@
  *      Codex can be deselected and selected again, and the save removes it from Codex alone.
  *      Cursor has that server too, but its file could not be read when the list was loaded, so the
  *      list does not show it there. Readable again, it keeps its own entry (devstation-tv8n.257).
+ *   4. Adding a custom server under the name of an added one is refused with the reason, the added
+ *      one stays as it is, and another name is taken (devstation-8ou1).
  *
  * The app runs on a throw-away HOME (USERPROFILE/HOME), so every config it reads and writes is the
  * suite's own. Claude Code and Codex must be installed: only installed agents are offered.
@@ -234,6 +236,37 @@ async function checkCodexOff(page) {
   );
 }
 
+async function checkNameTaken(page) {
+  const before = JSON.stringify(claudeServers().remote);
+  await page.getByRole('button', { name: 'Custom MCP' }).click();
+  const name = dialog(page).getByPlaceholder('my-server');
+  await name.waitFor({ timeout: 15_000 });
+  await dialog(page).getByPlaceholder('npx').fill('notes-server');
+  await agentButton(page, 'Claude Code').click();
+  await name.fill('remote');
+  const reason = dialog(page).getByRole('alert');
+  await reason.waitFor({ timeout: 15_000 });
+  const add = dialog(page).getByRole('button', { name: /^Add/ });
+  const refused = await add.isDisabled();
+  const text = await reason.innerText();
+  await dialog(page).screenshot({ path: shot('name-taken') });
+  verdict('a name that is already added is refused, with the reason', refused, text);
+
+  await name.fill('notes');
+  await reason.waitFor({ state: 'detached', timeout: 15_000 });
+  await dialog(page).screenshot({ path: shot('name-free') });
+  await add.click();
+  await dialog(page).waitFor({ state: 'detached', timeout: 15_000 });
+  await card(page, 'notes').waitFor({ timeout: 15_000 });
+  await takeListPicture(page, 'list-after-add');
+  verdict(
+    'another name is added, and the first server is as it was',
+    claudeServers().notes?.command === 'notes-server' &&
+      JSON.stringify(claudeServers().remote) === before,
+    `notes: ${claudeServers().notes?.command}, remote: ${JSON.stringify(claudeServers().remote)}`
+  );
+}
+
 async function main() {
   makeHome();
   try {
@@ -249,6 +282,7 @@ async function main() {
       await checkSave(page);
       await checkRemove(page);
       await checkCodexOff(page);
+      await checkNameTaken(page);
     } catch (error) {
       // What the user was looking at when a check could not go on.
       await page.screenshot({ path: shot('failure') });

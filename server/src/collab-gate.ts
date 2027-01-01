@@ -83,7 +83,7 @@ export function createCollabGate<Context>(
       ws.on('ping', (payload) => budget.pong(payload));
       ws.on('error', (err) => console.error('[hocuspocus] socket error:', err.message));
       ws.on('close', (code, reason) => {
-        budget.release();
+        budget.socketClosed();
         connection.handleClose({ code, reason: reason.toString() });
       });
     });
