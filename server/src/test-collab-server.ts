@@ -92,14 +92,23 @@ export function openDocument(name: string) {
   };
 }
 
-/** Signs an open socket in to `address`, as Hocuspocus names it: `document` or `document\0session`. */
+// What the other side lacks, in Yjs's sync protocol; 0 is the request for it.
+const SYNC_STEP_2 = 1;
+const documentOf = (address: string) => address.split('\0')[0];
+
+/**
+ * Signs an open socket in to `address`, as Hocuspocus names it: `document` or `document\0session`.
+ * Done once the document has arrived: a test that stops reading after it has nothing left unread.
+ */
 export async function joinDocument(socket: WebSocket, address: string): Promise<void> {
-  // The server answers a first sync request only once the document is joined.
+  // The server answers a sync request once the document is joined, in two messages: its own
+  // request, a few bytes long, and after it the document.
   const answered = new Promise<void>((resolve) => {
     socket.on('message', (data: Buffer) => {
       const decoder = decoding.createDecoder(data);
-      decoding.readVarString(decoder);
-      if (decoding.readVarUint(decoder) === MessageType.Sync) resolve();
+      if (documentOf(decoding.readVarString(decoder)) !== documentOf(address)) return;
+      if (decoding.readVarUint(decoder) !== MessageType.Sync) return;
+      if (decoding.readVarUint(decoder) === SYNC_STEP_2) resolve();
     });
   });
   socket.send(authFrame(address));
