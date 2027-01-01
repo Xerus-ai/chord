@@ -34,7 +34,7 @@ export const McpView: React.FC = () => {
       title: 'Remove MCP server?',
       description: `This will remove "${serverName}" from all agents. This action cannot be undone.`,
       confirmLabel: 'Remove',
-      onSuccess: () => void removeServer(serverName),
+      onSuccess: () => removeServer(serverName),
     });
   };
 
@@ -44,7 +44,7 @@ export const McpView: React.FC = () => {
     showModal('mcpServerModal', {
       mode,
       providers,
-      onSave: (server) => saveServer(server, source),
+      onSave: (server, deselected) => saveServer(server, deselected, source),
       onRemove: handleRemoveRequest,
     });
   };

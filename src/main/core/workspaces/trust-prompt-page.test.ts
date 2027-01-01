@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { generatePageTokenSheet } from '@root/scripts/artifact-runtime/generate-page-tokens.mjs';
-import type { BundleContent } from './executable-bundle';
+import type { BundleContent } from '@shared/executable-bundle';
 import {
   readTrustAnswer,
   renderTrustPromptPage,

@@ -175,6 +175,24 @@ describe('discarding changes', () => {
     }
   );
 
+  it.skipIf(process.platform === 'win32')(
+    'refuses a new file beyond a link on a host without local files, and discards nothing else',
+    async () => {
+      const outside = path.join(root, 'outside');
+      fs.mkdirSync(outside);
+      fs.writeFileSync(path.join(outside, 'kept.txt'), 'outside\n');
+      fs.symlinkSync(outside, file('docs'), 'dir');
+      fs.writeFileSync(file('new.txt'), 'new\n');
+
+      await expect(
+        revertFiles(hostWithoutLocalFiles(), ['new.txt', 'docs/kept.txt'])
+      ).rejects.toThrow(/outside the repo/);
+
+      expect(fs.readFileSync(path.join(outside, 'kept.txt'), 'utf8')).toBe('outside\n');
+      expect(lines('new.txt')).toBe('new');
+    }
+  );
+
   it('keeps the file when the branch no longer names a commit git can read', async () => {
     fs.writeFileSync(file('a.txt'), 'edited\n');
     // What a power loss can leave of a ref git was writing.

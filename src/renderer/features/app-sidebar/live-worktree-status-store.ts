@@ -1,14 +1,14 @@
 import { create } from 'zustand';
 import type { AgentEvent } from '@shared/events/agentEvents';
+import type { LiveStatusSnapshot } from '@shared/live-session-status';
 import type { TurnStreamEvent } from '@shared/stream-items';
 import {
   applyAgentEvent,
-  applyPendingInputSeed,
-  applySeed,
+  applySnapshot,
   applyTurnStreamEvent,
   createInitialLiveWorktreeStatusState,
-  type LiveSessionRef,
   type LiveWorktreeStatusState,
+  type TouchedSessions,
 } from './live-worktree-status-reducer';
 
 /**
@@ -16,34 +16,35 @@ import {
  * are live right now, and which sessions are waiting on the user. One store
  * for the whole app so the sidebar and any tab descriptor read the same truth
  * without each mounting its own IPC subscription — only
- * `useSidebarSummaries` feeds events in; see its `handleAgentEvent`.
+ * `live-agent-status-feed.ts`, hosted by `LiveAgentStatusHost`, writes to it.
  */
 interface LiveWorktreeStatusStore extends LiveWorktreeStatusState {
+  /** Why main's last snapshot could not be read; null once one was. */
+  snapshotError: string | null;
   applyAgentEvent: (
     event: Pick<AgentEvent, 'type' | 'workItemId' | 'sessionId' | 'worktreeId' | 'payload'>
   ) => void;
-  applySeed: (rows: readonly LiveSessionRef[]) => void;
-  applyPendingInputSeed: (rows: readonly LiveSessionRef[]) => void;
+  applySnapshot: (snapshot: LiveStatusSnapshot, touched: TouchedSessions) => void;
+  failSnapshot: (message: string) => void;
   applyTurnStreamEvent: (event: Pick<TurnStreamEvent, 'sessionId' | 'action'>) => void;
 }
 
 export const useLiveWorktreeStatusStore = create<LiveWorktreeStatusStore>()((set, get) => ({
   ...createInitialLiveWorktreeStatusState(),
+  snapshotError: null,
 
   applyAgentEvent: (event) => {
     const next = applyAgentEvent(get(), event);
     if (next !== get()) set(next);
   },
 
-  applySeed: (rows) => {
-    const next = applySeed(get(), rows);
+  applySnapshot: (snapshot, touched) => {
+    const next = applySnapshot(get(), snapshot, touched);
     if (next !== get()) set(next);
+    if (get().snapshotError !== null) set({ snapshotError: null });
   },
 
-  applyPendingInputSeed: (rows) => {
-    const next = applyPendingInputSeed(get(), rows);
-    if (next !== get()) set(next);
-  },
+  failSnapshot: (message) => set({ snapshotError: message }),
 
   applyTurnStreamEvent: (event) => {
     const next = applyTurnStreamEvent(get(), event);
@@ -53,9 +54,8 @@ export const useLiveWorktreeStatusStore = create<LiveWorktreeStatusStore>()((set
 
 /**
  * Read-only view for consumers (sidebar rows, tab descriptors). Does not
- * subscribe to IPC itself — `useSidebarSummaries` owns the one subscription,
- * keyed by the caller's work-item-id set, and routes events into the store
- * above. Calling this from many places is safe and cheap: it's a plain
+ * subscribe to IPC itself — `LiveAgentStatusHost` owns the one subscription,
+ * for every local work item. Calling this from many places is safe and cheap: it's a plain
  * Zustand selector, not a new listener.
  */
 export function useLiveWorktreeStatus() {

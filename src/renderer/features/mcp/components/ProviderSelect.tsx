@@ -10,6 +10,8 @@ import { cn } from '@renderer/utils/utils';
 interface ProviderSelectProps {
   providers: McpProvidersResponse[];
   selectedProviders: string[];
+  /** Agents whose own config already holds this server over HTTP, which Chord can take off again. */
+  httpHolders: string[];
   transport: 'stdio' | 'http';
   onToggle: (id: string) => void;
 }
@@ -17,10 +19,13 @@ interface ProviderSelectProps {
 export const ProviderSelect: React.FC<ProviderSelectProps> = ({
   providers,
   selectedProviders,
+  httpHolders,
   transport,
   onToggle,
 }) => {
   const selectedProviderIds = new Set(selectedProviders);
+  const isUnsupported = (p: McpProvidersResponse) =>
+    transport === 'http' && !p.supportsHttp && !httpHolders.includes(p.id);
 
   return (
     <Field>
@@ -29,7 +34,7 @@ export const ProviderSelect: React.FC<ProviderSelectProps> = ({
         {providers
           .filter((p) => p.installed)
           .map((p) => {
-            const unsupported = transport === 'http' && !p.supportsHttp;
+            const unsupported = isUnsupported(p);
             const selected = selectedProviderIds.has(p.id);
             const logo = agentConfig[p.id as AgentProviderId];
             return (
@@ -69,7 +74,7 @@ export const ProviderSelect: React.FC<ProviderSelectProps> = ({
             );
           })}
       </div>
-      {transport === 'http' && providers.some((p) => p.installed && !p.supportsHttp) && (
+      {providers.some((p) => p.installed && isUnsupported(p)) && (
         <p className="mt-1.5 text-tiny tracking-tiny text-text-muted">
           Some agents don't support HTTP servers and are disabled.
         </p>

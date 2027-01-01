@@ -1,5 +1,5 @@
 import type { AuthState } from '@shared/events/accountEvents';
-import type { AccountUser } from '@main/core/account/services/chord-account-service';
+import type { rpc } from '@renderer/lib/ipc';
 import type { Participant, SharingPerson } from './sharing-api';
 
 export interface SharingAvailabilityInput {
@@ -36,6 +36,8 @@ export type SharingAvailability =
       /** Who the People section lists meanwhile: the author, known locally. */
       author: Participant;
     };
+
+type AccountUser = NonNullable<Awaited<ReturnType<typeof rpc.account.getSession>>['user']>;
 
 /** The signed-in account as a person in a People row. */
 export function toLocalAuthor(user: AccountUser): SharingPerson {

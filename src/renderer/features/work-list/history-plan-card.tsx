@@ -11,7 +11,7 @@ interface HistoryPlanCardProps {
   title: string;
   overview: string;
   steps: PlanEntryData[];
-  status: 'pending' | 'approved' | 'rejected' | 'adjusted';
+  status: 'pending' | 'approved' | 'rejected' | 'adjusted' | 'expired';
   rationale?: string;
   planMarkdown?: string;
   onOpenArtifact?: (artifactId: string, title: string) => void;

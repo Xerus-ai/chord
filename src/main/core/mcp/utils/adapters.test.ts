@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ServerMap } from '@shared/mcp/types';
-import { adaptForward, adaptReverse } from './adapters';
+import { adaptForward, adaptReverse, entryTransport } from './adapters';
 
 describe('adaptForward (canonical → agent)', () => {
   const stdioServer = { command: 'npx', args: ['-y', 'foo'] };
@@ -13,9 +13,9 @@ describe('adaptForward (canonical → agent)', () => {
     });
   });
 
-  describe('gemini', () => {
+  describe('qwen', () => {
     it('renames url to httpUrl and adds Accept header for HTTP servers', () => {
-      const result = adaptForward('gemini', { s1: httpServer });
+      const result = adaptForward('qwen', { s1: httpServer });
       expect(result.s1).toEqual({
         httpUrl: 'https://example.com/mcp',
         headers: { 'X-Key': 'abc', Accept: 'application/json, text/event-stream' },
@@ -23,13 +23,13 @@ describe('adaptForward (canonical → agent)', () => {
     });
 
     it('leaves stdio servers unchanged', () => {
-      const result = adaptForward('gemini', { s1: stdioServer });
+      const result = adaptForward('qwen', { s1: stdioServer });
       expect(result.s1).toEqual(stdioServer);
     });
 
     it('does not overwrite existing Accept header', () => {
       const server = { type: 'http', url: 'https://x.com', headers: { Accept: 'custom' } };
-      const result = adaptForward('gemini', { s1: server });
+      const result = adaptForward('qwen', { s1: server });
       expect(result.s1).toMatchObject({ headers: { Accept: 'custom' } });
     });
   });
@@ -74,6 +74,16 @@ describe('adaptForward (canonical → agent)', () => {
         enabled: true,
       });
     });
+
+    it("writes a local server's variables under OpenCode's own key, environment", () => {
+      const result = adaptForward('opencode', { s1: { ...stdioServer, env: { TOKEN: 't' } } });
+      expect(result.s1).toEqual({
+        type: 'local',
+        command: ['npx', '-y', 'foo'],
+        environment: { TOKEN: 't' },
+        enabled: true,
+      });
+    });
   });
 
   describe('copilot', () => {
@@ -90,6 +100,68 @@ describe('adaptForward (canonical → agent)', () => {
   });
 });
 
+describe('SSE servers', () => {
+  const headers = { 'X-Key': 'abc' };
+  const sse = { type: 'sse', url: 'https://example.com/sse', headers };
+
+  it.each([
+    ['passthrough', sse],
+    ['qwen', { url: sse.url, headers }],
+    ['cursor', sse],
+    ['copilot', { ...sse, tools: ['*'] }],
+  ] as const)('%s states SSE in its own form and reads it back', (adapter, entry) => {
+    expect(adaptForward(adapter, { s1: sse }).s1).toEqual(entry);
+    expect(adaptReverse(adapter, { s1: entry }).s1).toEqual(sse);
+  });
+
+  it('qwen keeps the env and adds no headers of its own', () => {
+    const { type, url } = sse;
+    const env = { KEY: 'k' };
+    expect(adaptForward('qwen', { s1: { type, url, env } }).s1).toEqual({ url, env });
+  });
+
+  it('qwen reads a url with a stated type, or a command, as what it says', () => {
+    const http = { type: 'http', url: sse.url };
+    const local = { command: 'npx', url: sse.url };
+    expect(adaptReverse('qwen', { http, local })).toEqual({ http, local });
+  });
+
+  it('qwen leaves a stdio type and a websocket entry alone', () => {
+    const local = { type: 'stdio', command: 'npx' };
+    const ws = { tcp: 'ws://example.com' };
+    expect(adaptForward('qwen', { local })).toEqual({ local });
+    expect(adaptReverse('qwen', { ws })).toEqual({ ws });
+  });
+
+  const { url } = sse;
+  it.each([
+    ['passthrough', { type: 'sse', url }, { transport: 'sse', stated: true }],
+    ['passthrough', { type: 'http', url }, { transport: 'http', stated: true }],
+    ['passthrough', { type: 'streamable-http', url }, { transport: 'http', stated: true }],
+    ['passthrough', { url }, { transport: 'http', stated: false }],
+    ['cursor', { url }, { transport: 'http', stated: false }],
+    ['opencode', { type: 'remote', url }, { transport: 'http', stated: false }],
+    ['qwen', { httpUrl: url }, { transport: 'http', stated: true }],
+    ['qwen', { type: 'http', url }, { transport: 'http', stated: true }],
+    ['qwen', { url }, { transport: 'sse', stated: true }],
+  ] as const)('entryTransport of a %s entry %o is %o', (adapter, entry, expected) => {
+    expect(entryTransport(adapter, entry)).toEqual(expected);
+  });
+
+  it('opencode writes a remote server, which has no transport of its own', () => {
+    expect(adaptForward('opencode', { s1: sse }).s1).toEqual({
+      type: 'remote',
+      url: sse.url,
+      headers: { ...headers, Accept: 'application/json, text/event-stream' },
+      enabled: true,
+    });
+  });
+
+  it('codex holds none', () => {
+    expect(adaptForward('codex', { s1: sse })).toEqual({});
+  });
+});
+
 describe('adaptReverse (agent → canonical)', () => {
   describe('passthrough', () => {
     it('returns servers unchanged', () => {
@@ -98,7 +170,7 @@ describe('adaptReverse (agent → canonical)', () => {
     });
   });
 
-  describe('gemini', () => {
+  describe('qwen', () => {
     it('renames httpUrl back to url and adds type: http', () => {
       const servers: ServerMap = {
         s1: {
@@ -106,7 +178,7 @@ describe('adaptReverse (agent → canonical)', () => {
           headers: { Accept: 'application/json, text/event-stream' },
         },
       };
-      const result = adaptReverse('gemini', servers);
+      const result = adaptReverse('qwen', servers);
       expect(result.s1).toMatchObject({ type: 'http', url: 'https://example.com' });
       expect(result.s1).not.toHaveProperty('httpUrl');
     });
@@ -118,7 +190,7 @@ describe('adaptReverse (agent → canonical)', () => {
           headers: { Accept: 'application/json, text/event-stream', 'X-Key': 'abc' },
         },
       };
-      const result = adaptReverse('gemini', servers);
+      const result = adaptReverse('qwen', servers);
       expect(result.s1).toHaveProperty('headers', { 'X-Key': 'abc' });
     });
 
@@ -129,7 +201,7 @@ describe('adaptReverse (agent → canonical)', () => {
           headers: { Accept: 'application/json, text/event-stream' },
         },
       };
-      const result = adaptReverse('gemini', servers);
+      const result = adaptReverse('qwen', servers);
       expect(result.s1).not.toHaveProperty('headers');
     });
 
@@ -140,7 +212,7 @@ describe('adaptReverse (agent → canonical)', () => {
           headers: { Accept: 'text/html' },
         },
       };
-      const result = adaptReverse('gemini', servers);
+      const result = adaptReverse('qwen', servers);
       expect(result.s1).toHaveProperty('headers', { Accept: 'text/html' });
     });
   });
@@ -196,6 +268,26 @@ describe('adaptReverse (agent → canonical)', () => {
       const result = adaptReverse('opencode', servers);
       expect(result.s1).toMatchObject({ command: 'npx', args: ['-y', 'foo'] });
       expect(result.s1).not.toHaveProperty('type');
+    });
+
+    it('reads environment, and it wins over an env of the same name', () => {
+      const local = { type: 'local', command: ['npx'], enabled: true };
+      const result = adaptReverse('opencode', {
+        own: { ...local, environment: { TOKEN: 't' } },
+        both: { ...local, env: { TOKEN: 'old', KEPT: 'k' }, environment: { TOKEN: 'new' } },
+      });
+      expect(result.own).toEqual({ command: 'npx', env: { TOKEN: 't' } });
+      expect(result.both).toEqual({ command: 'npx', env: { TOKEN: 'new', KEPT: 'k' } });
+    });
+
+    it('gives no env to a local server without variables or with a malformed value', () => {
+      const local = { type: 'local', command: ['npx'], enabled: true };
+      const result = adaptReverse('opencode', {
+        none: local,
+        malformed: { ...local, env: null, environment: 'TOKEN=t' },
+      });
+      expect(result.none).toEqual({ command: 'npx' });
+      expect(result.malformed).toEqual({ command: 'npx' });
     });
   });
 

@@ -1,13 +1,8 @@
 import { z } from 'zod';
 import { createRPCController } from '@/shared/ipc/rpc';
-import { APP_SETTINGS_SCHEMA_MAP } from './schema';
+import { APP_SETTINGS_SCHEMA_MAP, AppSettingsKeys } from './schema';
 import { INTERNAL_SETTINGS_KEYS } from './settings-registry';
-import {
-  AppSettingsKeys,
-  appSettingsService,
-  type AppSettings,
-  type AppSettingsKey,
-} from './settings-service';
+import { appSettingsService, type AppSettings, type AppSettingsKey } from './settings-service';
 
 const settingsKeySchema = z.enum(AppSettingsKeys);
 

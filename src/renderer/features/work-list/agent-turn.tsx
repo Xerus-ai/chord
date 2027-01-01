@@ -75,8 +75,9 @@ function AgentTurnViewComponent({
   return (
     // Flush left with no avatar or byline, like the persisted agent row
     // (chat-message-row.tsx): the agent narrates the
-    // surface, so its name on every turn is repetition. The name and start
-    // time stay on hover.
+    // surface, so its name on every turn is repetition. Where a chat holds
+    // more than one agent, TranscriptList names it at each change of speaker
+    // (agent-bylines.ts). The name and start time stay on hover.
     <div
       className="group/turn flex max-w-[var(--max-content-width)] flex-col gap-1"
       title={`${turn.agentName} · ${timeStr}`}

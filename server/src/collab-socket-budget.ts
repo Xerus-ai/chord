@@ -8,6 +8,12 @@ import { createWsRateLimiter } from './middleware/rate-limit.js';
 // A client with more unsynced content than this cannot sync it.
 export const MAX_FRAME_BYTES = 20 * 1024 * 1024;
 
+// What may wait for a client to read it, on top of the largest message sent to it
+// so far: a whole document, of any size, takes a slow connection a while to read.
+const MAX_UNREAD_BYTES = 2 * MAX_FRAME_BYTES;
+// What a waiting message costs on top of its bytes, about: an empty one is not free.
+const WAITING_MESSAGE_BYTES = 512;
+
 interface Allowance {
   bytes: number;
   frames: number;
@@ -49,7 +55,8 @@ class Spending {
  * frame for a document the socket has not joined (joined = signed in to and
  * loaded), so those frames share allowances that last the life of the socket.
  * Until the first sign-in the raw bytes count too: a frame still arriving
- * takes memory before it is a message.
+ * takes memory before it is a message. What the socket does not read is held
+ * too, for as long as it is open, so that has a limit of its own.
  */
 export class CollabSocketBudget {
   /** Documents signed in to and still loading. */
@@ -63,6 +70,8 @@ export class CollabSocketBudget {
   private readonly joinTimer: NodeJS.Timeout;
   private rawBytes = 0;
   private rawBytesLimit = BEFORE_SIGN_IN.bytes;
+  private waitingMessages = 0;
+  private largestMessage = 0;
   private closing = false;
 
   constructor(
@@ -83,7 +92,12 @@ export class CollabSocketBudget {
       this.refuse('rate limit exceeded');
       return false;
     }
-    const { address, isSignIn } = readHeader(frame);
+    const header = readHeader(frame);
+    if (header === null) {
+      this.refuse('unreadable frame');
+      return false;
+    }
+    const { address, isSignIn } = header;
     // Hocuspocus's own routing: `name\0session` falls back to the plain name.
     const documentName = address.split('\0')[0]!;
     if (this.joined.has(address) || this.joined.has(documentName)) return true;
@@ -94,6 +108,17 @@ export class CollabSocketBudget {
     if (spending.add(frame.byteLength)) return true;
     this.refuse(TOO_MUCH);
     return false;
+  }
+
+  /** Sends to the client, or drops it when too much is waiting for it already. */
+  send(message: Uint8Array): void {
+    if (this.queues(message)) this.ws.send(message, this.messageTaken);
+  }
+
+  /** Answers a ping, which no rate limit counts, under the same limit. */
+  pong(payload: Uint8Array): void {
+    // Copied: `ws` hands over a view that keeps the whole network chunk it arrived in.
+    if (this.queues(payload)) this.ws.pong(new Uint8Array(payload), false, this.messageTaken);
   }
 
   signedIn(documentName: string): void {
@@ -133,6 +158,24 @@ export class CollabSocketBudget {
     this.uncount.joinedOrClosed();
   }
 
+  /** Counts one more message for the client; a dropped client reconnects and syncs what it missed. */
+  private queues(message: Uint8Array): boolean {
+    const waiting = this.ws.bufferedAmount + this.waitingMessages * WAITING_MESSAGE_BYTES;
+    if (waiting > MAX_UNREAD_BYTES + this.largestMessage) {
+      // A closing handshake would wait behind everything the client is not reading.
+      this.refuse('too much left unread');
+      this.ws.terminate();
+      return false;
+    }
+    this.waitingMessages += 1;
+    this.largestMessage = Math.max(this.largestMessage, message.byteLength);
+    return true;
+  }
+
+  private readonly messageTaken = (): void => {
+    this.waitingMessages -= 1;
+  };
+
   private readonly countRawBytes = (chunk: Buffer): void => {
     this.rawBytes += chunk.byteLength;
     if (this.rawBytes <= this.rawBytesLimit) return;
@@ -149,13 +192,13 @@ export class CollabSocketBudget {
   }
 }
 
-/** What a frame is for; no address when it is one Hocuspocus will not be able to read either. */
-function readHeader(frame: Uint8Array): { address: string; isSignIn: boolean } {
+/** What a frame is for; null when it cannot be decoded, which Hocuspocus could not do either. */
+function readHeader(frame: Uint8Array): { address: string; isSignIn: boolean } | null {
   try {
     const message = new IncomingMessage(frame);
     const address = message.readVarString();
     return { address, isSignIn: message.readVarUint() === MessageType.Auth };
   } catch {
-    return { address: '', isSignIn: false };
+    return null;
   }
 }

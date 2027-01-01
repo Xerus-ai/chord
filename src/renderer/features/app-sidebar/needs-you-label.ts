@@ -4,6 +4,8 @@ function reasonLabel(reason: NeedsYouReason): string {
   switch (reason.kind) {
     case 'pending_permission':
       return reason.count > 1 ? `${reason.count} permission requests` : 'Needs permission';
+    case 'pending_question':
+      return reason.count > 1 ? `${reason.count} questions to answer` : 'Question to answer';
     case 'pending_plan':
       return 'Plan to approve';
     case 'review_requested':
@@ -17,7 +19,7 @@ function reasonLabel(reason: NeedsYouReason): string {
 
 /**
  * The sidebar subline for a work item waiting on the user: the most urgent
- * reason (ordered permission, plan, review, changes, mention), plus
+ * reason (ordered permission, question, plan, review, changes, mention), plus
  * how many more there are. Null when nothing needs the user.
  */
 export function needsYouLabel(reasons: readonly NeedsYouReason[]): string | null {

@@ -1,9 +1,13 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { db } from '@main/db/client';
 import { syncQueue, type SyncQueueRow } from '@main/db/schema-sync';
 import { log } from '@main/lib/logger';
 import type { SendResult } from './cloud-work-items-client';
-import { WORK_ITEM_CHILD_ENTITIES, type SyncEntityType } from './sync-queue-entities';
+import {
+  ATTEMPTED_NO_BACKOFF,
+  WORK_ITEM_CHILD_ENTITIES,
+  type SyncEntityType,
+} from './sync-queue-entities';
 import { NonRetryableSyncError } from './sync-queue-send';
 import { purgeChildOperations } from './sync-queue-writes';
 
@@ -42,10 +46,14 @@ export async function processSyncRow(
   // earlier, and a payload merged into it since (mergeOrInsert merges into
   // pending rows) must be what is sent — the row is deleted once it is
   // delivered (devstation-83y). From here a merge lands in a new row. A row
-  // purged since it was selected is simply gone.
+  // purged since it was selected is simply gone. The claim is where a row
+  // becomes attempted: whatever becomes of the answer, the server may act on it.
   const row = db
     .update(syncQueue)
-    .set({ status: 'processing' })
+    .set({
+      status: 'processing',
+      lastAttemptedAt: sql`coalesce(${syncQueue.lastAttemptedAt}, ${ATTEMPTED_NO_BACKOFF})`,
+    })
     .where(and(eq(syncQueue.id, selected.id), eq(syncQueue.status, 'pending')))
     .returning()
     .get();
@@ -57,8 +65,8 @@ export async function processSyncRow(
   } catch (error) {
     // A row that can never succeed — an unsupported operation, or a payload
     // this client serialized wrong so JSON.parse throws — must fail-out,
-    // bounded and surfaced, NOT revert to pending. A bare revert leaves
-    // lastAttemptedAt NULL, so the row stays first-eligible and re-throws
+    // bounded and surfaced, NOT revert to pending. A revert adds
+    // no backoff, so the row stays first-eligible and re-throws
     // every cycle, wedging the whole queue behind it (head-of-line block).
     if (error instanceof NonRetryableSyncError || error instanceof SyntaxError) {
       db.update(syncQueue)

@@ -5,6 +5,7 @@ import type { AgentOutputEvent, UsageInfo } from '@shared/events/agentOutputEven
 import type { AgentTurn } from '@shared/stream-items';
 import { convertPermissionRequest, convertSessionUpdate } from '@main/core/acp/acp-adapter';
 import type { PublishArtifactResult } from '@main/core/agent-artifact-tools/publish-artifact';
+import { announceSessionsChanged } from '@main/core/agent-sessions/announce-sessions-changed';
 import { captureTurnCheckpoint } from '@main/core/checkpoints/checkpoint-service';
 import { permissionPublicationService } from '@main/core/commands/permission-publication-service';
 import { scheduleWorktreeCloudSync } from '@main/core/worktrees/worktree-cloud-sync';
@@ -84,6 +85,9 @@ export class AgentEventBridge {
   handleAcpUpdate(workItemId: string, update: AcpSessionUpdate): void {
     const event = convertSessionUpdate(update);
     if (!event) return;
+    // A background task reports on after its turn ended: there is no card left
+    // to update, and nothing would end a turn opened for it.
+    if (event.type === 'tool_call_update' && !this.turnStarted) return;
 
     this.ensureTurnStarted(workItemId);
 
@@ -197,6 +201,11 @@ export class AgentEventBridge {
   ): void {
     this.ensureTurnStarted(workItemId);
     this.questions.request(workItemId, event.requestId, event.questions);
+    permissionPublicationService.publishQuestion({
+      workItemId,
+      sessionId: this.sessionId,
+      requestId: event.requestId,
+    });
   }
 
   /** Settles the question card whoever answered; `answers` null = dismissed. */
@@ -206,6 +215,7 @@ export class AgentEventBridge {
     answers: AgentQuestionAnswers | null
   ): void {
     this.questions.resolve(workItemId, requestId, answers);
+    permissionPublicationService.settleQuestion(requestId, workItemId);
   }
 
   handlePlanRequest(workItemId: string, event: AgentOutputEvent & { type: 'plan_request' }): void {
@@ -297,6 +307,14 @@ export class AgentEventBridge {
 
   /** `historyRef`: where the agent reported its conversation can be cut after this turn. */
   completeTurn(workItemId: string, opts: { historyRef?: string } = {}): void {
+    // A turn that ends with a question open (interrupt, exit) can no longer
+    // be answered, so teammates stop waiting on it.
+    for (const item of this.stream.listItems()) {
+      if (item.kind === 'question' && item.status === 'pending') {
+        permissionPublicationService.expireRequest(item.requestId, workItemId);
+      }
+    }
+    this.plans.expireParkedApprovals(workItemId);
     this.stream.finalizeThoughts();
     this.emitFileChanges(workItemId);
     this.artifacts.completeTurn(workItemId);
@@ -322,6 +340,7 @@ export class AgentEventBridge {
       };
       persistCompletedTurn(workItemId, turn, this.sessionId);
       recordSessionTurnOutcome(this.sessionId, this.stream.isErrored);
+      announceSessionsChanged(workItemId);
       // T0.8: a finished turn can flip the worktree's status bucket (e.g.
       // idle -> ready_to_review) — cheapest real bucket-change trigger, no
       // polling. Debounced and a no-op for non-shared items; see
@@ -357,6 +376,7 @@ export class AgentEventBridge {
     this.stream.emitTurnCompleted(workItemId, completedAt);
 
     this.stream.startNextTurn();
+    this.lastUsage = {};
     this.turnStarted = false;
     this.turnStartedAt = null;
     this.plans.clearPlanEchoSuppression();

@@ -38,7 +38,7 @@ export interface ScratchRepo {
 
 /** origin (bare) with main = [README.md, .gitignore ignoring `.env*`], and its clone. */
 export function createScratchRepo(prefix: string): ScratchRepo {
-  const root = realpathSync(mkdtempSync(path.join(tmpdir(), prefix)));
+  const root = realpathSync.native(mkdtempSync(path.join(tmpdir(), prefix)));
   const origin = path.join(root, 'origin.git');
   const seed = path.join(root, 'seed');
   const repo = path.join(root, 'repo');

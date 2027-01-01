@@ -112,3 +112,20 @@ export function mergeQueuePayloads<E extends SyncEntityType>(
   // create ever reached the cloud arrives as a single settled upsert.
   return { ...existing, ...incoming };
 }
+
+/**
+ * `last_attempted_at` of a row that was sent but owes no backoff. Null is kept
+ * for a row no drain has claimed: deleting a work item sends nothing for a
+ * create the cloud cannot have (sync-queue-writes.ts), so a reset must not
+ * erase that it was sent (devstation-tv8n.28).
+ */
+export const ATTEMPTED_NO_BACKOFF = 0;
+
+/** A failed row back to pending, with a fresh retry budget and orphan clock. */
+export const REVIVED = {
+  status: 'pending',
+  retryCount: 0,
+  errorMessage: null,
+  lastAttemptedAt: ATTEMPTED_NO_BACKOFF,
+  firstOrphanedAt: null,
+} as const;
