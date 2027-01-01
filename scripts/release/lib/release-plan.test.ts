@@ -129,6 +129,29 @@ describe('readReleasePlan', () => {
   });
 });
 
+describe('a range holding what git revert wrote', () => {
+  it('is planned, and undoing a feature is no feature: the patch goes up, not the minor', () => {
+    const { repo, git } = createRepo(['chore: one (t-1)', 'feat(main): two (t-2)'], {
+      1: 'v1.0.0',
+    });
+    git('revert', '--no-edit', 'HEAD');
+
+    const plan = readReleasePlan(repo);
+
+    expect(plan.tag).toBe('v1.0.1');
+    expect(plan.commits.map((c) => c.subject)).toEqual(['Revert "feat(main): two (t-2)"']);
+  });
+
+  it('is refused when the title it undoes breaks the commit rule', () => {
+    const { repo, git } = createRepo(['chore: one (t-1)', 'wip']);
+    git('revert', '--no-edit', 'HEAD');
+
+    expect(() => readReleasePlan(repo)).toThrow(
+      /break the commit rule:[^]* wip\n[^]* Revert "wip"/
+    );
+  });
+});
+
 describe('a canary release', () => {
   it('before any release is v1.0.0-canary.1, over the whole history', () => {
     const { repo } = createRepo(['chore: one (t-1)', 'fix(main): two (t-2)']);

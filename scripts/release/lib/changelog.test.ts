@@ -45,6 +45,48 @@ describe('buildSection', () => {
     expect(section.match(/a fix in two commits/g)).toHaveLength(1);
   });
 
+  it('lists a revert by its whole title, apart from the line of the commit it undoes', () => {
+    const section = buildSection('v1.1.0', '2026-10-19', [
+      'feat(main): a feature (devstation-ab12)',
+      'Revert "feat(main): a feature (devstation-ab12)"',
+    ]);
+
+    expect(section).toBe(
+      [
+        '## v1.1.0 (2026-10-19)',
+        '',
+        '### Features',
+        '',
+        '- **main:** a feature (devstation-ab12)',
+        '',
+        '### Reverts',
+        '',
+        '- Revert "feat(main): a feature (devstation-ab12)"',
+        '',
+      ].join('\n')
+    );
+  });
+
+  it("refuses every title near git's revert of a commit that follows the rule", () => {
+    const undone = 'fix(main): a fix (devstation-ab12)';
+    for (const subject of [
+      'Revert "wip"',
+      'Revert "feat!: a breaking change (devstation-ab12)"',
+      `Revert "Revert "${undone}""`,
+      `Reapply "${undone}"`,
+      `Revert ${undone}`,
+      `revert "${undone}"`,
+      `Revert "${undone}" for now`,
+      `Oops, Revert "${undone}"`,
+      `Revert "${undone}`,
+      `revert: ${undone}`,
+    ]) {
+      expect(() => buildSection('v1.1.0', '2026-10-19', [subject]), subject).toThrow(
+        /1 commit subject\(s\) break the commit rule/
+      );
+    }
+  });
+
   it('refuses subjects that break the commit rule, naming each', () => {
     expect(() =>
       buildSection('v1.1.0', '2026-10-19', [

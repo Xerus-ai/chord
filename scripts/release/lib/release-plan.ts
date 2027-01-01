@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { SUBJECT_PATTERN, untoldSubjects } from './changelog.ts';
+import { followsCommitRule, untoldSubjects } from './changelog.ts';
 
 /**
  * What the next release carries (devstation-g98j, C3): `readReleaseCommits`, each held to the commit
@@ -191,7 +191,7 @@ export function readReleaseCommits(
 export function readReleasePlan(cwd: string, channel: ReleaseChannel = 'stable'): ReleasePlan {
   const lastStable = readNewestTag(cwd, 'HEAD', 'stable');
   const sinceStable = readCommits(cwd, lastStable, 'HEAD');
-  const breakers = sinceStable.filter((commit) => !SUBJECT_PATTERN.test(commit.subject));
+  const breakers = sinceStable.filter((commit) => !followsCommitRule(commit.subject));
   if (breakers.length > 0) {
     const lines = breakers.map((commit) => `${commit.sha.slice(0, 12)} ${commit.subject}`);
     throw new Error(`these commits break the commit rule:\n${lines.join('\n')}`);

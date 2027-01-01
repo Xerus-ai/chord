@@ -6,8 +6,11 @@
  * The commit rule, as the harness's commit gate applies it to every agent commit
  * (`commit.subject_pattern` in its harness.json): `type(scope): description (bead-id)`.
  */
-export const SUBJECT_PATTERN =
+const SUBJECT_PATTERN =
   /^(feat|fix|refactor|chore|docs|test|perf|build|ci)(\(([a-z0-9-]+)\))?: (.+ \([a-z]+-[a-z0-9]+(\.[0-9]+)*\))$/;
+
+/** The title `git revert` writes for a commit; accepted when the title inside follows the rule. */
+const REVERT = /^Revert "(.+)"$/;
 
 /** The version commit a release makes itself: not a change to list. */
 const RELEASE_COMMIT = /^chore\(release\): v\d/;
@@ -16,6 +19,7 @@ const GROUPS: { title: string; types: string[] }[] = [
   { title: 'Features', types: ['feat'] },
   { title: 'Fixes', types: ['fix'] },
   { title: 'Performance', types: ['perf'] },
+  { title: 'Reverts', types: ['revert'] },
   { title: 'Other', types: ['refactor', 'chore', 'docs', 'test', 'build', 'ci'] },
 ];
 
@@ -35,13 +39,23 @@ function headingOf(version: string): RegExp {
   return new RegExp(`^## ${version.replace(/\./g, '\\.')} \\(`, 'm');
 }
 
-/** A commit's type and its line in a section, or null for a subject that breaks the commit rule. */
+/**
+ * A commit's type and its line in a section, or null for a subject that breaks the commit rule.
+ * A revert's line is its whole title: it must not pass for the line of the commit it undoes.
+ */
 function parseEntry(subject: string): { type: string; line: string } | null {
+  const undone = REVERT.exec(subject)?.[1];
+  if (undone !== undefined && SUBJECT_PATTERN.test(undone)) {
+    return { type: 'revert', line: `- ${subject}` };
+  }
   const parts = SUBJECT_PATTERN.exec(subject);
   if (!parts) return null;
   const [, type, , scope, description] = parts;
   return { type, line: scope ? `- **${scope}:** ${description}` : `- ${description}` };
 }
+
+/** Whether a commit's subject follows the commit rule, or is git's revert of one that does. */
+export const followsCommitRule = (subject: string): boolean => parseEntry(subject) !== null;
 
 /**
  * A release's section: its commits grouped by type, under `## <version> (<date>)`. Commits with the
@@ -51,7 +65,7 @@ export function buildSection(version: string, date: string, subjects: string[]):
   assertVersion(version);
   if (!DATE.test(date)) throw new Error(`not a date (YYYY-MM-DD): ${date}`);
   const changes = subjects.filter((subject) => !RELEASE_COMMIT.test(subject));
-  const broken = changes.filter((subject) => !SUBJECT_PATTERN.test(subject));
+  const broken = changes.filter((subject) => !followsCommitRule(subject));
   if (broken.length > 0) {
     throw new Error(
       `${broken.length} commit subject(s) break the commit rule:\n${broken.map((s) => `  - ${s}`).join('\n')}`
