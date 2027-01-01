@@ -1,15 +1,14 @@
-import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, or, sql } from 'drizzle-orm';
 import { chordAccountService } from '@main/core/account/services/chord-account-service';
 import { db } from '@main/db/client';
 import { syncQueue, type SyncQueueRow } from '@main/db/schema-sync';
 import { log } from '@main/lib/logger';
 import {
-  mergeQueuePayloads,
-  REVIVED,
   WORK_ITEM_CHILD_ENTITIES,
   type SyncEntityType,
   type SyncPayloadByEntity,
 } from './sync-queue-entities';
+import { foldQueuedRows } from './sync-queue-fold';
 import {
   queueRowWorkItemId,
   readWorkItemCloudIdentity,
@@ -23,9 +22,10 @@ import {
  */
 
 /**
- * Queues one operation, merging it into a pending (or revivable failed) row
- * for the same entity rather than adding a second: every enqueue funnels
- * through here.
+ * Queues one operation, folded into what the same entity has waiting
+ * (sync-queue-fold.ts): every enqueue funnels through here. A failed create, or
+ * failed child row, is revived by it with fresh tries, so an item that can never
+ * be created does not gain a failed row per launch.
  */
 export function mergeOrInsertQueueRow<E extends SyncEntityType>(
   entityType: E,
@@ -59,85 +59,10 @@ export function mergeOrInsertQueueRow<E extends SyncEntityType>(
   }
 
   db.transaction((tx) => {
-    const pending = tx
-      .select()
-      .from(syncQueue)
-      .where(
-        and(
-          eq(syncQueue.entityType, entityType),
-          eq(syncQueue.entityId, entityId),
-          eq(syncQueue.status, 'pending')
-        )
-      )
-      .orderBy(desc(syncQueue.id))
-      .all();
-
-    const target =
-      operation === 'create'
-        ? pending.find((row) => row.operation === 'create')
-        : (pending.find((row) => row.operation === 'create') ??
-          pending.find((row) => row.operation === 'update'));
-
-    if (target) {
-      const merged = mergeQueuePayloads(
-        entityType,
-        JSON.parse(target.payload) as SyncPayloadByEntity[E],
-        payload
-      );
-      tx.update(syncQueue)
-        .set({ payload: JSON.stringify(merged) })
-        .where(eq(syncQueue.id, target.id))
-        .run();
-      return;
-    }
-
-    // A WORK_ITEM_CHILD_ENTITIES row that got failed out of the parent-
-    // missing 404 loop (see processRow) still represents real local data.
-    // New activity for the same work item revives that row in place —
-    // merging the payload and resetting status/retryCount/orphan clock —
-    // rather than inserting a second queue row for the same entity, which
-    // would violate the "one row per work item" invariant these entities
-    // rely on (see enqueueChatMessages/enqueueGitState) and leave stale
-    // failed data sitting inert until an unrelated retry-all revived it.
-    // A failed CREATE of any entity is revived the same way: the startup
-    // reconcile re-enqueues every local work item the cloud listing lacks,
-    // so one that can never be created (its id belongs to another creator)
-    // used to gain a fresh failed row per launch — 132 rows for 13 items.
-    const revivable = WORK_ITEM_CHILD_ENTITIES.has(entityType) || operation === 'create';
-    if (revivable) {
-      const failedRow = tx
-        .select()
-        .from(syncQueue)
-        .where(
-          and(
-            eq(syncQueue.entityType, entityType),
-            eq(syncQueue.entityId, entityId),
-            eq(syncQueue.status, 'failed'),
-            WORK_ITEM_CHILD_ENTITIES.has(entityType)
-              ? undefined
-              : eq(syncQueue.operation, operation)
-          )
-        )
-        .orderBy(desc(syncQueue.id))
-        .get();
-
-      if (failedRow) {
-        const merged = mergeQueuePayloads(
-          entityType,
-          JSON.parse(failedRow.payload) as SyncPayloadByEntity[E],
-          payload
-        );
-        tx.update(syncQueue)
-          .set({ ...REVIVED, payload: JSON.stringify(merged) })
-          .where(eq(syncQueue.id, failedRow.id))
-          .run();
-        return;
-      }
-    }
-
     tx.insert(syncQueue)
       .values({ entityType, operation, entityId, payload: JSON.stringify(payload) })
       .run();
+    foldQueuedRows(tx, entityType, entityId);
   });
 }
 

@@ -31,6 +31,7 @@ import {
   replaceWritesOfDeletedWorkItems,
   reviveCreatesFailedOnConflict,
 } from './sync-queue-failed-rows';
+import { foldAllQueuedRows } from './sync-queue-fold';
 import { syncQueueHealth } from './sync-queue-health';
 import { OwedReconciles } from './sync-queue-owed-reconciles';
 import {
@@ -102,6 +103,7 @@ export class SyncQueueService implements IInitializable, IDisposable {
     if (revived > 0) {
       log.info('[sync-queue] revived rows an older build failed on a 409 create', { revived });
     }
+    db.transaction((tx) => foldAllQueuedRows(tx));
     this.timer = setInterval(() => {
       void this.processQueue();
     }, PROCESS_INTERVAL_MS);
@@ -295,7 +297,10 @@ export class SyncQueueService implements IInitializable, IDisposable {
     const failed = this.getFailedOperations();
     if (failed.length === 0) return 0;
     assertNoFailedWritesOfDeletedWorkItems();
-    db.update(syncQueue).set(REVIVED).where(eq(syncQueue.status, 'failed')).run();
+    db.transaction((tx) => {
+      tx.update(syncQueue).set(REVIVED).where(eq(syncQueue.status, 'failed')).run();
+      foldAllQueuedRows(tx);
+    });
     this.scheduleProcessing();
     return failed.length;
   }

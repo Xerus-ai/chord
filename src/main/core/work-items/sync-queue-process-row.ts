@@ -8,8 +8,10 @@ import {
   WORK_ITEM_CHILD_ENTITIES,
   type SyncEntityType,
 } from './sync-queue-entities';
-import { isDeferredSendError, NonRetryableSyncError } from './sync-queue-errors';
+import { isNoReplyError, isNotSentError, NonRetryableSyncError } from './sync-queue-errors';
+import { foldQueuedRows } from './sync-queue-fold';
 import { purgeChildOperations } from './sync-queue-writes';
+import { syncServerAnswers } from './sync-server-health';
 
 /**
  * One sync-queue row through a drain (split from sync-queue-service.ts,
@@ -67,15 +69,12 @@ export async function processSyncRow(
     // client serialized wrong so JSON.parse throws, or a reply it cannot read —
     // fails out at once.
     if (error instanceof NonRetryableSyncError || error instanceof SyntaxError) {
-      db.update(syncQueue)
-        .set({
-          status: 'failed',
-          retryCount: row.retryCount + 1,
-          lastAttemptedAt: nowSeconds(),
-          errorMessage: String(error).slice(0, ERROR_MESSAGE_MAX_LENGTH),
-        })
-        .where(eq(syncQueue.id, row.id))
-        .run();
+      putBack(row, {
+        status: 'failed',
+        retryCount: row.retryCount + 1,
+        lastAttemptedAt: nowSeconds(),
+        errorMessage: String(error).slice(0, ERROR_MESSAGE_MAX_LENGTH),
+      });
       log.error('[sync-queue] non-retryable operation failed permanently', {
         id: row.id,
         operation: row.operation,
@@ -88,9 +87,17 @@ export async function processSyncRow(
 
     // The server was not reached, or not asked (signed out, or the version gate
     // closed between the claim and the send): every row would meet the same, so
-    // revert without consuming a retry and stop the cycle.
-    if (isDeferredSendError(error)) {
-      db.update(syncQueue).set({ status: 'pending' }).where(eq(syncQueue.id, row.id)).run();
+    // revert without consuming a retry and stop the cycle. Not for a row that was
+    // attempted before and gets no reply again while the server does answer: put
+    // back with no backoff it is first in line every cycle, and nothing behind it
+    // is ever sent (devstation-zb8y.14). A row claimed but not sent, or revived,
+    // also counts as attempted: it may spend a retry on its first lost reply.
+    const attemptedBefore = selected.lastAttemptedAt !== null;
+    if (
+      isNotSentError(error) ||
+      (isNoReplyError(error) && !(attemptedBefore && (await syncServerAnswers())))
+    ) {
+      putBack(row, { status: 'pending' });
       log.warn('[sync-queue] transient send failure, deferring batch', {
         id: row.id,
         operation: row.operation,
@@ -129,14 +136,11 @@ export async function processSyncRow(
     const now = nowSeconds();
     const orphanedSince = row.firstOrphanedAt ?? now;
     if (now - orphanedSince >= ORPHAN_GRACE_PERIOD_SECONDS) {
-      db.update(syncQueue)
-        .set({
-          status: 'failed',
-          lastAttemptedAt: now,
-          errorMessage: ORPHAN_ERROR_MESSAGE,
-        })
-        .where(eq(syncQueue.id, row.id))
-        .run();
+      putBack(row, {
+        status: 'failed',
+        lastAttemptedAt: now,
+        errorMessage: ORPHAN_ERROR_MESSAGE,
+      });
       log.error('[sync-queue] child op orphaned: parent never synced, giving up', {
         id: row.id,
         entityId: row.entityId,
@@ -146,10 +150,7 @@ export async function processSyncRow(
       return { proceed: true, delivered: false };
     }
 
-    db.update(syncQueue)
-      .set({ status: 'pending', lastAttemptedAt: now, firstOrphanedAt: orphanedSince })
-      .where(eq(syncQueue.id, row.id))
-      .run();
+    putBack(row, { status: 'pending', lastAttemptedAt: now, firstOrphanedAt: orphanedSince });
     log.info('[sync-queue] parent work item missing, child op deferred', {
       id: row.id,
       entityId: row.entityId,
@@ -166,15 +167,12 @@ export async function processSyncRow(
     // generic 'failed' outcome anyway but only after several needless
     // rounds — fail now, with a message that says what actually happened
     // instead of a generic HTTP-status one.
-    db.update(syncQueue)
-      .set({
-        status: 'failed',
-        retryCount: row.retryCount + 1,
-        lastAttemptedAt: nowSeconds(),
-        errorMessage: result.body.slice(0, ERROR_MESSAGE_MAX_LENGTH),
-      })
-      .where(eq(syncQueue.id, row.id))
-      .run();
+    putBack(row, {
+      status: 'failed',
+      retryCount: row.retryCount + 1,
+      lastAttemptedAt: nowSeconds(),
+      errorMessage: result.body.slice(0, ERROR_MESSAGE_MAX_LENGTH),
+    });
     log.error('[sync-queue] operation failed permanently (non-retryable)', {
       id: row.id,
       operation: row.operation,
@@ -189,15 +187,20 @@ export async function processSyncRow(
   return { proceed: true, delivered: false };
 }
 
+/** Ends an undelivered row's send: newer edits that came meanwhile are folded into it. */
+function putBack(row: SyncQueueRow, outcome: Partial<SyncQueueRow>): void {
+  db.transaction((tx) => {
+    tx.update(syncQueue).set(outcome).where(eq(syncQueue.id, row.id)).run();
+    foldQueuedRows(tx, row.entityType as SyncEntityType, row.entityId);
+  });
+}
+
 /** Spends one of the row's retries: back to pending with backoff, or failed after MAX_RETRIES. */
 function recordFailedAttempt(row: SyncQueueRow, reason: string): void {
   const retryCount = row.retryCount + 1;
   const errorMessage = reason.slice(0, ERROR_MESSAGE_MAX_LENGTH);
   const status = retryCount >= MAX_RETRIES ? 'failed' : 'pending';
-  db.update(syncQueue)
-    .set({ status, retryCount, lastAttemptedAt: nowSeconds(), errorMessage })
-    .where(eq(syncQueue.id, row.id))
-    .run();
+  putBack(row, { status, retryCount, lastAttemptedAt: nowSeconds(), errorMessage });
   const details = {
     id: row.id,
     operation: row.operation,
