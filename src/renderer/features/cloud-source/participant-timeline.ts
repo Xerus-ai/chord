@@ -155,7 +155,7 @@ export function buildCloudTranscript(
   // turns at all; only then are those rows rendered, or every modern feed
   // would show each agent reply twice.
   const isAgentRow = ({ item }: SessionedItem) =>
-    item.type === 'message' && item.entry.kind === 'message' && item.entry.sender === 'agent';
+    item.type === 'message' && item.entry.sender === 'agent';
   const showLegacy = turns.length === 0 && entries.some(isAgentRow);
 
   const items: SessionedItem[] = entries.filter(({ item }) => {

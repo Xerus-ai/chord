@@ -1,15 +1,14 @@
 import type { CloudChatMessage } from '@chord/protocol';
-import type {
-  ChatEntry,
-  ContentBlock,
-  FileBadgeData,
-  PermissionOptionData,
-  PlanEntryData,
-  PullRequestCardData,
-  SystemEventEntry,
-  ToolCallKind,
-  ToolCallStatus,
-} from './chat-types';
+import {
+  artifactMetadataSchema,
+  fileChangeMetadataSchema,
+  permissionMetadataSchema,
+  planApprovalMetadataSchema,
+  planMetadataSchema,
+  pullRequestMetadataSchema,
+  toolCallMetadataSchema,
+} from './chat-row-metadata';
+import type { ChatEntry, ContentBlock, PlanEntryData, SystemEventEntry } from './chat-types';
 
 export function deriveInitials(name: string): string {
   return name
@@ -76,7 +75,7 @@ function readHistoryEvent(meta: Record<string, unknown>): SystemEventEntry['even
 }
 
 /** The visible stand-in for a row whose metadata could not be read. */
-function degradedEntry(id: string, createdAt: number, createdAtMs: number): ChatEntry {
+function degradedEntry(id: string, createdAt: number, createdAtMs: number): SystemEventEntry {
   return {
     kind: 'system-event',
     id,
@@ -134,6 +133,90 @@ export function sessionCloudEntries(
   return rows.filter((r) => r.session_id === sessionId).map(cloudMessageToChatEntry);
 }
 
+/** The one block a chat row holds; null when its metadata lacks what the block is drawn from. */
+function rowToBlock(row: ChatRowShape, meta: Record<string, unknown>): ContentBlock | null {
+  switch (row.messageType) {
+    case 'tool_call': {
+      const { data: tc } = toolCallMetadataSchema.safeParse(meta);
+      if (!tc) return null;
+      if (!tc.callId) return { type: 'tool-call', summary: row.content };
+      return {
+        type: 'tool-call-rich',
+        data: {
+          callId: tc.callId,
+          name: tc.name ?? row.content,
+          status: tc.status ?? 'completed',
+          kind: tc.kind,
+          summary: row.content,
+          content: tc.content?.map((c) => c.text ?? '').join('\n') || undefined,
+        },
+      };
+    }
+    case 'reasoning':
+      return { type: 'reasoning', text: row.content, status: 'ready' };
+    case 'permission': {
+      const { data: pm } = permissionMetadataSchema.safeParse(meta);
+      if (!pm) return null;
+      const command = pm.input?.command;
+      return {
+        type: 'permission',
+        requestId: pm.requestId,
+        name: pm.name,
+        title: pm.title ?? pm.name,
+        command: typeof command === 'string' ? command : undefined,
+        options: pm.options ?? [],
+      };
+    }
+    case 'plan': {
+      const { data: pl } = planMetadataSchema.safeParse(meta);
+      if (!pl) return null;
+      const entries: PlanEntryData[] = pl.entries.map((e) => ({
+        text: e.text,
+        completed: e.completed ?? e.status === 'completed',
+      }));
+      return {
+        type: 'plan',
+        entries,
+        completedCount: entries.filter((e) => e.completed).length,
+        totalCount: entries.length,
+      };
+    }
+    case 'plan_approval': {
+      const { data: pa } = planApprovalMetadataSchema.safeParse(meta);
+      if (!pa) return null;
+      return {
+        type: 'plan-approval',
+        artifactId: pa.artifactId ?? '',
+        // The plan ledger keys resolution by the stream item id; the cloud
+        // wire calls the same value requestId (plan-publication-service).
+        planItemId: pa.planItemId ?? pa.requestId,
+        title: pa.title ?? 'Implementation Plan',
+        overview: pa.overview ?? '',
+        steps: (pa.steps ?? []).map((e) => ({ text: e.text, completed: e.completed ?? false })),
+        status: pa.status ?? 'approved',
+        rationale: pa.rationale,
+        planMarkdown: pa.planMarkdown,
+      };
+    }
+    case 'error':
+      return { type: 'error', message: row.content };
+    case 'file_change': {
+      const { data: change } = fileChangeMetadataSchema.safeParse(meta);
+      return change ? { type: 'file-badges', files: change.files } : null;
+    }
+    case 'artifact': {
+      const { data } = artifactMetadataSchema.safeParse(meta);
+      return data ? { type: 'artifact', data } : null;
+    }
+    case 'pull_request': {
+      const { data } = pullRequestMetadataSchema.safeParse(meta);
+      return data ? { type: 'pr-card', data } : null;
+    }
+    default:
+      return { type: 'text', text: row.content };
+  }
+}
+
 function rowToChatEntry(row: ChatRowShape): ChatEntry {
   const metadata = row.metadata ?? '{}';
   if (row.messageType === 'agent_turn') {
@@ -161,133 +244,11 @@ function rowToChatEntry(row: ChatRowShape): ChatEntry {
     };
   }
 
-  const blocks: ContentBlock[] = [];
-  const parsedMeta = parseRowMetadata(metadata);
-  if (!parsedMeta) return degradedEntry(row.id, row.createdAt, row.createdAtMs);
-  const meta = parsedMeta;
-
-  switch (row.messageType) {
-    case 'tool_call': {
-      const tc = meta as {
-        callId?: string;
-        name?: string;
-        status?: ToolCallStatus;
-        kind?: ToolCallKind;
-        content?: Array<{ type: string; text?: string }>;
-      };
-      if (tc.callId) {
-        const contentText = tc.content?.map((c) => c.text ?? '').join('\n') ?? '';
-        blocks.push({
-          type: 'tool-call-rich',
-          data: {
-            callId: tc.callId,
-            name: tc.name ?? row.content,
-            status: tc.status ?? 'completed',
-            kind: tc.kind ?? 'unknown',
-            summary: row.content,
-            content: contentText || undefined,
-          },
-        });
-      } else {
-        blocks.push({ type: 'tool-call', summary: row.content });
-      }
-      break;
-    }
-    case 'reasoning':
-      blocks.push({ type: 'reasoning', text: row.content, status: 'ready' });
-      break;
-    case 'permission': {
-      const pm = meta as {
-        requestId: string;
-        name: string;
-        kind: string;
-        title?: string;
-        input?: Record<string, unknown>;
-        options: PermissionOptionData[];
-      };
-      blocks.push({
-        type: 'permission',
-        requestId: pm.requestId,
-        name: pm.name,
-        title: pm.title ?? pm.name,
-        command: pm.input?.command as string | undefined,
-        options: pm.options ?? [],
-      });
-      break;
-    }
-    case 'plan': {
-      const pl = meta as { entries: Array<{ text: string; completed?: boolean; status?: string }> };
-      const entries: PlanEntryData[] = (pl.entries ?? []).map((e) => ({
-        text: e.text,
-        completed: e.completed ?? e.status === 'completed',
-      }));
-      blocks.push({
-        type: 'plan',
-        entries,
-        completedCount: entries.filter((e) => e.completed).length,
-        totalCount: entries.length,
-      });
-      break;
-    }
-    case 'plan_approval': {
-      const pa = meta as {
-        artifactId: string;
-        planItemId?: string;
-        requestId?: string;
-        title: string;
-        overview: string;
-        steps: Array<{ text: string; completed?: boolean }>;
-        status: 'pending' | 'approved' | 'rejected' | 'adjusted';
-        rationale?: string;
-        planMarkdown?: string;
-      };
-      const paEntries: PlanEntryData[] = (pa.steps ?? []).map((e) => ({
-        text: e.text,
-        completed: e.completed ?? false,
-      }));
-      blocks.push({
-        type: 'plan-approval',
-        artifactId: pa.artifactId ?? '',
-        // The plan ledger keys resolution by the stream item id; the cloud
-        // wire calls the same value requestId (plan-publication-service).
-        planItemId: pa.planItemId ?? pa.requestId,
-        title: pa.title ?? 'Implementation Plan',
-        overview: pa.overview ?? '',
-        steps: paEntries,
-        status: pa.status ?? 'approved',
-        rationale: pa.rationale,
-        planMarkdown: pa.planMarkdown,
-      });
-      break;
-    }
-    case 'error':
-      blocks.push({ type: 'error', message: row.content });
-      break;
-    case 'file_change': {
-      const fileMeta = meta as { files?: FileBadgeData[] };
-      blocks.push({ type: 'file-badges', files: fileMeta.files ?? [] });
-      break;
-    }
-    case 'artifact': {
-      const artMeta = meta as {
-        artifactId?: string;
-        title: string;
-        meta: string;
-        hasApprove?: boolean;
-      };
-      blocks.push({ type: 'artifact', data: artMeta });
-      break;
-    }
-    case 'pull_request': {
-      const prMeta = meta as unknown as PullRequestCardData;
-      blocks.push({ type: 'pr-card', data: prMeta });
-      break;
-    }
-    default:
-      blocks.push({ type: 'text', text: row.content });
-  }
-
+  const meta = parseRowMetadata(metadata);
+  const block = meta && rowToBlock(row, meta);
   const sender: 'human' | 'agent' = row.senderType === 'agent' ? 'agent' : 'human';
+  if (!block) return { ...degradedEntry(row.id, row.createdAt, row.createdAtMs), sender };
+
   const name = row.senderName ?? (sender === 'agent' ? 'Agent' : 'User');
 
   return {
@@ -300,6 +261,6 @@ function rowToChatEntry(row: ChatRowShape): ChatEntry {
     time: formatTime(row.createdAt),
     createdAt: row.createdAt,
     createdAtMs: row.createdAtMs,
-    blocks,
+    blocks: [block],
   };
 }
