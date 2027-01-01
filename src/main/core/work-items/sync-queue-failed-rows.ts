@@ -27,9 +27,11 @@ function isCreateRefusedAsAnotherAccounts(row: SyncQueueRow): boolean {
 /**
  * Replaces the creates and updates builds before devstation-tv8n.28 left
  * queued for deleted work items: sent, a create brings its item back in the
- * cloud. "Retry all" in such a build may already have done that, so each item
- * keeps, or gets, a delete; not one whose create was answered 409, which is
- * another account's. Runs at startup, idempotent; returns the items.
+ * cloud. "Retry all" in such a build may already have done that, so an item
+ * with a create keeps, or gets, a delete; not one whose create was answered
+ * 409, which is another account's. An update alone is dropped and the item
+ * stays in the cloud: no row says who deleted it, and a wrong delete cannot be
+ * undone. Runs at startup, idempotent; returns the items.
  */
 export function replaceWritesOfDeletedWorkItems(): number {
   return db.transaction((tx) => {
@@ -48,7 +50,10 @@ export function replaceWritesOfDeletedWorkItems(): number {
       ...deletes.map((row) => row.workItemId),
       ...removed.filter(isCreateRefusedAsAnotherAccounts).map((row) => row.entityId),
     ]);
-    const owed = [...workItemIds].filter((id) => !settled.has(id));
+    const created = new Set(
+      removed.filter((row) => row.operation === 'create').map((row) => row.entityId)
+    );
+    const owed = [...created].filter((id) => !settled.has(id));
     if (owed.length > 0) {
       tx.insert(syncQueue)
         .values(

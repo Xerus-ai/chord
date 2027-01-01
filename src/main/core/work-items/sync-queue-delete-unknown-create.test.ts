@@ -330,7 +330,7 @@ describe('startup with a create an older build left for a deleted item', () => {
 
   it.each([
     ['create', 'HTTP 504: {"error":"gateway timeout"}'],
-    ['update', 'HTTP 409: {"error":"version conflict"}'],
+    // An update left on its own keeps the item: the next case.
   ])('deletes it there when its %s failed with %s', async (operation, errorMessage) => {
     db.delete(workItems).run();
     cloud.add(ITEM);
@@ -341,6 +341,21 @@ describe('startup with a create an older build left for a deleted item', () => {
     expect(queue()).toEqual([{ operation: 'delete', status: 'pending' }]);
     await vi.waitFor(() => expect(queue()).toEqual([]));
     expect(cloud.has(ITEM)).toBe(false);
+  });
+
+  it('leaves it there when only an update is left, which does not tell who deleted the item', async () => {
+    db.delete(workItems).run();
+    cloud.add(ITEM);
+    insertLeftover('update', 'failed');
+    db.update(syncQueue).set({ errorMessage: 'HTTP 409: {"error":"version conflict"}' }).run();
+
+    syncQueueService.initialize();
+    expect(queue()).toEqual([]);
+    syncQueueService.dispose();
+
+    await drain();
+    expect(requests).toEqual([]);
+    expect(cloud.has(ITEM)).toBe(true);
   });
 
   it("leaves the item in the cloud when the server had answered that it is another account's", async () => {
