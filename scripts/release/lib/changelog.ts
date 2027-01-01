@@ -4,9 +4,10 @@
  * app's update manifest carries it as `releaseNotes`.
  *
  * The commit rule, as the harness's commit gate applies it to every agent commit
- * (`commit.subject_pattern` in its harness.json): `type(scope): description (bead-id)`.
+ * (`commit.subject_pattern` in its harness.json): `type(scope): description (bead-id)`. Exported
+ * for the harness's test that holds the two patterns equal; the release asks `followsCommitRule`.
  */
-const SUBJECT_PATTERN =
+export const SUBJECT_PATTERN =
   /^(feat|fix|refactor|chore|docs|test|perf|build|ci)(\(([a-z0-9-]+)\))?: (.+ \([a-z]+-[a-z0-9]+(\.[0-9]+)*\))$/;
 
 /** The title `git revert` writes for a commit; accepted when the title inside follows the rule. */
