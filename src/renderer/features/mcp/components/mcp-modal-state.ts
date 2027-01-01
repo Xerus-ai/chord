@@ -1,4 +1,4 @@
-import type { McpCatalogEntry, McpServer } from '@shared/mcp/types';
+import type { McpCatalogEntry, McpProvidersResponse, McpServer } from '@shared/mcp/types';
 import type { KVEntry } from './KeyValueSection';
 
 export type McpModalMode =
@@ -12,6 +12,36 @@ export type McpModalMode =
 export function findMissingCredentials(requiredKeys: string[], entries: KVEntry[]): string[] {
   return requiredKeys.filter(
     (key) => !entries.some((entry) => entry.key === key && entry.value.trim().length > 0)
+  );
+}
+
+/** A save that failed for some agents; `updated` are the agents it changed all the same. */
+export class McpSaveError extends Error {
+  constructor(
+    message: string,
+    readonly updated: string[]
+  ) {
+    super(message);
+    this.name = 'McpSaveError';
+  }
+}
+
+/**
+ * The selected agents a server of this transport is saved to. The selection itself is kept, so
+ * going to http and back changes nothing. An agent whose own http server the form opened with
+ * stays, though Chord cannot write one for it.
+ */
+export function agentsForTransport(
+  selected: string[],
+  transport: McpServer['transport'],
+  opened: Pick<McpServer, 'transport' | 'providers'>,
+  agents: McpProvidersResponse[]
+): string[] {
+  if (transport !== 'http') return selected;
+  return selected.filter(
+    (id) =>
+      (agents.find((agent) => agent.id === id)?.supportsHttp ?? true) ||
+      (opened.transport === 'http' && opened.providers.includes(id))
   );
 }
 

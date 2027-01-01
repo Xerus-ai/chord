@@ -173,10 +173,10 @@ describe('McpService.saveServer with an SSE server', () => {
     const moved = { ...(await loadDocs()), providers: ['copilot'] };
     const intact = await fs.readFile(claudeJson, 'utf-8');
     await fs.writeFile(claudeJson, intact.slice(0, -4));
-    await expect(service.saveServer(moved)).rejects.toThrow(/claude/);
+    await expect(service.saveServer(moved, ['claude'])).rejects.toThrow(/claude/);
     await fs.writeFile(claudeJson, intact);
 
-    await service.saveServer(moved);
+    await service.saveServer(moved, ['claude']);
 
     expect(JSON.parse(await fs.readFile(claudeJson, 'utf-8'))).toEqual({ mcpServers: {} });
     expect(await readDocs('copilot')).toEqual({ type: 'sse', url: SSE_URL, tools: ['*'] });
@@ -276,11 +276,11 @@ describe('McpService.saveServer with an SSE server', () => {
     await fs.mkdir(path.dirname(copilotJson));
     await fs.writeFile(copilotJson, '{"mcpServers": {');
     const moved = { ...(await loadDocs()), providers: ['copilot'] };
-    await expect(service.saveServer(moved)).rejects.toThrow(/copilot/);
+    await expect(service.saveServer(moved, ['claude'])).rejects.toThrow(/copilot/);
     await fs.writeFile(copilotJson, '{"mcpServers": {}}');
     await service.loadAll();
 
-    await service.saveServer(moved);
+    await service.saveServer(moved, ['claude']);
 
     expect(await readDocs('copilot')).toEqual({ type: 'sse', url: SSE_URL, tools: ['*'] });
   });
@@ -324,7 +324,7 @@ describe('McpService.saveServer with an SSE server', () => {
   it('keeps it when it moves to another agent', async () => {
     await writeServers('claude', { docs: { type: 'sse', url: SSE_URL } });
 
-    await service.saveServer({ ...(await loadDocs()), providers: ['qwen'] });
+    await service.saveServer({ ...(await loadDocs()), providers: ['qwen'] }, ['claude']);
 
     expect(await readDocs('claude')).toBeUndefined();
     expect(await readDocs('qwen')).toEqual({ url: SSE_URL });

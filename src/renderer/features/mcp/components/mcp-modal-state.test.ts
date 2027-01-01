@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { McpCatalogEntry } from '@shared/mcp/types';
-import { findMissingCredentials, getCatalogEntry, getInitialState } from './mcp-modal-state';
+import {
+  agentsForTransport,
+  findMissingCredentials,
+  getCatalogEntry,
+  getInitialState,
+} from './mcp-modal-state';
 
 const kv = (entries: Array<[string, string]>) =>
   entries.map(([key, value], id) => ({ id, key, value }));
@@ -129,5 +134,28 @@ describe('getCatalogEntry', () => {
         server: { name: 'hand-rolled', transport: 'stdio', providers: [] },
       })
     ).toBeUndefined();
+  });
+});
+
+describe('agentsForTransport', () => {
+  const agents = [
+    { id: 'claude', name: 'Claude Code', installed: true, supportsHttp: true },
+    { id: 'codex', name: 'Codex', installed: true, supportsHttp: false },
+  ];
+
+  // Left out, the agent would count as deselected and lose the entry it wrote itself.
+  it('keeps the agent whose own http server the form opened with', () => {
+    const opened = { transport: 'http' as const, providers: ['codex'] };
+    expect(agentsForTransport(['codex', 'claude'], 'http', opened, agents)).toEqual([
+      'codex',
+      'claude',
+    ]);
+  });
+
+  it('leaves out an agent that cannot hold http when the form did not open with http there', () => {
+    const elsewhere = { transport: 'http' as const, providers: ['claude'] };
+    const stdio = { transport: 'stdio' as const, providers: ['codex'] };
+    expect(agentsForTransport(['codex', 'claude'], 'http', elsewhere, agents)).toEqual(['claude']);
+    expect(agentsForTransport(['codex', 'claude'], 'http', stdio, agents)).toEqual(['claude']);
   });
 });

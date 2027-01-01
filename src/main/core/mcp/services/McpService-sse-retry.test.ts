@@ -84,7 +84,9 @@ describe('McpService.saveServer after a save that failed', () => {
   it('writes another server of the same name as HTTP after a move that was given up', async () => {
     await writeDocs('claude', { type: 'sse', url: SSE_URL });
     await write('copilot', BROKEN);
-    await expect(service.saveServer(docsAt(SSE_URL, ['copilot']))).rejects.toThrow(/copilot/);
+    await expect(service.saveServer(docsAt(SSE_URL, ['copilot']), ['claude'])).rejects.toThrow(
+      /copilot/
+    );
     await writeDocs('copilot');
 
     await service.saveServer(docsAt(HTTP_URL, ['claude']));
@@ -96,11 +98,11 @@ describe('McpService.saveServer after a save that failed', () => {
     await writeDocs('claude', { type: 'sse', url: SSE_URL });
     await write('copilot', BROKEN);
     const moved = docsAt(SSE_URL, ['copilot']);
-    await expect(service.saveServer(moved)).rejects.toThrow(/copilot/);
-    await expect(service.saveServer(moved)).rejects.toThrow(/copilot/);
+    await expect(service.saveServer(moved, ['claude'])).rejects.toThrow(/copilot/);
+    await expect(service.saveServer(moved, ['claude'])).rejects.toThrow(/copilot/);
     await writeDocs('copilot');
 
-    await service.saveServer(moved);
+    await service.saveServer(moved, ['claude']);
 
     expect(await readDocs('copilot')).toEqual({ type: 'sse', url: SSE_URL, tools: ['*'] });
   });
@@ -148,13 +150,13 @@ describe('McpService.saveServer after a save that failed', () => {
     await writeDocs('claude', { type: 'sse', url: SSE_URL });
     await write('copilot', BROKEN);
     const moved = docsAt(SSE_URL, ['copilot']);
-    await expect(service.saveServer(moved)).rejects.toThrow(/copilot/);
+    await expect(service.saveServer(moved, ['claude'])).rejects.toThrow(/copilot/);
     await writeDocs('copilot');
     await write('claude', BROKEN);
-    await expect(service.saveServer(moved)).rejects.toThrow(/claude/);
+    await expect(service.saveServer(moved, ['claude'])).rejects.toThrow(/claude/);
     await writeDocs('claude');
 
-    await service.saveServer(moved);
+    await service.saveServer(moved, ['claude']);
 
     expect(await readDocs('copilot')).toEqual({ type: 'sse', url: SSE_URL, tools: ['*'] });
   });
