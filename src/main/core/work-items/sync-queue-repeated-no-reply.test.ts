@@ -33,6 +33,10 @@ const NEXT = 'bbbbbbbb-2222-4222-8222-222222222222';
 
 let server: Server;
 let healthy = true;
+/** Runs while a request for STUCK waits; a true answer replies to it instead of dropping it. */
+let onStuck: () => boolean = () => false;
+/** The names sent for STUCK, in the order the server got them. */
+let names: (string | undefined)[] = [];
 let sent: string[] = [];
 const originalApiUrl = process.env.CHORD_CLOUD_API_URL;
 
@@ -57,10 +61,19 @@ beforeAll(async () => {
       }
       res.setHeader('Content-Type', 'application/json');
       if (req.url === '/auth/sync-profile') return res.end('{"org_id":"org-no-reply"}');
-      const { id } = JSON.parse(Buffer.concat(chunks).toString('utf-8')) as { id: string };
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf-8')) as {
+        id?: string;
+        name?: string;
+      };
+      const id = body.id ?? req.url!.split('/').pop()!;
       sent.push(id);
-      if (id === STUCK) return res.destroy();
-      return res.writeHead(201).end(JSON.stringify({ id, version_number: 1 }));
+      if (id === STUCK) {
+        names.push(body.name);
+        if (!onStuck()) return res.destroy();
+      }
+      return res
+        .writeHead(req.method === 'POST' ? 201 : 200)
+        .end(JSON.stringify({ id, version_number: 1 }));
     });
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -69,17 +82,12 @@ beforeAll(async () => {
 
 beforeEach(() => {
   healthy = true;
+  onStuck = () => false;
+  names = [];
   sent = [];
   db.delete(syncQueue).run();
-  for (const id of [STUCK, NEXT]) {
-    syncQueueService.enqueueCreate({
-      id,
-      name: id,
-      status: 'active',
-      general_access: 'invited',
-      general_role: 'view',
-    });
-  }
+  enqueueCreate(STUCK);
+  enqueueCreate(NEXT);
 });
 
 // enqueue* kicks a timed drain; every test drains explicitly instead.
@@ -91,6 +99,16 @@ afterAll(async () => {
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
 });
+
+function enqueueCreate(id: string): void {
+  syncQueueService.enqueueCreate({
+    id,
+    name: id,
+    status: 'active',
+    general_access: 'invited',
+    general_role: 'view',
+  });
+}
 
 function row(entityId: string) {
   return db.select().from(syncQueue).where(eq(syncQueue.entityId, entityId)).get();
@@ -129,5 +147,28 @@ describe('a row that gets no reply cycle after cycle', () => {
     expect(sent).toEqual([STUCK, STUCK, STUCK]);
     expect(row(STUCK)).toMatchObject({ status: 'pending', retryCount: 0, errorMessage: null });
     expect(row(NEXT)).toMatchObject({ status: 'pending', retryCount: 0, lastAttemptedAt: null });
+  });
+
+  // Backed off, it would be sent after the newer change, and the older name would win in the cloud.
+  it('is still sent before a newer change to the same item', async () => {
+    db.delete(syncQueue).run();
+    syncQueueService.enqueueUpdate(STUCK, { name: 'older' });
+    // Delivered in the same cycle, which then looks for more to send.
+    enqueueCreate(NEXT);
+    await syncQueueService.processQueue();
+    onStuck = () => {
+      syncQueueService.enqueueUpdate(STUCK, { name: 'newer' });
+      return false;
+    };
+    await syncQueueService.processQueue();
+    expect(names).toEqual(['older', 'older']);
+    expect(row(NEXT)).toBeUndefined();
+
+    onStuck = () => true;
+    db.update(syncQueue).set({ lastAttemptedAt: 1 }).where(eq(syncQueue.retryCount, 1)).run();
+    await syncQueueService.processQueue();
+    await syncQueueService.processQueue();
+    expect(names).toEqual(['older', 'older', 'older', 'newer']);
+    expect(row(STUCK)).toBeUndefined();
   });
 });

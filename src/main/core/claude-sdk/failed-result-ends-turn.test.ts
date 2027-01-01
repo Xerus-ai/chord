@@ -21,7 +21,7 @@ const { AgentEventBridge } = await import('@main/core/chat-messages/agent-event-
 const { bridgeSDKEvent } = await import('./bridge-sdk-events');
 const { createSDKMessageTranslator } = await import('./sdk-message-translator');
 
-it('a failed result ends the turn', async () => {
+it('saves a failed turn with its own usage, and ends it', async () => {
   await db.insert(repos).values({ id: 'r-failed', alias: 'chord', path: '/tmp/chord' });
   await db
     .insert(workItems)
