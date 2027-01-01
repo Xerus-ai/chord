@@ -231,7 +231,9 @@ export async function sendSyncOperation(
  * 5xx is — waiting won't help, having the fresh version might). If the
  * retry ALSO 409s, give up: two conflicts in a row means another writer is
  * racing faster than we can catch up, and a third blind attempt would be
- * exactly the silent clobber this mechanism exists to prevent. `expected_
+ * exactly the silent clobber this mechanism exists to prevent. A 409 that
+ * names no version is not retried at all: without `expected_version` the
+ * server applies the PATCH unconditionally. `expected_
  * version` is computed fresh on every attempt from the local row, never
  * baked into the queued payload, so a row that sits pending across several
  * drain cycles (backoff, offline) always CASes against the latest version
@@ -262,25 +264,21 @@ async function sendWorkItemUpdate(
     stampVersion(first.version_number);
     return { ok: true };
   }
-  if (first.status !== 409) {
-    return { ok: false, status: first.status, body: first.body };
-  }
+  if (first.currentVersion === undefined) return first;
 
   log.warn('[sync-queue] work item PATCH version conflict, retrying once', {
     entityId: id,
     knownVersion: local?.cloudVersion ?? null,
-    serverVersion: first.currentVersion ?? null,
+    serverVersion: first.currentVersion,
   });
-  if (first.currentVersion !== undefined) stampVersion(first.currentVersion);
+  stampVersion(first.currentVersion);
 
   const second = await attempt(first.currentVersion);
   if (second.ok) {
     stampVersion(second.version_number);
     return { ok: true };
   }
-  if (second.status !== 409) {
-    return { ok: false, status: second.status, body: second.body };
-  }
+  if (second.currentVersion === undefined) return second;
 
   return {
     ok: false,
