@@ -11,7 +11,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
  *
  * Real SQLite from the shipped migrations, the real account path, and a local
  * HTTP server that keeps work items as routes/work-items.ts does: a repeated
- * create answers the stored item and ignores what it carries.
+ * create answers the stored item and ignores what it carries, a create drops the
+ * pull request fields its schema lacks, and an empty name is refused.
  */
 vi.mock('electron', async () => {
   const { electronWithTestKeychain } = await import('@main/core/account/_testing/test-keychain');
@@ -26,6 +27,7 @@ const { db } = await import('@main/db/client');
 const { syncQueue } = await import('@main/db/schema-sync');
 const { repos, workItems } = await import('@main/db/schema-work-items');
 const { signInTestAccount } = await import('@main/core/account/_testing/test-account');
+const { appSettingsService } = await import('@main/core/settings/settings-service');
 const { syncQueueService } = await import('./sync-queue-service');
 
 /** Already in the cloud when a test starts. */
@@ -38,6 +40,8 @@ type Item = Record<string, unknown>;
 type Fate = 'answer' | 'lost' | 'stored but lost' | number;
 
 let cloud: Map<string, Item>;
+/** The branch of each item's last git snapshot in the cloud. */
+let snapshots: Map<string, unknown>;
 let fates: Fate[] = [];
 /** The writes the server got, as "METHOD name". */
 let writes: string[] = [];
@@ -55,10 +59,16 @@ function apply(method: string, id: string, body: Item): [number, Item] {
   const stored = cloud.get(id);
   if (method === 'POST') {
     if (stored) return [200, stored];
-    cloud.set(id, { ...body, version_number: 1 });
+    const { pr_url: _url, pr_number: _number, ...known } = body;
+    cloud.set(id, { ...known, version_number: 1 });
     return [201, cloud.get(id)!];
   }
   if (!stored) return [404, { error: 'Not found' }];
+  if (method === 'PUT') {
+    snapshots.set(id, body.branch);
+    return [200, {}];
+  }
+  if (body.name === '') return [400, { error: 'Invalid name' }];
   const { expected_version: expected, ...fields } = body;
   if (expected !== undefined && expected !== stored.version_number) {
     return [409, { error: 'Version conflict', current: stored }];
@@ -84,8 +94,16 @@ beforeAll(async () => {
     req.on('end', () => {
       if (req.url === '/health') return reply(res, 200, { status: 'ok' });
       if (req.url === '/auth/sync-profile') return reply(res, 200, { org_id: 'org-newest' });
+      if (req.method === 'GET') {
+        const unset = { repo_name: null, branch_name: null, general_access: 'invited' };
+        return reply(
+          res,
+          200,
+          [...cloud.values()].map((item) => ({ ...unset, ...item }))
+        );
+      }
       const body = JSON.parse(Buffer.concat(chunks).toString('utf-8')) as Item;
-      const id = (body.id as string | undefined) ?? req.url!.split('/').pop()!;
+      const id = (body.id as string | undefined) ?? req.url!.split('/')[2];
       writes.push(`${req.method} ${String(body.name)}`);
       whileInFlight?.();
       whileInFlight = null;
@@ -102,6 +120,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   cloud = new Map([[STORED, { id: STORED, name: 'first', version_number: 1 }]]);
+  snapshots = new Map();
   fates = [];
   writes = [];
   whileInFlight = null;
@@ -204,13 +223,14 @@ describe('"Retry all" after an edit failed', () => {
     expect(cloud.get(STORED)).toMatchObject({ name: 'newer' });
   });
 
-  it('leaves a newer edit its own tries, apart from a field the server refuses', async () => {
-    syncQueueService.enqueueUpdate(STORED, { status: 'not a status' });
-    await failFor(400);
-    rename(STORED, 'newer');
+  it('does not join an edit the server refuses to a good one', async () => {
+    rename(STORED, '');
     await drainAll();
+    syncQueueService.enqueueUpdate(STORED, { branch_name: 'feat/good' });
 
-    expect(cloud.get(STORED)).toMatchObject({ name: 'newer' });
+    expect(syncQueueService.retryAllFailed()).toBe(1);
+    await drainAll();
+    expect(cloud.get(STORED)).toMatchObject({ name: 'first', branch_name: 'feat/good' });
     expect(syncQueueService.getFailedOperations()).toHaveLength(1);
   });
 
@@ -241,11 +261,12 @@ describe('"Retry all" after an edit failed', () => {
     }
     fates = [500];
     whileInFlight = () => syncQueueService.enqueueGitState(STORED, snapshot('newer'));
-    await syncQueueService.processQueue();
+    await drainAll();
+    syncQueueService.retryAllFailed();
+    await drainAll();
 
-    expect(queued().map((row) => [row.status, JSON.parse(row.payload)])).toEqual([
-      ['pending', { branch: 'newer' }],
-    ]);
+    expect(snapshots.get(STORED)).toBe('newer');
+    expect(queued()).toEqual([]);
   });
 });
 
@@ -257,16 +278,49 @@ describe('the create of an item', () => {
 
     enqueueCreate(FRESH, 'created');
     await syncQueueService.processQueue();
-    expect(cloud.get(FRESH)).toMatchObject({ name: 'created' });
-    expect(queued()).toEqual([]);
+    expect(writes).toEqual(['PATCH older', 'POST created']);
   });
 
-  it('carries the edits made before it was ever sent', async () => {
+  it('is followed at once by the edits made before it was sent', async () => {
     enqueueCreate(FRESH, 'created');
     rename(FRESH, 'edited');
+    await syncQueueService.processQueue();
+
+    expect(writes).toEqual(['POST created', 'PATCH edited']);
+  });
+
+  it('does not undo an edit queued before it, when it was read earlier', async () => {
+    rename(FRESH, 'renamed');
+    enqueueCreate(FRESH, 'read before the rename');
     await drainAll();
 
-    expect(writes).toEqual(['POST edited']);
+    expect(cloud.get(FRESH)).toMatchObject({ name: 'renamed' });
+  });
+
+  it('does not undo a rename made while the startup reconcile runs', async () => {
+    // The reconcile has read its items once it asks for the sharing settings.
+    const read = appSettingsService.get.bind(appSettingsService);
+    const spy = vi.spyOn(appSettingsService, 'get').mockImplementation(async (key) => {
+      const value = await read(key);
+      if (key === 'sharing') rename(FRESH, 'renamed');
+      return value as never;
+    });
+    await syncQueueService.reconcileLocalWorkItems();
+    spy.mockRestore();
+    await drainAll();
+
+    expect(writes).toContain(`POST ${FRESH}`);
+    expect(cloud.get(FRESH)).toMatchObject({ name: 'renamed' });
+  });
+
+  it.each(['before', 'after'])('loses no pull request link set %s it is queued', async (when) => {
+    const link = { pr_url: 'https://example.com/pull/7', pr_number: 7 };
+    if (when === 'before') syncQueueService.enqueueUpdate(FRESH, link);
+    enqueueCreate(FRESH, 'created');
+    if (when === 'after') syncQueueService.enqueueUpdate(FRESH, link);
+    await drainAll();
+
+    expect(cloud.get(FRESH)).toMatchObject({ name: 'created', ...link });
   });
 
   it('does not swallow an edit made after its reply was lost', async () => {
@@ -302,7 +356,7 @@ describe('the create of an item', () => {
 });
 
 describe('two edits an older build left queued for one item', () => {
-  it('are joined at startup, the newer one over the older', async () => {
+  it('leave only the newer one at startup', async () => {
     const left = (name: string, lastAttemptedAt: number | null) => ({
       entityType: 'work_item',
       operation: 'update',
