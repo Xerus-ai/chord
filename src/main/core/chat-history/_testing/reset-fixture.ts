@@ -81,7 +81,7 @@ async function insertTurnRow(turnId: string, historyRef: string | null, createdA
 export async function buildResetFixture(
   opts: { turn2HistoryRef?: string | null } = {}
 ): Promise<ResetFixture> {
-  const repo = realpathSync(mkdtempSync(join(tmpdir(), 'chord-reset-lane-')));
+  const repo = realpathSync.native(mkdtempSync(join(tmpdir(), 'chord-reset-lane-')));
   git(repo, 'init', '-b', 'main');
   git(repo, 'config', 'user.email', 'test@example.com');
   git(repo, 'config', 'user.name', 'Chord Test');

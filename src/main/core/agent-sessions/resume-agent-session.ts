@@ -2,15 +2,17 @@ import { resolve } from 'node:path';
 import { eq } from 'drizzle-orm';
 import { isValidProviderId, type AgentProviderId } from '@shared/agent-provider-registry';
 import { err, ok } from '@shared/result';
-import { claudeConversationExists } from '@main/core/agent-sessions/claude-conversation-store';
+import { describeRetiredAgent, getRetiredAgentName } from '@shared/retired-agents';
+import { makeClaudeResumable } from '@main/core/agent-sessions/claude-conversation-store';
 import { resumeShellTerminalSession } from '@main/core/agent-sessions/shell-terminal';
 import { getActiveSessions } from '@main/core/work-items/active-sessions';
 import { startSession } from '@main/core/work-items/session-service';
 import { resolveSessionLaneEnv } from '@main/core/work-items/session-task-env';
+import { isLaneClosed } from '@main/core/worktrees/lane-removal';
 import {
-  findWorktreeRow,
   getPrimaryWorktreeRow,
   laneSessionCwd,
+  resolveSessionWorktreeRow,
 } from '@main/core/worktrees/worktree-lookup';
 import { db } from '@main/db/client';
 import { agentSessions, workItems } from '@main/db/schema-work-items';
@@ -44,11 +46,10 @@ export async function resumeAgentSession(sessionId: string) {
   if (!item) return err({ type: 'not_found' as const });
 
   // A session's worktree can be archived (directory removed) after the
-  // session went idle; resuming it would spawn into a missing path.
-  if (row.worktreeId) {
-    const worktreeRow = findWorktreeRow(row.worktreeId);
-    if (worktreeRow?.archivedAt != null) return err({ type: 'worktree_archived' as const });
-  }
+  // session went idle; resuming it would spawn into a missing path, or into
+  // one that is being removed.
+  if (isLaneClosed(resolveSessionWorktreeRow(sessionId)))
+    return err({ type: 'worktree_archived' as const });
 
   const cwd = resolveResumeCwd(row);
 
@@ -57,6 +58,8 @@ export async function resumeAgentSession(sessionId: string) {
   }
 
   const requestedProvider = row.agentProviderId ?? item.agentProvider;
+  const retiredAgent = getRetiredAgentName(requestedProvider);
+  if (retiredAgent) return err(describeRetiredAgent(retiredAgent));
   if (!isValidProviderId(requestedProvider)) {
     return err({ type: 'no_agent_provider' as const });
   }
@@ -71,7 +74,7 @@ export async function resumeAgentSession(sessionId: string) {
   if (
     isResuming &&
     providerId === 'claude' &&
-    !claudeConversationExists(cwd, row.externalSessionId as string)
+    !makeClaudeResumable(cwd, row.externalSessionId as string)
   ) {
     isResuming = false;
   }

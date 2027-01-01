@@ -8,7 +8,6 @@ export const AGENT_PROVIDER_IDS = [
   'claude',
   'devin',
   'cursor',
-  'gemini',
   'qwen',
   'droid',
   'amp',
@@ -32,6 +31,9 @@ export const AGENT_PROVIDER_IDS = [
 ] as const;
 
 export type AgentProviderId = (typeof AGENT_PROVIDER_IDS)[number];
+
+/** What new work starts with until the user picks a default agent. */
+export const DEFAULT_AGENT_ID = 'claude' satisfies AgentProviderId;
 
 export type AgentProviderDefinition = {
   id: AgentProviderId;

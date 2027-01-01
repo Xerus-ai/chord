@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import {
   claudeConfigDir,
   encodeClaudeProjectDir,
+  isWhereClaudeResumes,
+  makeClaudeForkable,
   resolveClaudeTranscriptPath,
 } from '@main/core/agent-sessions/claude-conversation-store';
 
@@ -29,12 +31,14 @@ function readForkedRefs(cwd: string, forkId: string): Map<string, string> {
 /**
  * Moves a forked transcript into `cwd`'s project folder, where Claude resumes
  * it in that cwd (spike S1): Claude Code only looks in the folder of the cwd
- * it runs in.
+ * it runs in. The SDK writes a fork beside its source, which can be kept under
+ * another name for the same folder (a Windows short name spelled out).
  */
 function moveTranscript(fromCwd: string, sessionId: string, cwd: string): void {
   const from = resolveClaudeTranscriptPath(fromCwd, sessionId);
   if (!from)
     throw new Error(`forkClaudeConversation: fork ${sessionId} has no transcript in ${fromCwd}`);
+  if (isWhereClaudeResumes(cwd, from)) return;
   const dir = join(claudeConfigDir(), 'projects', encodeClaudeProjectDir(cwd));
   mkdirSync(dir, { recursive: true });
   renameSync(from, join(dir, `${sessionId}.jsonl`));
@@ -42,10 +46,10 @@ function moveTranscript(fromCwd: string, sessionId: string, cwd: string): void {
 
 /**
  * Forks a Claude conversation through `historyRef` (a turn's last transcript
- * entry, inclusive). The fork is written to `cwd`'s project folder, where
- * Chord resumes it, or moved on to `into`'s for a fork that continues in
- * another checkout. The source checkout need not exist any more. The
- * original transcript is left as it is, so nothing is lost (spike S1).
+ * entry, inclusive). The fork ends up where Claude resumes it in `cwd`, or in
+ * `into` for a fork that continues in another checkout. The source checkout
+ * need not exist any more. The original transcript is left as it is, so
+ * nothing is lost (spike S1).
  * `forkedRefs` maps an original entry's uuid to its copy's, which is what an
  * earlier turn's history ref becomes in the fork.
  */
@@ -55,12 +59,16 @@ export async function forkClaudeConversation(args: {
   historyRef: string;
   into?: string;
 }): Promise<{ sessionId: string; forkedRefs: ReadonlyMap<string, string> }> {
+  // The CLI keeps a lane's conversation under its Windows short name, where the SDK does not look.
+  if (!makeClaudeForkable(args.cwd, args.externalSessionId)) {
+    throw new Error(`Session ${args.externalSessionId} not found in ${args.cwd}`);
+  }
   const { forkSession } = await import('@anthropic-ai/claude-agent-sdk');
   const { sessionId } = await forkSession(args.externalSessionId, {
     dir: args.cwd,
     upToMessageId: args.historyRef,
   });
   const forkedRefs = readForkedRefs(args.cwd, sessionId);
-  if (args.into) moveTranscript(args.cwd, sessionId, args.into);
+  moveTranscript(args.cwd, sessionId, args.into ?? args.cwd);
   return { sessionId, forkedRefs };
 }

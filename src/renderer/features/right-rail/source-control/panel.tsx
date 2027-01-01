@@ -1,12 +1,13 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useState } from 'react';
-import type { GitChange } from '@shared/git';
+import type { GitChange, LineTotal } from '@shared/git';
 import type { LaneCommittedChanges } from '@shared/git-settings';
 import { useAppSettingsKey } from '@renderer/features/settings/use-app-settings-key';
 import { filePathTab } from '@renderer/features/work-list/center-tab';
 import { openCenterTab } from '@renderer/features/work-list/center-tabs-store';
 import { describeRpcFailure } from '@renderer/features/work-list/describe-action-failure';
 import { useWorkItemViewers } from '@renderer/features/work-list/use-viewing-presence';
+import { useAgentSessions } from '@renderer/lib/hooks/use-agent-sessions';
 import { rpc } from '@renderer/lib/ipc';
 import { pickLaneSession, switchToSession } from '../focus-lane';
 import { useRailScope } from '../rail-context';
@@ -27,6 +28,16 @@ import { ScopeRows, type ComparisonMode } from './scope-rows';
 /** The committed view's name in the scope menu: the base it is measured against. */
 function describeCompareBase(committed: LaneCommittedChanges): string {
   return committed.kind === 'ref' ? `vs ${committed.ref}` : 'vs upstream';
+}
+
+function sumChanges(changes: GitChange[]): LineTotal {
+  return changes.reduce(
+    (sum, change) => ({
+      added: sum.added + change.additions,
+      removed: sum.removed + change.deletions,
+    }),
+    { added: 0, removed: 0 }
+  );
 }
 
 /**
@@ -55,11 +66,7 @@ export function SourceControlPanel() {
   const { status, error: statusError } = useWorktreeStatus(projectId, worktreeId);
   const log = useWorktreeLog(projectId, worktreeId);
   const viewers = useWorkItemViewers(workItemId);
-  const sessionsByWorktree = useQuery({
-    queryKey: ['agentSessions', workItemId],
-    queryFn: async () => (await rpc.agentSessions.getAll(workItemId)).data.sessions,
-    refetchInterval: 5000,
-  });
+  const sessionsByWorktree = useAgentSessions(workItemId);
   const actions = useWorktreeGitActions(projectId, worktreeId, workItemId);
   const queryClient = useQueryClient();
 
@@ -112,18 +119,10 @@ export function SourceControlPanel() {
   const noUpstream =
     comparison === 'base' && committed.data?.kind === 'no_upstream' ? committed.data : null;
 
-  const totals = [
-    ...shownChanges.staged,
-    ...shownChanges.unstaged,
-    ...shownChanges.conflicts,
-    ...shownChanges.untracked,
-  ].reduce(
-    (sum, change) => ({
-      added: sum.added + change.additions,
-      removed: sum.removed + change.deletions,
-    }),
-    { added: 0, removed: 0 }
-  );
+  // The uncommitted total is git's own: a line staged and edited again is in
+  // both lists, so adding them up counts it twice.
+  const totals =
+    comparison === 'base' ? sumChanges(committedChanges) : (status?.uncommitted ?? null);
 
   // There is no state here to set: focusing a worktree switches to a session in it.
   const focusWorktree = (id: string) => {

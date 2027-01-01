@@ -1,11 +1,10 @@
+import type { ClaudeExecutableConfig } from '@shared/executable-bundle';
 import { RepoConfigError } from '@main/core/repo-config/read-team-config';
 import type { AskScriptApproval } from '@main/core/workspaces/ask-script-approval';
-import {
-  readClaudeExecutableConfig,
-  type ClaudeExecutableConfig,
-} from '@main/core/workspaces/executable-bundle';
+import { readClaudeExecutableConfig } from '@main/core/workspaces/executable-bundle';
 import { isBundleApproved } from '@main/core/workspaces/script-approval';
 import { resolveLaneBundle } from './lane-bundle';
+import { isLaneClosed, LaneClosedError } from './lane-removal';
 import { approveBundleForLane } from './lane-run-approval';
 import { findWorktreeRow, laneSessionCwd } from './worktree-lookup';
 
@@ -77,6 +76,10 @@ export async function resolveAgentStartApproval(
           bundle,
           remoteUrl: lane.remoteUrl,
         });
+
+  // The answer can come after the lane was archived or deleted: nothing starts then.
+  const row = findWorktreeRow(laneId);
+  if (!row || isLaneClosed(row)) throw new LaneClosedError();
 
   return {
     approved,

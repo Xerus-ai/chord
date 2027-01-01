@@ -1,4 +1,5 @@
-import type { AgentSessionRow } from '@main/db/schema-work-items';
+import { getRetiredAgentName } from '@shared/retired-agents';
+import type { AgentSessionRow } from '@shared/work-item-rows';
 import type { StatusSignal } from '@renderer/lib/status-dot';
 
 /**
@@ -46,6 +47,10 @@ export const ENDED_SESSION_WORD = 'ended';
  * as though nothing were wrong.
  */
 export function sessionRowStatus(session: AgentSessionRow): SessionRowStatus {
+  // Nothing resumes it, so it is over whatever its lifecycle says.
+  if (getRetiredAgentName(session.agentProviderId)) {
+    return { live: false, word: ENDED_SESSION_WORD, signal: 'neutral', showAge: true };
+  }
   if (session.lastTurnStatus === TURN_ERROR) {
     return { live: false, word: 'failed', signal: 'danger', showAge: true };
   }
@@ -76,8 +81,8 @@ function restingSessionWord(session: AgentSessionRow): string {
  * "when did I last touch it" is the question a user brings to a session list.
  *
  * Ties fall back to creation time: `last_active_at` is second-granularity, so
- * two sessions touched in the same second would otherwise swap places between
- * the panel's five-second polls.
+ * two sessions touched in the same second would otherwise swap places from
+ * one read to the next.
  */
 export function orderSessionRows(sessions: readonly AgentSessionRow[]): AgentSessionRow[] {
   return [...sessions].sort(

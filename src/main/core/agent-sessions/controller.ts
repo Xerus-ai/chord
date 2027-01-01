@@ -3,24 +3,25 @@ import { asc, eq } from 'drizzle-orm';
 import { isValidProviderId, type AgentProviderId } from '@shared/agent-provider-registry';
 import { createRPCController } from '@shared/ipc/rpc';
 import { err, ok } from '@shared/result';
-import { claudeConversationExists } from '@main/core/agent-sessions/claude-conversation-store';
+import { describeRetiredAgent, getRetiredAgentName } from '@shared/retired-agents';
+import { makeClaudeResumable } from '@main/core/agent-sessions/claude-conversation-store';
 import { forgetEndedSession } from '@main/core/agent-sessions/forget-ended-session';
-import { collectPendingInputSessions } from '@main/core/agent-sessions/pending-input-sessions';
+import { collectLiveSessionStatus } from '@main/core/agent-sessions/live-session-status';
 import { selectRunningWorkItemIds } from '@main/core/agent-sessions/running-work-items';
 import { readSessionRowSummaries } from '@main/core/agent-sessions/session-row-summaries';
 import { createShellTerminalSession } from '@main/core/agent-sessions/shell-terminal';
 import { listActiveSessions } from '@main/core/work-items/active-sessions';
 import { startSession, stopSession } from '@main/core/work-items/session-service';
 import { resolveSessionLaneEnv } from '@main/core/work-items/session-task-env';
+import { isLaneClosed } from '@main/core/worktrees/lane-removal';
 import {
   findWorktreeRow,
   getPrimaryWorktreeRow,
   laneSessionCwd,
-  resolveSessionWorktreeRow,
 } from '@main/core/worktrees/worktree-lookup';
 import { db } from '@main/db/client';
 import { agentSessions, workItems, type WorkItemWorktreeRow } from '@main/db/schema-work-items';
-import { announceSessionsChanged } from './announce-sessions-changed';
+import { announceSessionsChanged, startAnnouncedTerminal } from './announce-sessions-changed';
 import { chatControlProcedures } from './chat-control-procedures';
 import { agentSessionsArgSchemas } from './controller-args';
 import { resumeAgentSession } from './resume-agent-session';
@@ -30,52 +31,33 @@ import { validateSessionWorktree, type WorktreeValidationError } from './session
 /**
  * Resolves the worktree a new session should run in: the caller's explicit
  * choice (validated against the work item and archive state) or the work
- * item's primary worktree.
+ * item's primary worktree. One being removed takes no new session either.
  */
 function resolveCreateWorktree(
   workItemId: string,
   worktreeId: string | undefined
 ): { ok: true; row: WorkItemWorktreeRow } | { ok: false; error: WorktreeValidationError } {
-  if (worktreeId === undefined) {
-    return { ok: true, row: getPrimaryWorktreeRow(workItemId) };
-  }
-  const result = validateSessionWorktree(findWorktreeRow(worktreeId), workItemId);
+  const result =
+    worktreeId === undefined
+      ? ok(getPrimaryWorktreeRow(workItemId))
+      : validateSessionWorktree(findWorktreeRow(worktreeId), workItemId);
   if (!result.success) return { ok: false, error: result.error };
+  if (isLaneClosed(result.data)) return { ok: false, error: { type: 'worktree_archived' } };
   return { ok: true, row: result.data };
 }
 
 export const agentSessionsController = createRPCController(
   {
-    /** Live agent conversations right now. The sidebar seeds its running state
-      from this at mount — agent events alone only reveal work items that
-      happen to emit while it is listening. */
+    /** Work items with a live chat process, in a turn or idle: what the e2e
+      suites check an agent's stop with. */
     listRunningWorkItemIds: async () => {
       return ok({ workItemIds: selectRunningWorkItemIds(listActiveSessions()) });
     },
 
-    /** Per-session seed for the live worktree status store (T0.7): the same
-      live-conversation snapshot as `listRunningWorkItemIds`, but resolved down
-      to the worktree each session runs in so a multi-worktree work item's
-      sidebar/tab state doesn't collapse every session onto one row. Only
-      `chat` sessions count — a terminal is a shell the user drives, not an
-      agent the work item is waiting on (see `selectRunningWorkItemIds`). */
-    listRunningSessions: async () => {
-      const sessions = listActiveSessions()
-        .filter((s) => s.kind === 'chat')
-        .map((s) => {
-          const worktree = resolveSessionWorktreeRow(s.sessionId);
-          return { sessionId: s.sessionId, workItemId: s.workItemId, worktreeId: worktree.id };
-        });
-      return ok({ sessions });
-    },
-
-    /** Mount-time seed for the needs-input dot (workspace-shell Phase 1 §3.3):
-      sessions already blocked on the user — an unanswered permission or plan
-      card in an ACP/SDK live turn, or an unanswered PTY hook prompt (see
-      `collectPendingInputSessions`). */
-    listPendingInputSessions: async () => {
-      return ok({ sessions: collectPendingInputSessions(listActiveSessions()) });
-    },
+    /** What every live session is doing now, for the renderer's live agent
+      status store: its events alone do not tell it what it missed, nor that a
+      process ended. */
+    getLiveStatus: async () => ok(collectLiveSessionStatus(listActiveSessions())),
 
     ...chatControlProcedures,
 
@@ -196,6 +178,8 @@ export const agentSessionsController = createRPCController(
       const id = randomUUID();
       const now = Math.floor(Date.now() / 1000);
       const requestedProvider = args.agentProviderId ?? item.agentProvider;
+      const retiredAgent = getRetiredAgentName(requestedProvider);
+      if (retiredAgent) return err(describeRetiredAgent(retiredAgent));
       if (!isValidProviderId(requestedProvider)) {
         return err({ type: 'no_agent_provider' as const });
       }
@@ -207,7 +191,7 @@ export const agentSessionsController = createRPCController(
       if (
         args.resumeExternalSessionId &&
         providerId === 'claude' &&
-        !claudeConversationExists(cwd, args.resumeExternalSessionId)
+        !makeClaudeResumable(cwd, args.resumeExternalSessionId)
       ) {
         return err({ type: 'conversation_not_found' as const });
       }
@@ -226,14 +210,16 @@ export const agentSessionsController = createRPCController(
         lastActiveAt: now,
       });
 
-      await startSession(id, args.workItemId, {
-        cwd,
-        providerId,
-        kind: 'terminal',
-        isResuming: args.resumeExternalSessionId !== undefined,
-        externalSessionId: args.resumeExternalSessionId,
-        taskEnvVars: await resolveSessionLaneEnv(id),
-      });
+      await startAnnouncedTerminal(args.workItemId, async () =>
+        startSession(id, args.workItemId, {
+          cwd,
+          providerId,
+          kind: 'terminal',
+          isResuming: args.resumeExternalSessionId !== undefined,
+          externalSessionId: args.resumeExternalSessionId,
+          taskEnvVars: await resolveSessionLaneEnv(id),
+        })
+      );
 
       const [row] = await db.select().from(agentSessions).where(eq(agentSessions.id, id)).limit(1);
       return ok({ session: row });

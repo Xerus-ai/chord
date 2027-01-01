@@ -1,4 +1,5 @@
 import type { CheckoutOrigin } from '@shared/worktree-sources';
+import { describeSetupStatus } from './setup-status-label';
 
 /**
  * The provisioning bar's line for a lane whose setup did not run. An adopted
@@ -7,6 +8,6 @@ import type { CheckoutOrigin } from '@shared/worktree-sources';
  */
 export function describeSkippedSetup(lane: { checkoutOrigin: CheckoutOrigin }): string {
   return lane.checkoutOrigin === 'adopted'
-    ? 'Adopted — setup not run'
+    ? describeSetupStatus({ setupStatus: 'skipped', checkoutOrigin: lane.checkoutOrigin })
     : "Setup skipped — you chose Don't run";
 }

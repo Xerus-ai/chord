@@ -1,7 +1,5 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 import {
   GIT_FILE_SIDE_BYTE_CAP,
@@ -11,9 +9,11 @@ import {
   type CloudGitFileStatus,
   type CloudGitStatePutBody,
 } from '@chord/protocol';
+import { mapStatus } from '@main/core/git/impl/git-utils';
 import { parseNumstat } from '@main/core/git/numstat';
 import { countAddedLines, isBinaryContent } from '@main/core/git/untracked-line-counts';
 import { WORKING_TREE_DIFF } from '@main/core/git/working-tree-diff';
+import { readWorkingTreeFile } from '@main/core/git/working-tree-file';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
 
 /**
@@ -79,7 +79,7 @@ export interface GitStateInputs {
  * devstation-c4t); `-z` keeps a path with a space unquoted; `--no-renames`
  * keeps a rename as a delete and an add, as numstat reports it.
  * core.quotepath=false keeps non-ASCII paths unescaped in numstat, so wire
- * paths stay real filesystem paths usable by `git show` and readFile.
+ * paths stay real filesystem paths usable by `git show` and file reads.
  */
 export async function readGitStateInputs(repoPath: string): Promise<GitStateInputs> {
   const branch = (await runGit(repoPath, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim();
@@ -100,16 +100,47 @@ export async function readGitStateInputs(repoPath: string): Promise<GitStateInpu
   return { branch, porcelain, numstat };
 }
 
-/** XY porcelain codes → wire status. Untracked/added → added; any delete → deleted. */
-function parsePorcelainStatuses(stdout: string): Map<string, CloudGitFileStatus> {
+/**
+ * XY porcelain codes → wire status. Untracked/added → added; any delete → deleted.
+ * A tracked file numstat does not name is on disk as HEAD has it, a staged edit
+ * undone: no change, and not a new file whose every line counts (devstation-eu3h.1).
+ */
+function parsePorcelainStatuses(
+  stdout: string,
+  changedSinceHead: ReadonlyMap<string, unknown>
+): Map<string, CloudGitFileStatus> {
   const statuses = new Map<string, CloudGitFileStatus>();
   for (const entry of stdout.split('\0')) {
     if (entry.length < 4) continue;
     const xy = entry.slice(0, 2);
     const path = entry.slice(3);
+    // A nested repository, named as its folder: none of its files are this checkout's.
+    if (path.endsWith('/')) continue;
+    if (xy !== '??' && !changedSinceHead.has(path)) continue;
     if (xy === '??' || xy.includes('A')) statuses.set(path, 'added');
     else if (xy.includes('D')) statuses.set(path, 'deleted');
     else statuses.set(path, 'modified');
+  }
+  return statuses;
+}
+
+/**
+ * The files the owner's Changes tab lists although HEAD and the disk do not
+ * differ: a conflict whose file reads as HEAD has it, unresolved until added,
+ * and a file staged as new that is not on disk (`AD`). Nothing to count or show.
+ */
+function changesWithoutLines(
+  stdout: string,
+  changedSinceHead: ReadonlyMap<string, unknown>
+): Map<string, CloudGitFileStatus> {
+  const statuses = new Map<string, CloudGitFileStatus>();
+  for (const entry of stdout.split('\0')) {
+    if (entry.length < 4) continue;
+    const xy = entry.slice(0, 2);
+    const path = entry.slice(3);
+    if (changedSinceHead.has(path)) continue;
+    if (xy === 'AD') statuses.set(path, 'added');
+    else if (mapStatus(xy) === 'conflicted') statuses.set(path, 'modified');
   }
   return statuses;
 }
@@ -151,8 +182,9 @@ export async function buildGitStateSnapshot(
   confirmed: ReadonlyMap<string, string> | undefined
 ): Promise<{ body: CloudGitStatePutBody; contentHashes: Map<string, string> }> {
   // A binary file's contents are never shipped.
-  const entries = [...parseNumstat(numstat)].map(([path, counts]) => ({ path, ...counts }));
-  const statuses = parsePorcelainStatuses(porcelain);
+  const changedSinceHead = parseNumstat(numstat);
+  const entries = [...changedSinceHead].map(([path, counts]) => ({ path, ...counts }));
+  const statuses = parsePorcelainStatuses(porcelain, changedSinceHead);
 
   // Untracked files appear in porcelain but NOT in numstat. Add them so the
   // participant's Changes tab mirrors the owner's, counted as numstat would
@@ -160,12 +192,12 @@ export async function buildGitStateSnapshot(
   const numstatPaths = new Set(entries.map((e) => e.path));
   for (const [path] of statuses) {
     if (!numstatPaths.has(path)) {
-      const content = await readFile(resolve(target.repoPath, path));
+      const content = await readWorkingTreeFile(target.repoPath, path);
       entries.push({
         path,
-        additions: countAddedLines(content),
+        additions: content === null ? 0 : countAddedLines(content),
         deletions: 0,
-        binary: isBinaryContent(content),
+        binary: content !== null && isBinaryContent(content),
       });
     }
   }
@@ -176,7 +208,13 @@ export async function buildGitStateSnapshot(
     bytes: number;
   }
 
-  const candidates: Candidate[] = [];
+  const candidates: Candidate[] = [...changesWithoutLines(porcelain, changedSinceHead)].map(
+    ([path, status]) => ({
+      meta: { path, status, additions: 0, deletions: 0, content_omitted: true },
+      content: null,
+      bytes: 0,
+    })
+  );
   for (const entry of entries) {
     const status = statuses.get(entry.path) ?? 'modified';
     const meta: CloudGitFileMeta = {
@@ -197,9 +235,13 @@ export async function buildGitStateSnapshot(
     const original =
       status === 'added' ? '' : await runGit(target.repoPath, ['show', `HEAD:${entry.path}`]);
     const modified =
-      status === 'deleted' ? '' : await readFile(resolve(target.repoPath, entry.path), 'utf-8');
+      status === 'deleted'
+        ? ''
+        : (await readWorkingTreeFile(target.repoPath, entry.path))?.toString('utf8');
 
+    // Undefined: the file sits behind a linked folder, outside this checkout.
     if (
+      modified === undefined ||
       Buffer.byteLength(original, 'utf8') > GIT_FILE_SIDE_BYTE_CAP ||
       Buffer.byteLength(modified, 'utf8') > GIT_FILE_SIDE_BYTE_CAP
     ) {

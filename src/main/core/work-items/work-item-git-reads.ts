@@ -1,11 +1,12 @@
 import { execFile } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { parseNumstat } from '@main/core/git/numstat';
 import { readUntrackedLineCounts } from '@main/core/git/untracked-line-counts';
 import { WORKING_TREE_DIFF } from '@main/core/git/working-tree-diff';
+import { readWorkingTreeFile } from '@main/core/git/working-tree-file';
 import { GIT_EXECUTABLE } from '@main/core/utils/exec';
+import { relativeInside } from '@main/utils/path-containment';
 import { existsInHead, getStagedPaths } from './file-revert';
 
 const execFileAsync = promisify(execFile);
@@ -101,6 +102,40 @@ export async function readGitLog(repoPath: string, maxCount: number): Promise<Gi
   });
 }
 
+/** True when git lists this very path as deleted since HEAD. */
+async function isDeletedToGit(repoPath: string, filePath: string): Promise<boolean> {
+  const stdout = await runGit(repoPath, [
+    ...WORKING_TREE_DIFF,
+    '--name-only',
+    '--diff-filter=D',
+    '--no-renames',
+    '-z',
+    'HEAD',
+    '--',
+    filePath,
+  ]);
+  // A folder's path also lists the files deleted inside it.
+  return stdout.split('\0').includes(filePath);
+}
+
+/** A changed path's text on disk, '' when git would call it deleted. */
+async function readModifiedSide(repoPath: string, filePath: string): Promise<string> {
+  const relative = relativeInside(repoPath, resolve(repoPath, filePath));
+  if (!relative) throw new Error(`readFileDiff: ${filePath} is outside the checkout`);
+  try {
+    // Null: the file sits behind a linked folder, outside this checkout.
+    const content = await readWorkingTreeFile(repoPath, relative.split(sep).join('/'));
+    return content?.toString('utf8') ?? '';
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    // ENOTDIR: the folder it was in is a file now.
+    if (code === 'ENOENT' || code === 'ENOTDIR') return '';
+    // A folder took its place; a nested repository there is a change to git, not a deletion.
+    if (code === 'EISDIR' && (await isDeletedToGit(repoPath, filePath))) return '';
+    throw error;
+  }
+}
+
 /**
  * The two sides the diff viewer renders. An empty side is a real state — a file
  * added since HEAD has no original, a deleted one has no current content — but
@@ -111,16 +146,10 @@ export async function readFileDiff(
   repoPath: string,
   filePath: string
 ): Promise<{ original: string; modified: string }> {
+  const modified = await readModifiedSide(repoPath, filePath);
   const original = (await existsInHead(repoPath, filePath))
     ? await runGit(repoPath, ['show', `HEAD:${filePath}`], DIFF_MAX_BUFFER)
     : '';
-
-  let modified = '';
-  try {
-    modified = await readFile(resolve(repoPath, filePath), 'utf-8');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-  }
 
   return { original, modified };
 }

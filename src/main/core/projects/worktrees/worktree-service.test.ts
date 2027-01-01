@@ -125,7 +125,7 @@ describe('WorktreeService', () => {
       if (result.success) return;
       expect(result.error).toMatchObject({ type: 'branch-checked-out', branch: 'main' });
       if (result.error.type !== 'branch-checked-out') return;
-      expect(fs.realpathSync(result.error.path)).toBe(fs.realpathSync(repoDir));
+      expect(fs.realpathSync.native(result.error.path)).toBe(fs.realpathSync.native(repoDir));
       expect(await worktreeCount(repoDir)).toBe(1);
       expect(fs.readdirSync(poolDir)).toEqual([]);
     });

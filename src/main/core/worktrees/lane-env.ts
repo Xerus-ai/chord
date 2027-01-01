@@ -4,6 +4,7 @@ import { buildLaneEnvVars } from '@shared/task/envVars';
 import { resolveDefaultBaseRef } from '@main/core/repo-config/resolve-lane-base';
 import { db } from '@main/db/client';
 import { workItems, workItemWorktrees } from '@main/db/schema-work-items';
+import type { KnownLaneSource } from './lane-config';
 import { resolveMainRepoPathForWorkItem } from './repo-path';
 import { findWorktreeRow } from './worktree-lookup';
 
@@ -67,7 +68,10 @@ export function ensureLanePortBlock(laneId: string): Promise<number> {
   return next;
 }
 
-export async function buildLaneEnv(laneId: string): Promise<Record<string, string>> {
+export async function buildLaneEnv(
+  laneId: string,
+  known?: KnownLaneSource
+): Promise<Record<string, string>> {
   const row = findWorktreeRow(laneId);
   if (!row) throw new Error(`Lane ${laneId} does not exist`);
   const [workItem] = db
@@ -78,8 +82,8 @@ export async function buildLaneEnv(laneId: string): Promise<Record<string, strin
     .all();
   if (!workItem) throw new Error(`Lane ${laneId} references missing work item ${row.workItemId}`);
 
-  const sourcePath = await resolveMainRepoPathForWorkItem(workItem, row);
-  let targetRef = row.targetRef;
+  const sourcePath = known?.sourcePath ?? (await resolveMainRepoPathForWorkItem(workItem, row));
+  let targetRef = known?.targetRef ?? row.targetRef;
   if (!targetRef) {
     // Lanes created before target refs were recorded merge into the default.
     const resolved = await resolveDefaultBaseRef(sourcePath);

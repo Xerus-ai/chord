@@ -156,7 +156,7 @@ export const SETTINGS_CARDS: readonly SettingsCardMeta[] = [
     tab: 'clis-models',
     title: 'CLI agents',
     unbanded: true,
-    keywords: ['cli', 'agent', 'binary', 'path', 'claude', 'codex', 'gemini'],
+    keywords: ['cli', 'agent', 'binary', 'path', 'claude', 'codex'],
   },
 
   // Artifacts — the delete confirmation lives on this card with the Delete

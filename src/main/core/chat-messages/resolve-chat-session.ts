@@ -1,6 +1,7 @@
 import { and, desc, eq, isNotNull } from 'drizzle-orm';
 import type { AgentProviderId } from '@shared/agent-provider-registry';
 import { err, ok, type Result } from '@shared/result';
+import { isLaneClosed } from '@main/core/worktrees/lane-removal';
 import {
   getPrimaryWorktreeRow,
   laneSessionCwd,
@@ -23,10 +24,10 @@ export function resolveTargetSessionCwd(
   sessionId: string
 ): Result<string, { type: 'worktree_archived'; message: string }> {
   const worktree = resolveSessionWorktreeRow(sessionId);
-  if (worktree.archivedAt != null) {
+  if (isLaneClosed(worktree)) {
     return err({
       type: 'worktree_archived',
-      message: "That session's worktree has been archived.",
+      message: "That session's worktree is archived or being removed.",
     });
   }
   return ok(laneSessionCwd(worktree));
@@ -35,7 +36,8 @@ export function resolveTargetSessionCwd(
 /**
  * The newest suspended chat row for the provider, resumable because it still
  * has an external session id to resume via. Used only by the default
- * (no explicit `sessionId`) send path.
+ * (no explicit `sessionId`) send path, which runs in whatever lane takes it: a
+ * chat whose lane is archived or being removed is passed over.
  */
 export async function findResumableChatRow(
   workItemId: string,
@@ -53,9 +55,8 @@ export async function findResumableChatRow(
         isNotNull(agentSessions.externalSessionId)
       )
     )
-    .orderBy(desc(agentSessions.lastActiveAt))
-    .limit(1);
-  return rows[0];
+    .orderBy(desc(agentSessions.lastActiveAt));
+  return rows.find((row) => !isLaneClosed(resolveSessionWorktreeRow(row.id)));
 }
 
 /** Where a brand-new chat session for the work item is born: its primary worktree. */

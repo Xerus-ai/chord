@@ -2,7 +2,7 @@ import type { DiffMode, GitObjectRef, GitRef, MergeBaseRange } from '@shared/git
 import { createRPCController } from '@shared/ipc/rpc';
 import { err, ok } from '@shared/result';
 import { TooManyFilesChangedError } from '@main/core/git/impl/status-parser';
-import { resolveWorkspace } from '@main/core/projects/utils';
+import { resolveWorkspace } from '@main/core/worktrees/workspace-bridge';
 import { log } from '@main/lib/logger';
 import { capture } from '@main/lib/telemetry';
 import { gitArgSchemas } from './controller-args';
@@ -11,8 +11,9 @@ import { workingTreeProcedures } from './working-tree-procedures';
 const handlers = {
   getFullStatus: async (projectId: string, workspaceId: string) => {
     try {
-      const env = resolveWorkspace(projectId, workspaceId);
-      if (!env) return err({ type: 'not_found' as const });
+      const lane = await resolveWorkspace(workspaceId);
+      if (!lane.success) return lane;
+      const env = lane.data;
       const data = await env.git.getFullStatus();
       return ok(data);
     } catch (e) {
@@ -26,8 +27,9 @@ const handlers = {
 
   getStatus: async (projectId: string, workspaceId: string) => {
     try {
-      const env = resolveWorkspace(projectId, workspaceId);
-      if (!env) return err({ type: 'not_found' as const });
+      const lane = await resolveWorkspace(workspaceId);
+      if (!lane.success) return lane;
+      const env = lane.data;
       const { changes, currentBranch } = await env.git.getStatus();
       return ok({ changes, currentBranch });
     } catch (e) {
@@ -41,8 +43,9 @@ const handlers = {
 
   listIgnoredPaths: async (projectId: string, workspaceId: string) => {
     try {
-      const env = resolveWorkspace(projectId, workspaceId);
-      if (!env) return err({ type: 'not_found' as const });
+      const lane = await resolveWorkspace(workspaceId);
+      if (!lane.success) return lane;
+      const env = lane.data;
       return ok({ paths: await env.git.listIgnoredPaths() });
     } catch (e) {
       log.error('gitCtrl.listIgnoredPaths failed', { projectId, workspaceId, error: e });
@@ -52,8 +55,9 @@ const handlers = {
 
   getStagedChanges: async (projectId: string, workspaceId: string) => {
     try {
-      const env = resolveWorkspace(projectId, workspaceId);
-      if (!env) return err({ type: 'not_found' as const });
+      const lane = await resolveWorkspace(workspaceId);
+      if (!lane.success) return lane;
+      const env = lane.data;
       const data = await env.git.getStagedChanges();
       return ok(data);
     } catch (e) {
@@ -64,8 +68,9 @@ const handlers = {
 
   getUnstagedChanges: async (projectId: string, workspaceId: string) => {
     try {
-      const env = resolveWorkspace(projectId, workspaceId);
-      if (!env) return err({ type: 'not_found' as const });
+      const lane = await resolveWorkspace(workspaceId);
+      if (!lane.success) return lane;
+      const env = lane.data;
       const data = await env.git.getUnstagedChanges();
       return ok(data);
     } catch (e) {
@@ -76,8 +81,9 @@ const handlers = {
 
   getCurrentBranch: async (projectId: string, workspaceId: string) => {
     try {
-      const env = resolveWorkspace(projectId, workspaceId);
-      if (!env) return err({ type: 'not_found' as const });
+      const lane = await resolveWorkspace(workspaceId);
+      if (!lane.success) return lane;
+      const env = lane.data;
       const currentBranch = await env.git.getCurrentBranch();
       return ok({ currentBranch });
     } catch (e) {
@@ -92,8 +98,9 @@ const handlers = {
     base: DiffMode | GitObjectRef | MergeBaseRange
   ) => {
     try {
-      const env = resolveWorkspace(projectId, workspaceId);
-      if (!env) return err({ type: 'not_found' as const });
+      const lane = await resolveWorkspace(workspaceId);
+      if (!lane.success) return lane;
+      const env = lane.data;
       const changes = await env.git.getChangedFiles(base);
       return ok({ changes });
     } catch (e) {
@@ -104,8 +111,9 @@ const handlers = {
 
   getFileAtHead: async (projectId: string, workspaceId: string, filePath: string) => {
     try {
-      const env = resolveWorkspace(projectId, workspaceId);
-      if (!env) return err({ type: 'not_found' as const });
+      const lane = await resolveWorkspace(workspaceId);
+      if (!lane.success) return lane;
+      const env = lane.data;
       const content = await env.git.getFileAtHead(filePath);
       return ok({ content });
     } catch (e) {
@@ -116,8 +124,9 @@ const handlers = {
 
   getFileAtRef: async (projectId: string, workspaceId: string, filePath: string, ref: string) => {
     try {
-      const env = resolveWorkspace(projectId, workspaceId);
-      if (!env) return err({ type: 'not_found' as const });
+      const lane = await resolveWorkspace(workspaceId);
+      if (!lane.success) return lane;
+      const env = lane.data;
       const content = await env.git.getFileAtRef(filePath, ref);
       return ok({ content });
     } catch (e) {
@@ -128,8 +137,9 @@ const handlers = {
 
   getFileAtIndex: async (projectId: string, workspaceId: string, filePath: string) => {
     try {
-      const env = resolveWorkspace(projectId, workspaceId);
-      if (!env) return err({ type: 'not_found' as const });
+      const lane = await resolveWorkspace(workspaceId);
+      if (!lane.success) return lane;
+      const env = lane.data;
       const content = await env.git.getFileAtIndex(filePath);
       return ok({ content });
     } catch (e) {
@@ -140,8 +150,9 @@ const handlers = {
 
   getFileDiff: async (projectId: string, workspaceId: string, filePath: string, base?: GitRef) => {
     try {
-      const env = resolveWorkspace(projectId, workspaceId);
-      if (!env) return err({ type: 'not_found' as const });
+      const lane = await resolveWorkspace(workspaceId);
+      if (!lane.success) return lane;
+      const env = lane.data;
       const diff = await env.git.getFileDiff(filePath, base);
       return ok({ diff });
     } catch (e) {
@@ -153,16 +164,18 @@ const handlers = {
   ...workingTreeProcedures,
 
   commit: async (projectId: string, workspaceId: string, message: string) => {
-    const env = resolveWorkspace(projectId, workspaceId);
-    if (!env) return err({ type: 'not_found' as const });
+    const lane = await resolveWorkspace(workspaceId);
+    if (!lane.success) return lane;
+    const env = lane.data;
     const result = await env.git.commit(message);
     if (!result.success) return err(result.error);
     return ok({ hash: result.data.hash });
   },
 
   push: async (projectId: string, workspaceId: string, remote: string) => {
-    const env = resolveWorkspace(projectId, workspaceId);
-    if (!env) return err({ type: 'not_found' as const });
+    const lane = await resolveWorkspace(workspaceId);
+    if (!lane.success) return lane;
+    const env = lane.data;
     const result = await env.git.push(remote);
     capture('vcs_push', {
       success: result.success,
@@ -180,8 +193,9 @@ const handlers = {
     branchName: string,
     remote: string
   ) => {
-    const env = resolveWorkspace(projectId, workspaceId);
-    if (!env) return err({ type: 'not_found' as const });
+    const lane = await resolveWorkspace(workspaceId);
+    if (!lane.success) return lane;
+    const env = lane.data;
     const result = await env.git.publishBranch(branchName, remote);
     capture('vcs_branch_published', {
       success: result.success,
@@ -194,8 +208,9 @@ const handlers = {
   },
 
   pull: async (projectId: string, workspaceId: string) => {
-    const env = resolveWorkspace(projectId, workspaceId);
-    if (!env) return err({ type: 'not_found' as const });
+    const lane = await resolveWorkspace(workspaceId);
+    if (!lane.success) return lane;
+    const env = lane.data;
     const result = await env.git.pull();
     capture('vcs_pull', {
       success: result.success,
@@ -213,8 +228,9 @@ const handlers = {
   },
 
   softReset: async (projectId: string, workspaceId: string) => {
-    const env = resolveWorkspace(projectId, workspaceId);
-    if (!env) return err({ type: 'not_found' as const });
+    const lane = await resolveWorkspace(workspaceId);
+    if (!lane.success) return lane;
+    const env = lane.data;
     const result = await env.git.softReset();
     if (!result.success) return err(result.error);
     return ok({ subject: result.data.subject, body: result.data.body });
@@ -231,8 +247,9 @@ const handlers = {
     head?: GitObjectRef
   ) => {
     try {
-      const env = resolveWorkspace(projectId, workspaceId);
-      if (!env) return err({ type: 'not_found' as const });
+      const lane = await resolveWorkspace(workspaceId);
+      if (!lane.success) return lane;
+      const env = lane.data;
       const result = await env.git.getLog({
         maxCount,
         skip,
@@ -254,8 +271,9 @@ const handlers = {
 
   getLatestCommit: async (projectId: string, workspaceId: string) => {
     try {
-      const env = resolveWorkspace(projectId, workspaceId);
-      if (!env) return err({ type: 'not_found' as const });
+      const lane = await resolveWorkspace(workspaceId);
+      if (!lane.success) return lane;
+      const env = lane.data;
       const commit = await env.git.getLatestCommit();
       return ok({ commit });
     } catch (e) {
@@ -266,8 +284,9 @@ const handlers = {
 
   getCommitFiles: async (projectId: string, workspaceId: string, commitHash: string) => {
     try {
-      const env = resolveWorkspace(projectId, workspaceId);
-      if (!env) return err({ type: 'not_found' as const });
+      const lane = await resolveWorkspace(workspaceId);
+      if (!lane.success) return lane;
+      const env = lane.data;
       const files = await env.git.getCommitFiles(commitHash);
       return ok({ files });
     } catch (e) {
@@ -283,8 +302,9 @@ const handlers = {
     filePath: string
   ) => {
     try {
-      const env = resolveWorkspace(projectId, workspaceId);
-      if (!env) return err({ type: 'not_found' as const });
+      const lane = await resolveWorkspace(workspaceId);
+      if (!lane.success) return lane;
+      const env = lane.data;
       const diff = await env.git.getCommitFileDiff(commitHash, filePath);
       return ok({ diff });
     } catch (e) {

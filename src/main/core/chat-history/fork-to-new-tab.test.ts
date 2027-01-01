@@ -16,7 +16,7 @@ vi.mock('@main/db/client', async () => {
 });
 
 // The SDK reads CLAUDE_CONFIG_DIR once, at first use.
-const claudeConfigDir = realpathSync(mkdtempSync(join(tmpdir(), 'chord-fork-tab-claude-')));
+const claudeConfigDir = realpathSync.native(mkdtempSync(join(tmpdir(), 'chord-fork-tab-claude-')));
 const previousConfigDir = process.env.CLAUDE_CONFIG_DIR;
 process.env.CLAUDE_CONFIG_DIR = claudeConfigDir;
 
@@ -34,6 +34,7 @@ const { CLAUDE_SESSION_ID, seedClaudeTranscript } = await import('./_testing/see
 const { buildResetFixture, clearResetTables, SESSION_ID, WORK_ITEM_ID, WORKTREE_ID } = await import(
   './_testing/reset-fixture'
 );
+const { events } = await import('@main/lib/events');
 const { forkToNewTab } = await import('./fork-to-new-tab');
 
 let repo: string;
@@ -198,7 +199,7 @@ describe('forkToNewTab (real DB, git and Agent SDK fork)', () => {
   // Review round 1 (devstation-4x42.242): a companion lane's chat runs at the companion root;
   // the new tab forks the conversation kept there, and runs there too.
   it("forks a companion lane's conversation at its companion root, and opens the tab there", async () => {
-    const companion = realpathSync(mkdtempSync(join(tmpdir(), 'chord-fork-tab-companion-')));
+    const companion = realpathSync.native(mkdtempSync(join(tmpdir(), 'chord-fork-tab-companion-')));
     try {
       db.update(workItemWorktrees)
         .set({ companionPath: companion, companionRepoPath: companion })
@@ -221,6 +222,35 @@ describe('forkToNewTab (real DB, git and Agent SDK fork)', () => {
       ).not.toBeNull();
     } finally {
       removeDirSync(companion);
+    }
+  });
+
+  it('tells the renderer about the new chat only once its thread is copied, or could not be', async () => {
+    // What the renderer would read at each announcement.
+    const copied = () => ({
+      messages: db.select().from(chatMessages).all().length,
+      checkpoints: db.select().from(checkpoints).all().length,
+    });
+    const before = copied();
+    const announced: ReturnType<typeof copied>[] = [];
+    const emit = vi.spyOn(events, 'emit').mockImplementation((channel) => {
+      if (channel.name === 'agent:sessions-changed') announced.push(copied());
+    });
+    try {
+      await forkTurn1();
+      expect(announced).toEqual([copied()]);
+      expect(announced[0].messages).toBeGreaterThan(before.messages);
+      expect(announced[0].checkpoints).toBeGreaterThan(before.checkpoints);
+
+      // The turn's checkpoint commit is gone from the repository: its copy fails.
+      await db.update(checkpoints).set({ commitSha: '0123456789012345678901234567890123456789' });
+      await expect(forkTurn1()).rejects.toThrow();
+
+      // The chat's row stays, so it has to show.
+      expect(db.select().from(agentSessions).all()).toHaveLength(3);
+      expect(announced).toHaveLength(2);
+    } finally {
+      emit.mockRestore();
     }
   });
 });

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { ServerEvent } from '@chord/protocol';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { WebSocket } from 'ws';
+import { orgTeammateIds } from '../access/org-teammates.js';
 import { db } from '../db/client.js';
 import { presence } from '../db/schema-sharing.js';
 import { workItems } from '../db/schema.js';
@@ -74,13 +75,9 @@ export class ConnectionManager {
   private connections = new Map<string, Set<AuthenticatedWebSocket>>();
   // Device (main-process) sockets, keyed by userId — separate from
   // `connections` so devices never count as user presence (markUserOnline,
-  // isUserOnline, org presence broadcasts all stay renderer-only) while
+  // isUserOnline, teammate presence broadcasts all stay renderer-only) while
   // still getting heartbeats and room cleanup.
   private deviceConnections = new Map<string, Set<AuthenticatedWebSocket>>();
-  // Mirrors `connections`, keyed by orgId instead of userId, so an org-scoped
-  // broadcast (presence connect/disconnect) doesn't have to scan every
-  // connected socket across every org to find the ones that match.
-  private orgConnections = new Map<string | null, Set<AuthenticatedWebSocket>>();
   private rooms = new Map<string, Set<AuthenticatedWebSocket>>();
   // Monotonic per-room broadcast counter, stamped onto every broadcastToRoom
   // frame as room_seq (see @chord/protocol's RoomEventEnvelopeSchema). Keyed
@@ -114,7 +111,7 @@ export class ConnectionManager {
   }
 
   addConnection(ws: AuthenticatedWebSocket): void {
-    const { userId, orgId } = ws.user;
+    const { userId } = ws.user;
     ws.isAlive = true;
     ws.rooms = new Set();
     ws.lastSeen = new Date();
@@ -131,13 +128,6 @@ export class ConnectionManager {
     }
     userSockets.add(ws);
 
-    let orgSockets = this.orgConnections.get(orgId);
-    if (!orgSockets) {
-      orgSockets = new Set();
-      this.orgConnections.set(orgId, orgSockets);
-    }
-    orgSockets.add(ws);
-
     ws.on('pong', () => {
       ws.isAlive = true;
       ws.lastSeen = new Date();
@@ -147,8 +137,8 @@ export class ConnectionManager {
       console.error('[ws] presence update failed:', err.message);
     });
     // Org teammates share no room until they open the same work item, so the
-    // live online-users feed needs an org-scoped signal for connects.
-    this.broadcastPresenceToOrg(ws, 'online');
+    // live online-users feed needs its own signal for connects.
+    this.announceUserPresence(userId);
 
     console.log(`[ws] connections: ${this.totalConnections()} (${userId} +1)`);
   }
@@ -361,31 +351,36 @@ export class ConnectionManager {
     }
   }
 
-  /**
-   * Tells every other connected socket in the user's org that they came
-   * online / went offline (work_item_id null = not scoped to a work item).
-   * Sourced from orgConnections (not a scan of every connection across every
-   * org) so this stays O(the source's own org) regardless of total traffic.
-   */
-  private broadcastPresenceToOrg(source: AuthenticatedWebSocket, status: 'online' | 'offline') {
-    const orgSockets = this.orgConnections.get(source.user.orgId);
-    if (!orgSockets) return;
+  private announceUserPresence(userId: string): void {
+    this.broadcastPresenceToTeammates(userId).catch((err) => {
+      console.error('[ws] teammate presence broadcast failed:', err.message);
+    });
+  }
 
-    const message = JSON.stringify({
+  /**
+   * Tells the connected sockets of everyone who shares an org with the user
+   * whether the user is online (work_item_id null = not scoped to a work item).
+   * Teammates are read on every change rather than kept per socket, so joining
+   * or leaving an org takes effect without a reconnect. The status is read
+   * after that query: a window that closed meanwhile must not be announced as
+   * online after its own offline.
+   */
+  private async broadcastPresenceToTeammates(userId: string): Promise<void> {
+    const teammates = await orgTeammateIds(userId);
+
+    const event: ServerEvent = {
       type: 'presence_changed',
       payload: {
-        user_id: source.user.userId,
+        user_id: userId,
         work_item_id: null,
-        status,
+        status: this.isUserOnline(userId) ? 'online' : 'offline',
         cursor_position: null,
         active_view: null,
         last_seen: new Date().toISOString(),
       },
-    });
-
-    for (const ws of orgSockets) {
-      if (ws.user.userId === source.user.userId) continue;
-      this.sendFrame(ws, 'presence_changed', message);
+    };
+    for (const teammate of teammates) {
+      if (teammate.user_id !== userId) this.broadcastToUser(teammate.user_id, event);
     }
   }
 
@@ -428,14 +423,6 @@ export class ConnectionManager {
 
     this.saturatedSince.delete(ws);
 
-    const orgSockets = this.orgConnections.get(ws.user.orgId);
-    if (orgSockets) {
-      orgSockets.delete(ws);
-      if (orgSockets.size === 0) {
-        this.orgConnections.delete(ws.user.orgId);
-      }
-    }
-
     const userSockets = this.connections.get(userId);
     if (userSockets) {
       userSockets.delete(ws);
@@ -444,7 +431,7 @@ export class ConnectionManager {
         this.markUserOffline(userId).catch((err) => {
           console.error('[ws] presence update failed:', err.message);
         });
-        this.broadcastPresenceToOrg(ws, 'offline');
+        this.announceUserPresence(userId);
       }
     }
 

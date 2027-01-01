@@ -1,7 +1,7 @@
 import { Send } from 'lucide-react';
 import { useCallback, useEffect } from 'react';
 import type { PullRequestReview } from '@shared/pull-requests';
-import type { WorkItemRow } from '@main/db/schema-work-items';
+import type { WorkItemRow } from '@shared/work-item-rows';
 import { useLanePrActions } from '@renderer/features/work-list/use-pr-actions';
 import { rpc } from '@renderer/lib/ipc';
 import { useAgentHandoff } from '../handoff';

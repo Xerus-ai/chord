@@ -1,6 +1,6 @@
 import { useHotkey } from '@tanstack/react-hotkeys';
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
-import type { WorkItemRow } from '@main/db/schema-work-items';
+import type { WorkItemRow } from '@shared/work-item-rows';
 import { useWorkItemArtifacts } from '@renderer/features/artifacts/use-work-item-artifacts';
 import { LocalWorkItemRail } from '@renderer/features/right-rail/local-rail';
 import { useAppSettingsKey } from '@renderer/features/settings/use-app-settings-key';
@@ -58,7 +58,7 @@ export function LocalWorkItemView({
 }) {
   const tabs = useCenterTabs(item.id);
   const openTabs = useOpenCenterTabs(item.id);
-  const { sessions, loadSessions, closeSession } = useWorkItemSessions(item.id);
+  const { sessions, unread, closeSession } = useWorkItemSessions(item.id);
   const [fileFinderOpen, setFileFinderOpen] = useState(false);
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const { files: repoFiles, fileSet: repoFileSet } = useRepoFiles(item.id);
@@ -102,7 +102,6 @@ export function LocalWorkItemView({
   useOwnerPaletteListeners({
     item,
     sessions,
-    loadSessions,
     enabled: OWNER_CAPABILITIES.paletteActions,
   });
 
@@ -147,7 +146,7 @@ export function LocalWorkItemView({
             focusedWorktreeId={focusedWorktreeId}
             endedChats={endedChats}
             // Same path as every other "show this session" request: the owner view
-            // opens the tab in the focused pane and reloads its session rows.
+            // opens the tab in the focused pane.
             onOpenSession={(sessionId) =>
               window.dispatchEvent(
                 new CustomEvent('chord:switch-tab', { detail: { kind: 'session', sessionId } })
@@ -157,13 +156,14 @@ export function LocalWorkItemView({
           />
         ),
         emptyLabel: 'No conversations. Start one from +',
+        unread,
       },
       renderDocument: (tab, context) => (
         <OwnerDocumentBody workItemId={item.id} tab={tab} context={context} />
       ),
       missingArtifactIds,
     }),
-    [item.id, sessionsById, endedChats, closeSession, missingArtifactIds]
+    [item.id, sessionsById, unread, endedChats, closeSession, missingArtifactIds]
   );
 
   const sessionBodies = useMemo(

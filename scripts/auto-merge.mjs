@@ -10,6 +10,10 @@
 //   disable  auto-merge is on and something blocks: a failed check, a failed verdict, a critical
 //            tier
 //   none     nothing to do now, with why (a check still runs, a status is missing, already on)
+// GitHub lists a job that needs others only once they ended, so the listed checks can all be green
+// before ci.yml's mutation score exists: a listed plan without a score waits (devstation-zb8y.1).
+// The workflow gives one page of 100 checks, each mutation shard being one: a list shorter than its
+// total_count waits too, so a head past 100 is merged by hand.
 // Three tiers (devstation-2dgv.114, the user's decision 2026-12-26): only a critical PR waits for
 // the user, who merges it; low and high merge themselves. The tier is the strictest of two: every
 // `risk-tier` status the harness posts (`low`, `high: <why>` or `critical: <why>`), and the one
@@ -31,11 +35,17 @@
 // failure or error of that context counts from any creator and stays on the head, as a posted
 // critical does: a later success does not undo a REQUEST_CHANGES. The harness's token is held by
 // the harness's sessions, so this guards against a PR and a missed review, not a session that
-// forges its own verdict; that is the App's review's job.
+// forges its own verdict; that is the App's review's job. A pull request from a cloud session, which
+// cannot post it, is reviewed against its ticket on GitHub: `ticket_review_creator` is the App that
+// posts that review's verdict under the same context (devstation-2dgv.236).
 import { existsSync, readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
 const PASSED = new Set(['success', 'neutral', 'skipped']);
+// ci.yml's job names: the plan is listed from the start of a PR's run, the score after the shards.
+const MUTATION_PLAN = 'mutation plan (Linux)';
+const MUTATION_SCORE = 'mutation (Linux)';
 
 function fail(message) {
   process.stderr.write(`auto-merge: ${message}\n`);
@@ -76,7 +86,7 @@ export function latestStatuses(list, trusted, guarded) {
 }
 
 /** The PR's files, or null when the workflow could not list them (no file, or a line not JSON). */
-function readFiles(file) {
+export function readFiles(file) {
   if (!existsSync(file)) return null;
   try {
     const lines = readFileSync(file, 'utf8').split('\n');
@@ -128,10 +138,30 @@ export function computedTier(tiers, files, changedFiles) {
   return { critical, high };
 }
 
+/** The runs without the cancelled ones a later run of their workflow replaced: a newer check suite
+ *  of the head with a check of the same name as one in theirs. A run cancelled before its matrix was
+ *  expanded leaves a check named `... ${{ matrix.shard }} ...`, which no later run has, so the
+ *  newest of each name alone would keep it for ever (devstation-2dgv.179). */
+function withoutReplaced(runs) {
+  const suites = new Map();
+  for (const { check_suite: suite, name } of runs) {
+    if (!suite) continue;
+    if (!suites.has(suite.id)) suites.set(suite.id, new Set());
+    suites.get(suite.id).add(name);
+  }
+  const replaced = (id) =>
+    [...suites].some(
+      ([newer, names]) => newer > id && [...suites.get(id)].some((name) => names.has(name))
+    );
+  return runs.filter(
+    (r) => !(r.conclusion === 'cancelled' && r.check_suite && replaced(r.check_suite.id))
+  );
+}
+
 /** The latest run of each check name, without the workflow's own jobs. */
 function latestRuns(runs, ignored) {
   const byName = new Map();
-  for (const run of runs) {
+  for (const run of withoutReplaced(runs)) {
     if (ignored.includes(run.name)) continue;
     const seen = byName.get(run.name);
     if (!seen || (run.id ?? 0) > (seen.id ?? 0)) byName.set(run.name, run);
@@ -139,15 +169,19 @@ function latestRuns(runs, ignored) {
   return [...byName.values()];
 }
 
+const trustedCreators = (harness) => [harness.creator, harness.ticket_review_creator];
+
 /** The harness's verdict on the head: a block (any failure or error, from anyone), an APPROVE
- *  (a success from the trusted creator), or null (none yet, or only pending). */
+ *  (a success from a trusted creator), or null (none yet, or only pending). */
 function harnessVerdict(statusList, harness) {
   const posts = statusList.filter((s) => s.context === harness.context);
   const failed = posts
     .filter((s) => s.state !== 'success' && s.state !== 'pending')
     .sort((a, b) => b.id - a.id)[0];
   if (failed) return { block: `${harness.context} is ${failed.state}: ${failed.description}` };
-  const trusted = posts.some((s) => s.state === 'success' && s.creator?.login === harness.creator);
+  const trusted = posts.some(
+    (s) => s.state === 'success' && trustedCreators(harness).includes(s.creator?.login)
+  );
   return trusted ? { approve: true } : null;
 }
 
@@ -174,11 +208,15 @@ function judge(pr, statuses, tierPosts, runs, computed, opts) {
     return { wait: `no ${opts.verifier} status on the head yet` };
   if (!harness)
     return {
-      wait: `no ${opts.harness.context} APPROVE from ${opts.harness.creator} on the head yet`,
+      wait: `no ${opts.harness.context} APPROVE from ${trustedCreators(opts.harness).join(' or ')} on the head yet`,
     };
   if (latest.length === 0) return { wait: 'no check run on the head yet' };
+  if (runs.length < opts.total) return { wait: `${runs.length} of ${opts.total} checks read` };
   const running = latest.find((r) => r.status !== 'completed');
   if (running) return { wait: `check ${running.name} is ${running.status}` };
+  const listed = (name) => latest.some((r) => r.name === name);
+  if (listed(MUTATION_PLAN) && !listed(MUTATION_SCORE))
+    return { wait: `no check ${MUTATION_SCORE} on the head yet` };
   const posted = { critical: new Set(), high: new Set() };
   for (const post of tierPosts) {
     const text = String(post.description);
@@ -204,6 +242,7 @@ export function decide(pr, statusList, checks, computed, opts) {
   const verdict = judge(pr, statuses, tierPosts, checks.check_runs ?? [], computed, {
     ...opts,
     statusList,
+    total: checks.total_count,
   });
   const on = pr.autoMergeRequest != null;
   if (verdict.ok)
@@ -214,13 +253,13 @@ export function decide(pr, statusList, checks, computed, opts) {
   return { action: 'none', reason: verdict.wait };
 }
 
-function readTiers(file) {
+export function readTiers(file) {
   const tiers = readJson(file);
   const listed = (k) => Array.isArray(tiers[k]) && tiers[k].every((g) => typeof g === 'string');
-  const lists = ['critical_paths', 'high_paths', 'uncounted'];
+  const lists = ['critical_paths', 'critical_labels', 'high_paths', 'uncounted'];
   if (!lists.every(listed) || !Number.isInteger(tiers.max_changed_lines))
     fail(
-      `${file} needs critical_paths, high_paths and uncounted (lists of globs) and max_changed_lines (a number)`
+      `${file} needs critical_paths, high_paths and uncounted (lists of globs), critical_labels (a list) and max_changed_lines (a number)`
     );
   const hv = tiers.harness_verdict;
   if (
@@ -228,9 +267,13 @@ function readTiers(file) {
     typeof hv.context !== 'string' ||
     !hv.context ||
     typeof hv.creator !== 'string' ||
-    !hv.creator
+    !hv.creator ||
+    typeof hv.ticket_review_creator !== 'string' ||
+    !hv.ticket_review_creator
   )
-    fail(`${file} needs harness_verdict {context, creator}: the harness verdict a merge waits for`);
+    fail(
+      `${file} needs harness_verdict {context, creator, ticket_review_creator}: the harness verdict a merge waits for`
+    );
   return tiers;
 }
 
@@ -277,4 +320,4 @@ function main() {
   process.stdout.write(`${JSON.stringify(result)}\n`);
 }
 
-main();
+if (import.meta.url === pathToFileURL(process.argv[1]).href) main();

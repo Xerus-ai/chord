@@ -7,8 +7,10 @@ interface PickedElementCardProps {
   element: PickedElement;
   /** Absent when the viewer cannot have the agent edit this page. */
   onAsk?: (instruction: string) => void;
-  onComment: (body: string) => void;
-  onCancel: () => void;
+  /** Answers whether the comment was stored. */
+  onComment: (body: string) => Promise<boolean>;
+  /** Cancelled, or the comment was stored. */
+  onClose: () => void;
 }
 
 /** The card's footprint (`w-80`, and the height of its reference + textarea + buttons). */
@@ -32,14 +34,14 @@ function placeCard(element: PickedElement): CSSProperties {
   };
 }
 
-export function PickedElementCard({ element, onAsk, onComment, onCancel }: PickedElementCardProps) {
+export function PickedElementCard({ element, onAsk, onComment, onClose }: PickedElementCardProps) {
   return (
     <AskAgentCard
       reference={referenceForPickedElement(element)}
       style={placeCard(element)}
       onAsk={onAsk}
       onComment={onComment}
-      onCancel={onCancel}
+      onClose={onClose}
     />
   );
 }

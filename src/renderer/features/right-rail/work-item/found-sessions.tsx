@@ -8,6 +8,7 @@ import {
 } from '@shared/session-import';
 import { useInstalledAgents } from '@renderer/features/composer-controls/use-installed-agents';
 import { ProviderTile } from '@renderer/lib/components/provider-tile';
+import { agentSessionsQueryKey } from '@renderer/lib/hooks/use-agent-sessions';
 import { rpc } from '@renderer/lib/ipc';
 import { RelativeTime } from '@renderer/lib/ui/relative-time';
 import { RailError } from '../rail-primitives';
@@ -15,7 +16,7 @@ import { selectFoundSessionsNotes } from './found-sessions-notes-model';
 
 /**
  * Listing starts Codex's app-server and every installed ACP agent, so it is
- * not on the five-second session poll; a session started outside Chord shows
+ * polled slowly; a session started outside Chord shows
  * within this long while the rail is open.
  */
 const FOUND_SESSIONS_REFRESH_MS = 30_000;
@@ -102,7 +103,7 @@ function FoundSessionRow({
             })),
           }
       );
-      await queryClient.invalidateQueries({ queryKey: ['agentSessions', workItemId] });
+      await queryClient.invalidateQueries({ queryKey: agentSessionsQueryKey(workItemId) });
       onImported(result.data.sessionId);
     },
   });

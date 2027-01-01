@@ -15,7 +15,7 @@ import { McpService } from './services/McpService';
  */
 let home: string;
 let service: McpService;
-let save: (server: unknown) => Promise<unknown>;
+let save: (server: unknown, ...rest: unknown[]) => Promise<unknown>;
 
 const claudeJson = () => path.join(home, '.claude.json');
 
@@ -27,15 +27,18 @@ beforeEach(async () => {
   registerRPCRouter(
     {
       mcp: createRPCController(
-        { saveServer: (server: McpServer) => service.saveServer(server) },
+        {
+          saveServer: (server: McpServer, deselected?: string[]) =>
+            service.saveServer(server, deselected),
+        },
         { saveServer: mcpArgSchemas.saveServer }
       ),
     },
     { handle: (channel, listener) => void listeners.set(channel, listener) },
     () => {}
   );
-  save = async (server) =>
-    listeners.get('mcp.saveServer')!({} as IpcMainInvokeEvent, structuredClone(server));
+  save = async (...args) =>
+    listeners.get('mcp.saveServer')!({} as IpcMainInvokeEvent, ...structuredClone(args));
 });
 
 afterEach(() => fs.rm(home, { recursive: true, force: true }));
@@ -50,6 +53,24 @@ describe('mcp.saveServer', () => {
     const server = { name: 'docs', transport: 'stdio', command: 'npx', providers: ['claude'] };
     await expect(save({ ...server, ...wrong })).rejects.toThrow(named);
     expect(await fs.readdir(home)).toEqual([]);
+  });
+
+  it.each([
+    ['a name alone', 'claude', 'argument 1'],
+    ['a list of something else', [{ id: 'claude' }], 'argument 1.0'],
+  ])('refuses %s as the deselected agents and writes no config', async (_what, wrong, named) => {
+    const server = { name: 'docs', transport: 'stdio', command: 'npx', providers: ['cursor'] };
+    await expect(save(server, wrong)).rejects.toThrow(named);
+    expect(await fs.readdir(home)).toEqual([]);
+  });
+
+  it('removes the server from an agent named as deselected', async () => {
+    await fs.writeFile(claudeJson(), JSON.stringify({ mcpServers: { docs: { command: 'npx' } } }));
+
+    const server = { name: 'docs', transport: 'stdio', command: 'npx', providers: ['cursor'] };
+    await save(server, ['claude']);
+
+    expect(JSON.parse(await fs.readFile(claudeJson(), 'utf-8'))).toEqual({ mcpServers: {} });
   });
 
   it('saves again every server it loaded, hand-written numbers included', async () => {

@@ -1,10 +1,29 @@
-import type { CloudChatMessage } from '@chord/protocol';
+import type { CloudChatMessage, CloudSession } from '@chord/protocol';
+import { resolveTurnAgentName } from '@shared/agent-display-name';
 import type { AgentTurn } from '@shared/stream-items';
 import { dbRowToChatEntry } from '@renderer/features/work-list/chat-message-transform';
 import type { ThreadRow, TranscriptItem } from '@renderer/features/work-list/transcript-rows';
 
 export function epochSecondsOf(message: CloudChatMessage): number {
   return Math.floor(Date.parse(message.created_at) / 1000);
+}
+
+/** What a row's agent is named after: the item's published chats. */
+type AgentSession = Pick<CloudSession, 'id' | 'agent_provider_id'>;
+
+/**
+ * The name a row is attributed to. An agent's row takes its session's agent,
+ * as on the owner's side (chat-messages/controller.ts): turns written before
+ * apps stored the agent's name say "Chord Agent", and would read as a second
+ * agent in a chat that has one.
+ */
+function senderNameOf(message: CloudChatMessage, sessions: readonly AgentSession[]): string | null {
+  if (message.sender_type !== 'agent') return message.sender_name;
+  const session = sessions.find((s) => s.id === message.session_id);
+  return resolveTurnAgentName({
+    sessionProviderId: session?.agent_provider_id,
+    senderName: message.sender_name,
+  });
 }
 
 // Cloud rows are snake_case with ISO timestamps and object metadata; the
@@ -96,12 +115,19 @@ function resolveSessions(items: SessionedItem[]): (string | null)[] {
  * gets a divider and reads exactly like the owner's. Only the item chat (no
  * chats published yet, every row shown) can mix sessions; without dividers,
  * two unrelated agent runs would read as one confusing conversation.
+ *
+ * `sessions` are the item's published chats, which say what agent each runs;
+ * a row of none of them keeps the name it was stored with.
  */
-export function buildCloudTranscript(messages: CloudChatMessage[]): TranscriptItem[] {
+export function buildCloudTranscript(
+  messages: CloudChatMessage[],
+  sessions: readonly AgentSession[]
+): TranscriptItem[] {
   const turns: SessionedItem[] = [];
   const entries: SessionedItem[] = [];
 
-  for (const message of messages) {
+  for (const stored of messages) {
+    const message = { ...stored, sender_name: senderNameOf(stored, sessions) };
     if (message.message_type === 'agent_turn') {
       const turn = toAgentTurn(message);
       if (turn && turn.items.length > 0) {
@@ -129,7 +155,7 @@ export function buildCloudTranscript(messages: CloudChatMessage[]): TranscriptIt
   // turns at all; only then are those rows rendered, or every modern feed
   // would show each agent reply twice.
   const isAgentRow = ({ item }: SessionedItem) =>
-    item.type === 'message' && item.entry.kind === 'message' && item.entry.sender === 'agent';
+    item.type === 'message' && item.entry.sender === 'agent';
   const showLegacy = turns.length === 0 && entries.some(isAgentRow);
 
   const items: SessionedItem[] = entries.filter(({ item }) => {

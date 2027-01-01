@@ -2,9 +2,9 @@ import { ServerTrafficPausedError } from '@main/core/app/server-traffic';
 
 /**
  * What a throw out of a sync-queue send means for its row. A thrown error is
- * this row's fault unless its type says otherwise: a row put back unattempted
- * for a fault of its own is the oldest eligible one again next cycle, and
- * blocks every row behind it forever (devstation-tv8n.34).
+ * this row's fault unless its type says otherwise: a row put back with no
+ * backoff for a fault of its own is the oldest eligible one again next cycle,
+ * and blocks every row behind it forever (devstation-tv8n.34).
  */
 
 /**

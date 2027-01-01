@@ -47,6 +47,10 @@ const NO_REPOS: RepoRecord[] = [];
 export function useRepos(options?: { includeArchived?: boolean }): {
   repos: RepoRecord[];
   isLoading: boolean;
+  /** The list has been read at least once, so an empty one means no repository. */
+  isRead: boolean;
+  /** A read has failed, and stays true while it is tried again. */
+  hasFailed: boolean;
   error: Error | null;
   refetchRepos: () => Promise<unknown>;
 } {
@@ -59,12 +63,16 @@ export function useRepos(options?: { includeArchived?: boolean }): {
       if (!result.success) throw new Error('repos.getAll failed');
       return result.data.repos as RepoRecord[];
     },
+    // Read from this machine: it does not wait for a network.
+    networkMode: 'always',
   });
 
   return {
     // A stable empty array: this feeds memo deps in every consumer.
     repos: query.data ?? NO_REPOS,
     isLoading: query.isLoading,
+    isRead: query.data !== undefined,
+    hasFailed: query.errorUpdateCount > 0,
     error: query.error,
     refetchRepos: query.refetch,
   };

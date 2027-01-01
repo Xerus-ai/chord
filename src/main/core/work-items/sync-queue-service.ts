@@ -24,8 +24,11 @@ import {
   type CloudWorkItemPatchBody,
 } from './cloud-work-items-client';
 import { drainEligibleRows } from './sync-queue-drain';
+import { ATTEMPTED_NO_BACKOFF, REVIVED } from './sync-queue-entities';
 import {
+  assertNoFailedWritesOfDeletedWorkItems,
   collapseDuplicateFailedCreates,
+  replaceWritesOfDeletedWorkItems,
   reviveCreatesFailedOnConflict,
 } from './sync-queue-failed-rows';
 import { syncQueueHealth } from './sync-queue-health';
@@ -41,8 +44,9 @@ import {
   queueArtifactCommentImport,
 } from './sync-queue-writes';
 import {
+  dropWorkItemOperations,
   purgeOperationsOwnedByAnotherAccount,
-  workItemBelongsToAnotherAccount,
+  readWorkItemCloudIdentity,
 } from './work-item-account-ownership';
 
 const PROCESS_INTERVAL_MS = 30_000;
@@ -86,6 +90,10 @@ export class SyncQueueService implements IInitializable, IDisposable {
       void this.owed.runOwed();
     });
     this.resetInterruptedOperations();
+    const replaced = replaceWritesOfDeletedWorkItems();
+    if (replaced > 0) {
+      log.info('[sync-queue] replaced queued writes of deleted work items', { items: replaced });
+    }
     const collapsed = collapseDuplicateFailedCreates();
     if (collapsed > 0) {
       log.info('[sync-queue] collapsed duplicate failed create rows', { removed: collapsed });
@@ -230,20 +238,21 @@ export class SyncQueueService implements IInitializable, IDisposable {
   }
 
   /**
-   * `ownerAccountId` is the deleted row's owner_account_id, read by the caller
-   * before the local row went away; omitted when the row still exists.
-   * Another account's item is never deleted in the cloud from here.
+   * `item` is the local row as it was removed; by default it is read, for a
+   * row that still exists. Another account's item is never deleted in the
+   * cloud from here; what was queued for it goes, since the purge finds a
+   * row's owner through the work item that is now gone.
    */
-  enqueueDelete(id: string, ownerAccountId?: string | null): void {
-    const foreign =
-      ownerAccountId === undefined
-        ? workItemBelongsToAnotherAccount(id, chordAccountService.getCachedUserId())
-        : isOwnedByAnotherAccount(ownerAccountId, chordAccountService.getCachedUserId());
-    if (foreign) {
+  enqueueDelete(id: string, item = readWorkItemCloudIdentity(id)): void {
+    if (
+      item &&
+      isOwnedByAnotherAccount(item.ownerAccountId, chordAccountService.getCachedUserId())
+    ) {
+      dropWorkItemOperations(db, id);
       log.info('[sync-queue] delete not queued: work item belongs to another account', { id });
       return;
     }
-    insertWorkItemDeleteRow(id);
+    insertWorkItemDeleteRow(id, item?.cloudId);
     this.scheduleProcessing();
   }
 
@@ -280,26 +289,26 @@ export class SyncQueueService implements IInitializable, IDisposable {
    * reset firstOrphanedAt: an orphaned child that failed out after the grace
    * period gets a fresh orphan clock alongside its parent's fresh retry
    * budget, instead of immediately re-failing on its next 404.
+   * Throws, reviving nothing, on a write of a deleted work item.
    */
   retryAllFailed(): number {
     const failed = this.getFailedOperations();
     if (failed.length === 0) return 0;
-    db.update(syncQueue)
-      .set({
-        status: 'pending',
-        retryCount: 0,
-        errorMessage: null,
-        lastAttemptedAt: null,
-        firstOrphanedAt: null,
-      })
-      .where(eq(syncQueue.status, 'failed'))
-      .run();
+    assertNoFailedWritesOfDeletedWorkItems();
+    db.update(syncQueue).set(REVIVED).where(eq(syncQueue.status, 'failed')).run();
     this.scheduleProcessing();
     return failed.length;
   }
 
   private resetInterruptedOperations(): void {
-    db.update(syncQueue).set({ status: 'pending' }).where(eq(syncQueue.status, 'processing')).run();
+    // A row an older build claimed carries no record of the attempt.
+    db.update(syncQueue)
+      .set({
+        status: 'pending',
+        lastAttemptedAt: sql`coalesce(${syncQueue.lastAttemptedAt}, ${ATTEMPTED_NO_BACKOFF})`,
+      })
+      .where(eq(syncQueue.status, 'processing'))
+      .run();
   }
 
   private scheduleProcessing(): void {

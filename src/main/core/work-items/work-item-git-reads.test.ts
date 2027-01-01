@@ -115,6 +115,25 @@ describe('readChangedFiles', () => {
     expect(byName.get('image.bin')).toMatchObject({ added: 0, removed: 0 });
   });
 
+  // devstation-tv8n.269: git names a nested repository once, as `vendored/`, and
+  // never its files; reading that folder as a file failed the whole tab (EISDIR).
+  it('lists the other changes when the checkout holds an untracked repository', async () => {
+    write(repo, 'base.txt', 'base\n');
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-m', 'base');
+
+    write(repo, 'base.txt', 'base\nedited\n');
+    write(repo, 'notes.md', 'one\ntwo\n');
+    write(repo, 'vendored/inner.txt', 'theirs\n');
+    initRepo(path.join(repo, 'vendored'));
+
+    const files = await readChangedFiles(repo);
+    expect(files.sort((a, b) => a.name.localeCompare(b.name))).toEqual([
+      { name: 'base.txt', added: 1, removed: 0, staged: false },
+      { name: 'notes.md', added: 2, removed: 0, staged: false },
+    ]);
+  });
+
   it('propagates a git failure instead of reporting an unchanged worktree', async () => {
     const notARepo = fs.mkdtempSync(path.join(os.tmpdir(), 'chord-not-a-repo-'));
     try {
@@ -191,5 +210,133 @@ describe('readFileDiff', () => {
       original: 'original\n',
       modified: 'edited\n',
     });
+  });
+
+  // devstation-tv8n.262: git records a link as its target's path and never looks
+  // past one, so neither may the side read from disk.
+  describe('links', () => {
+    let outside: string;
+
+    beforeEach(() => {
+      outside = fs.mkdtempSync(path.join(os.tmpdir(), 'chord-git-diff-outside-'));
+      write(outside, 'secret.txt', 'secret\n');
+    });
+
+    afterEach(() => {
+      removeDirSync(outside);
+    });
+
+    it.skipIf(process.platform === 'win32')(
+      'shows where a link leads, not the file outside the checkout it leads to',
+      async () => {
+        const secret = path.join(outside, 'secret.txt');
+        fs.symlinkSync(secret, path.join(repo, 'link.txt'));
+
+        expect(await readFileDiff(repo, 'link.txt')).toEqual({ original: '', modified: secret });
+      }
+    );
+
+    it.skipIf(process.platform === 'win32')(
+      'shows both targets of a committed link that was pointed elsewhere',
+      async () => {
+        const link = path.join(repo, 'link.txt');
+        fs.symlinkSync('base.txt', link);
+        git(repo, 'add', '-A');
+        git(repo, 'commit', '-m', 'link');
+        fs.rmSync(link);
+        fs.symlinkSync('missing.txt', link);
+
+        expect(await readFileDiff(repo, 'link.txt')).toEqual({
+          original: 'base.txt',
+          modified: 'missing.txt',
+        });
+      }
+    );
+
+    it('reads the files of a folder replaced by a link as deleted, and the link as its target', async () => {
+      write(repo, 'docs/secret.txt', 'committed\n');
+      git(repo, 'add', '-A');
+      git(repo, 'commit', '-m', 'docs');
+      fs.rmSync(path.join(repo, 'docs'), { recursive: true });
+      // 'junction' needs no privilege on Windows and is a plain symlink elsewhere.
+      fs.symlinkSync(outside, path.join(repo, 'docs'), 'junction');
+
+      expect(await readFileDiff(repo, 'docs/secret.txt')).toEqual({
+        original: 'committed\n',
+        modified: '',
+      });
+      const { modified } = await readFileDiff(repo, 'docs');
+      // Windows gives a junction's target a trailing separator.
+      expect(path.resolve(modified)).toBe(path.resolve(outside));
+    });
+
+    it('has no old text for a link that took the place of a folder', async () => {
+      write(repo, 'docs/guide.md', 'committed\n');
+      git(repo, 'add', '-A');
+      git(repo, 'commit', '-m', 'docs');
+      fs.rmSync(path.join(repo, 'docs'), { recursive: true });
+      fs.symlinkSync(outside, path.join(repo, 'docs'), 'junction');
+
+      expect((await readFileDiff(repo, 'docs')).original).toBe('');
+    });
+  });
+
+  it('reads a file whose folder became a file as deleted', async () => {
+    write(repo, 'docs/guide.md', 'committed\n');
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-m', 'docs');
+    fs.rmSync(path.join(repo, 'docs'), { recursive: true });
+    write(repo, 'docs', 'now a file\n');
+
+    expect(await readFileDiff(repo, 'docs/guide.md')).toEqual({
+      original: 'committed\n',
+      modified: '',
+    });
+  });
+
+  it('reads a file whose place a folder took as deleted', async () => {
+    fs.rmSync(path.join(repo, 'base.txt'));
+    write(repo, 'base.txt/new.md', 'new\n');
+
+    expect(await readFileDiff(repo, 'base.txt')).toEqual({ original: 'base\n', modified: '' });
+  });
+
+  it('fails on a side it cannot read instead of showing the file as deleted', async () => {
+    fs.mkdirSync(path.join(repo, 'folder'));
+
+    await expect(readFileDiff(repo, 'folder')).rejects.toThrow('EISDIR');
+  });
+
+  it('fails on a file a nested repository replaced, which git calls changed, not deleted', async () => {
+    const nested = path.join(repo, 'base.txt');
+    fs.rmSync(nested);
+    fs.mkdirSync(nested);
+    initRepo(nested);
+    git(nested, 'commit', '--allow-empty', '-m', 'nested');
+
+    await expect(readFileDiff(repo, 'base.txt')).rejects.toThrow('EISDIR');
+  });
+
+  it('refuses a path outside the checkout however it is spelled', async () => {
+    const outside = `${repo}-outside.txt`;
+    fs.writeFileSync(outside, 'secret\n');
+    try {
+      for (const spelled of [outside, `sub/../../${path.basename(outside)}`]) {
+        await expect(readFileDiff(repo, spelled)).rejects.toThrow('outside the checkout');
+      }
+    } finally {
+      fs.rmSync(outside);
+    }
+  });
+
+  it('refuses a path that climbs out of the checkout', async () => {
+    const outside = `${repo}-outside.txt`;
+    fs.writeFileSync(outside, 'secret\n');
+    try {
+      const climbing = `../${path.basename(outside)}`;
+      await expect(readFileDiff(repo, climbing)).rejects.toThrow('outside the checkout');
+    } finally {
+      fs.rmSync(outside);
+    }
   });
 });
