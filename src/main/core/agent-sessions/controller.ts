@@ -6,7 +6,7 @@ import { err, ok } from '@shared/result';
 import { describeRetiredAgent, getRetiredAgentName } from '@shared/retired-agents';
 import { makeClaudeResumable } from '@main/core/agent-sessions/claude-conversation-store';
 import { forgetEndedSession } from '@main/core/agent-sessions/forget-ended-session';
-import { collectPendingInputSessions } from '@main/core/agent-sessions/pending-input-sessions';
+import { collectLiveSessionStatus } from '@main/core/agent-sessions/live-session-status';
 import { selectRunningWorkItemIds } from '@main/core/agent-sessions/running-work-items';
 import { readSessionRowSummaries } from '@main/core/agent-sessions/session-row-summaries';
 import { createShellTerminalSession } from '@main/core/agent-sessions/shell-terminal';
@@ -18,7 +18,6 @@ import {
   findWorktreeRow,
   getPrimaryWorktreeRow,
   laneSessionCwd,
-  resolveSessionWorktreeRow,
 } from '@main/core/worktrees/worktree-lookup';
 import { db } from '@main/db/client';
 import { agentSessions, workItems, type WorkItemWorktreeRow } from '@main/db/schema-work-items';
@@ -49,36 +48,16 @@ function resolveCreateWorktree(
 
 export const agentSessionsController = createRPCController(
   {
-    /** Live agent conversations right now. The sidebar seeds its running state
-      from this at mount — agent events alone only reveal work items that
-      happen to emit while it is listening. */
+    /** Work items with a live chat process, in a turn or idle: what the e2e
+      suites check an agent's stop with. */
     listRunningWorkItemIds: async () => {
       return ok({ workItemIds: selectRunningWorkItemIds(listActiveSessions()) });
     },
 
-    /** Per-session seed for the live worktree status store (T0.7): the same
-      live-conversation snapshot as `listRunningWorkItemIds`, but resolved down
-      to the worktree each session runs in so a multi-worktree work item's
-      sidebar/tab state doesn't collapse every session onto one row. Only
-      `chat` sessions count — a terminal is a shell the user drives, not an
-      agent the work item is waiting on (see `selectRunningWorkItemIds`). */
-    listRunningSessions: async () => {
-      const sessions = listActiveSessions()
-        .filter((s) => s.kind === 'chat')
-        .map((s) => {
-          const worktree = resolveSessionWorktreeRow(s.sessionId);
-          return { sessionId: s.sessionId, workItemId: s.workItemId, worktreeId: worktree.id };
-        });
-      return ok({ sessions });
-    },
-
-    /** Mount-time seed for the needs-input dot (workspace-shell Phase 1 §3.3):
-      sessions already blocked on the user — an unanswered permission or plan
-      card in an ACP/SDK live turn, or an unanswered PTY hook prompt (see
-      `collectPendingInputSessions`). */
-    listPendingInputSessions: async () => {
-      return ok({ sessions: collectPendingInputSessions(listActiveSessions()) });
-    },
+    /** What every live session is doing now, for the renderer's live agent
+      status store: its events alone do not tell it what it missed, nor that a
+      process ended. */
+    getLiveStatus: async () => ok(collectLiveSessionStatus(listActiveSessions())),
 
     ...chatControlProcedures,
 
