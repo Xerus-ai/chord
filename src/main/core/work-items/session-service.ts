@@ -291,7 +291,11 @@ export function sendInput(sessionId: string, content: string): boolean {
   return true;
 }
 
-/** Resolves once the session is gone and can be started again (`waitForLaunchBeforeStop` bounds it). */
+/**
+ * Resolves once the session is gone and can be started again. A launch that
+ * outlasts the wait for it (`waitForLaunchBeforeStop`) is ended when it comes
+ * up; until then a start is refused.
+ */
 export function stopSession(sessionId: string): Promise<void> {
   return shareSessionStop(sessionId, () => endSession(sessionId));
 }
@@ -305,7 +309,7 @@ async function endSession(sessionId: string): Promise<void> {
   const wasRunning = supervisor.stop(sessionId);
   cancelPendingRespawn(sessionId);
 
-  // Not awaited for nothing: a running session is told to go in this same tick.
+  // No await without a launch: a running session is told to go in this same tick.
   if (getSessionLaunch(sessionId)) await waitForLaunchBeforeStop(sessionId);
   const session = getActiveSession(sessionId);
   if (!session) return;
