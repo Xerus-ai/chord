@@ -1,4 +1,3 @@
-import { useQuery } from '@tanstack/react-query';
 import { CheckCircle2, CircleDashed, GitPullRequest, XCircle } from 'lucide-react';
 import type { ComponentType } from 'react';
 import type { LaneChecksState } from '@shared/lane-pull-requests';
@@ -7,8 +6,8 @@ import {
   useFocusedWorktreeId,
   useLiveWorktrees,
 } from '@renderer/features/right-rail/use-focused-worktree';
+import { useAgentSessions } from '@renderer/lib/hooks/use-agent-sessions';
 import { toast } from '@renderer/lib/hooks/use-toast';
-import { rpc } from '@renderer/lib/ipc';
 import { statusTextClass, type StatusSignal } from '@renderer/lib/status-dot';
 import { cn } from '@renderer/utils/utils';
 import { listLanePrChips, type LanePrChip } from './header-lane-prs';
@@ -41,11 +40,7 @@ export function HeaderLanePrChips({ workItemId }: { workItemId: string }) {
   const lanes = useLanePullRequests(workItemId);
   const focusedWorktreeId = useFocusedWorktreeId(workItemId, workItemId);
   const worktrees = useLiveWorktrees(workItemId);
-  const { data: sessions } = useQuery({
-    queryKey: ['agentSessions', workItemId],
-    queryFn: async () => (await rpc.agentSessions.getAll(workItemId)).data.sessions,
-    refetchInterval: 5000,
-  });
+  const { data: sessions } = useAgentSessions(workItemId);
 
   const chips = listLanePrChips(lanes.data?.lanes ?? [], focusedWorktreeId);
   if (chips.length === 0) return null;

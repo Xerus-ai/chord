@@ -459,11 +459,6 @@
       "count": 1
     }
   },
-  "src/renderer/features/work-list/use-work-item-sessions.ts": {
-    "chord/no-silent-catch": {
-      "count": 1
-    }
-  },
   "src/renderer/lib/cloud-fetch.ts": {
     "chord/no-silent-catch": {
       "count": 3

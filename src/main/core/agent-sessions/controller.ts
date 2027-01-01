@@ -21,7 +21,7 @@ import {
 } from '@main/core/worktrees/worktree-lookup';
 import { db } from '@main/db/client';
 import { agentSessions, workItems, type WorkItemWorktreeRow } from '@main/db/schema-work-items';
-import { announceSessionsChanged } from './announce-sessions-changed';
+import { announceSessionsChanged, startAnnouncedTerminal } from './announce-sessions-changed';
 import { chatControlProcedures } from './chat-control-procedures';
 import { agentSessionsArgSchemas } from './controller-args';
 import { resumeAgentSession } from './resume-agent-session';
@@ -210,14 +210,16 @@ export const agentSessionsController = createRPCController(
         lastActiveAt: now,
       });
 
-      await startSession(id, args.workItemId, {
-        cwd,
-        providerId,
-        kind: 'terminal',
-        isResuming: args.resumeExternalSessionId !== undefined,
-        externalSessionId: args.resumeExternalSessionId,
-        taskEnvVars: await resolveSessionLaneEnv(id),
-      });
+      await startAnnouncedTerminal(args.workItemId, async () =>
+        startSession(id, args.workItemId, {
+          cwd,
+          providerId,
+          kind: 'terminal',
+          isResuming: args.resumeExternalSessionId !== undefined,
+          externalSessionId: args.resumeExternalSessionId,
+          taskEnvVars: await resolveSessionLaneEnv(id),
+        })
+      );
 
       const [row] = await db.select().from(agentSessions).where(eq(agentSessions.id, id)).limit(1);
       return ok({ session: row });

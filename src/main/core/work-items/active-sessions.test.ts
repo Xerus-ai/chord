@@ -3,9 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 /**
  * Every session start and end funnels through the active-session registry
  * (`session-service` is its only writer), so it is where the renderer is told
- * a work item's sessions changed — `agent:sessions-changed`, topic = work
- * item — and the sidebar reads them at once instead of at its next poll
- * (devstation-6jg). Only the window transport is replaced, to see what is
+ * a work item's sessions changed — `agent:sessions-changed`, on no topic, so
+ * one listener hears every work item's — and the lists read them at once
+ * (devstation-6jg, devstation-tv8n.135). Only the window transport is replaced, to see what is
  * sent; the database is the real SQLite built from the shipped migrations.
  */
 const sent: { name: string; data: unknown; topic?: string }[] = [];
@@ -25,7 +25,7 @@ const { registerActiveSession, unregisterActiveSession } = await import('./activ
 const changed = (workItemId: string) => ({
   name: 'agent:sessions-changed',
   data: { workItemId },
-  topic: workItemId,
+  topic: undefined,
 });
 
 describe('active sessions tell the renderer what changed', () => {
