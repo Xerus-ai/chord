@@ -191,8 +191,9 @@ describe('saving an edited MCP server', () => {
 
 describe('adding a custom MCP server', () => {
   // Renamed, the retry would remove another server of the new name from the agents already
-  // written, and leave the first name in them.
-  it('fixes the name once a failed save wrote it to an agent', async () => {
+  // written, and leave the first name in them. The list then holds the new server, and a form that
+  // checked the name against it would refuse the retry.
+  it('fixes the name once a failed save wrote it to an agent, and takes the retry', async () => {
     const field = (placeholder: string) =>
       document.body.querySelector<HTMLInputElement>(
         `[role="dialog"] [placeholder="${placeholder}"]`
@@ -216,8 +217,24 @@ describe('adding a custom MCP server', () => {
     expect(field('my-server')!.disabled).toBe(false);
 
     saveAnswer = { success: false, error: 'codex: broken', updated: ['cursor'] };
+    const notes: McpServer = {
+      name: 'notes',
+      transport: 'stdio',
+      command: 'npx',
+      providers: ['cursor'],
+    };
+    answers['mcp.loadAll'] = () => ({ success: true, data: { installed: [notes], catalog: [] } });
     await click(dialogButton(/^Add/));
     await expect.poll(() => field('my-server')!.disabled).toBe(true);
     expect(field('my-server')!.value).toBe('notes');
+
+    const listed = () =>
+      [...document.body.querySelectorAll('h3')].some((h) => h.textContent === 'notes');
+    await expect.poll(listed).toBe(true);
+    expect(document.body.querySelector('[role="dialog"] [role="alert"]')).toBeNull();
+    saveAnswer = { success: true };
+    await click(dialogButton(/^Add/));
+    await expect.poll(() => saves.length).toBe(3);
+    expect((saves[2][0] as McpServer).name).toBe('notes');
   });
 });
