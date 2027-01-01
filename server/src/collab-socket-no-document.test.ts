@@ -49,6 +49,8 @@ describe('a collab socket whose documents were closed', () => {
     const gone = closed(socket);
     closeDocument('artifact-a');
     vi.advanceTimersByTime(59_000);
+    // A server that closed it early sends no answer.
+    await roundTrip(socket);
     expect(socket.readyState).toBe(WebSocket.OPEN);
     vi.advanceTimersByTime(1_000);
     await gone;

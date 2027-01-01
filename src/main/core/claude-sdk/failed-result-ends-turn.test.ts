@@ -1,7 +1,7 @@
 /**
  * Claude ends every turn with one result, a failed or interrupted turn included. The bug this
  * catches (devstation-tv8n.215): a failed result brought no usage of its own, so the turn was saved
- * with the usage of the turn before it. That it ends the turn is checked along the way.
+ * without it. That it ends the turn is checked along the way.
  */
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { expect, it, vi } from 'vitest';
@@ -54,7 +54,7 @@ it('saves a failed turn with its own usage, and ends it', async () => {
   });
   expect(bridge.hasTurnInFlight()).toBe(false);
 
-  // Its own usage: without it the turn was saved with the previous turn's.
+  // Its own usage, which a failed result used to leave out.
   const [saved] = await db.select().from(chatMessages);
   expect(JSON.parse(saved.metadata!).usage).toEqual({
     inputTokens: 3210,
