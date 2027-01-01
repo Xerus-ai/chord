@@ -28,7 +28,7 @@ vi.mock('@main/db/client', async () => {
 
 const { db } = await import('@main/db/client');
 const { publishedPermissionRequests } = await import('@main/db/schema-sync');
-const { repos, workItems } = await import('@main/db/schema-work-items');
+const { repos, workItems, workItemWorktrees } = await import('@main/db/schema-work-items');
 const { startAcpTestChat, turnOffArtifactTools } = await import(
   '@main/core/acp/_testing/acp-test-chat'
 );
@@ -45,6 +45,9 @@ beforeAll(async () => {
   await db.insert(repos).values({ id: 'r-1', alias: 'repo', path: root });
   for (const id of ['item-a', 'item-b']) {
     await db.insert(workItems).values({ id, repoId: 'r-1', repoPath: root, name: id });
+    await db
+      .insert(workItemWorktrees)
+      .values({ id: `lane-${id}`, workItemId: id, path: root, isPrimary: 1 });
   }
 });
 

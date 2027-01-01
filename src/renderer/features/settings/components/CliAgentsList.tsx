@@ -4,13 +4,12 @@ import React, { useCallback, useMemo } from 'react';
 import { isValidProviderId, resolveInstallCommand } from '@shared/agent-provider-registry';
 import { AGENT_PROVIDERS } from '@shared/agent-providers';
 import type { DependencyState } from '@shared/dependencies';
-import type { DetectedAgent } from '@shared/skills/types';
 import { type CliAgentStatus } from '@renderer/features/settings/components/connections';
+import { detectedAgentsQuery } from '@renderer/features/setup/use-agent-detection';
 import { getAgentInstallErrorMessage } from '@renderer/lib/components/agent-selector/agent-install';
 import { describeLoadError, LoadErrorNotice } from '@renderer/lib/components/load-error-notice';
 import { useAppPlatform } from '@renderer/lib/hooks/use-app-platform';
 import { useToast } from '@renderer/lib/hooks/use-toast';
-import { rpc } from '@renderer/lib/ipc';
 import { useShowModal } from '@renderer/lib/modal/modal-provider';
 import { dependenciesStore } from '@renderer/lib/stores/app-state';
 import { useResourceData } from '@renderer/lib/stores/use-resource';
@@ -69,14 +68,7 @@ export const CliAgentsList: React.FC = () => {
     data: harnessAgents = [],
     error: harnessError,
     refetch: reloadHarness,
-  } = useQuery<DetectedAgent[]>({
-    queryKey: ['skills', 'detectedAgents'],
-    queryFn: async () => {
-      const result = await rpc.skills.getDetectedAgents();
-      if (result.success && result.data) return result.data;
-      throw new Error(result.error ?? 'Failed to detect installed agent harnesses');
-    },
-  });
+  } = useQuery(detectedAgentsQuery);
 
   const harnessMap = useMemo(() => new Map(harnessAgents.map((a) => [a.id, a])), [harnessAgents]);
 

@@ -8,7 +8,9 @@ import { ArchivedLanesSection } from './archived-lanes-section';
 import { LaneActionsButton, LaneLabel, LaneRowMenu, type LaneRowHandlers } from './lane-row';
 import { labelLaneSessions } from './lane-session-labels';
 import { getSessionRowProviderId } from './row-presentation';
+import { SessionRowTitle } from './session-row-title';
 import type { AgentSessionMode } from './sidebar-options-model';
+import { SESSION_ROW_ATTRIBUTE } from './use-focus-opened-session';
 
 /**
  * The active card's inside: its worktrees and the sessions live in them,
@@ -66,7 +68,7 @@ export function WorkItemCardChildren({
                 session={session}
                 label={label}
                 shownLabel={shownLabel}
-                onFocus={() => onFocusSession(session.sessionId)}
+                onOpen={() => onFocusSession(session.sessionId)}
               />
             ))}
         </div>
@@ -84,25 +86,27 @@ function SessionChildRow({
   session,
   label,
   shownLabel,
-  onFocus,
+  onOpen,
 }: {
   session: SidebarLiveSessionSummary;
-  /** Its full name, the row's tooltip. */
+  /** Its full name: the row's tooltip, and what a screen reader calls it. */
   label: string;
   /** Its name as the row shows it, from `labelLaneSessions`. */
   shownLabel: string;
-  onFocus: () => void;
+  onOpen: () => void;
 }) {
   const providerId = getSessionRowProviderId(session);
   const agent = providerId ? agentConfig[providerId] : null;
 
   return (
-    <div
-      onClick={(event) => {
-        event.stopPropagation();
-        onFocus();
-      }}
-      className="flex h-6 cursor-pointer items-center gap-1.5 rounded-md py-0 pl-5 pr-1.5 text-list-meta text-text-muted transition-colors hover:bg-surface-hover"
+    <button
+      type="button"
+      {...{ [SESSION_ROW_ATTRIBUTE]: session.sessionId }}
+      // The click goes on to the item's preview card, which it closes. Focus does not: the preview
+      // is about the item, and would open over the session just opened.
+      onFocus={(event) => event.stopPropagation()}
+      onClick={onOpen}
+      className="flex h-6 w-full cursor-pointer items-center gap-1.5 rounded-md py-0 pl-5 pr-1.5 text-left text-list-meta text-text-muted outline-none transition-colors hover:bg-surface-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-selected-border"
     >
       <span className="flex size-icon-sm shrink-0 items-center justify-center rounded-xs bg-surface-inset">
         {agent ? (
@@ -117,14 +121,12 @@ function SessionChildRow({
           <Terminal className="size-2.5 text-text-passive" strokeWidth={1.75} />
         )}
       </span>
-      <span className="min-w-0 flex-1 truncate" title={label}>
-        {shownLabel}
-      </span>
+      <SessionRowTitle label={label} shownLabel={shownLabel} />
       <RelativeTime
         value={session.lastActiveAt * 1000}
         compact
         className="shrink-0 text-text-passive"
       />
-    </div>
+    </button>
   );
 }

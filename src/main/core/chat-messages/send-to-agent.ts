@@ -1,9 +1,12 @@
 import { eq } from 'drizzle-orm';
 import type { AgentProviderId } from '@shared/agent-provider-registry';
 import { err, ok, type Result } from '@shared/result';
+import { describeRetiredAgent, getRetiredAgentName } from '@shared/retired-agents';
 import { readJustMeSettings } from '@main/core/repo-config/resolve-repo-config';
 import { LaneWaitCancelledError, waitForLane } from '@main/core/worktrees/lane-readiness';
+import { isLaneClosed, LaneClosedError } from '@main/core/worktrees/lane-removal';
 import {
+  findWorktreeRow,
   getPrimaryWorktreeRow,
   resolveSessionWorktreeRow,
 } from '@main/core/worktrees/worktree-lookup';
@@ -20,7 +23,6 @@ import {
   deliverToDefaultSession,
   deliverToLiveSession,
   deliverToTargetSession,
-  WorktreeArchivedError,
   type ActiveSession,
   type SessionServiceModule,
 } from './deliver-to-session';
@@ -118,7 +120,7 @@ async function deliverMessage(args: {
     }
     return ok();
   } catch (e) {
-    if (e instanceof WorktreeArchivedError) {
+    if (e instanceof LaneClosedError) {
       return err({
         type: 'worktree_archived' as const,
         message: e.message,
@@ -198,6 +200,8 @@ export async function sendMessageToAgent(args: {
     itemProvider: item.agentProvider,
   });
   if (!providerId) {
+    const retiredAgent = getRetiredAgentName(item.agentProvider);
+    if (retiredAgent) return err(describeRetiredAgent(retiredAgent));
     return err({ type: 'no_agent_provider' as const });
   }
 
@@ -251,6 +255,12 @@ export async function sendMessageToAgent(args: {
   };
 
   if (readiness.kind === 'wait') {
+    // Nothing gets a closed lane ready but a Restore, long after this send.
+    const current = findWorktreeRow(lane.id);
+    if (!current || isLaneClosed(current)) {
+      const { message } = new LaneClosedError();
+      return err({ type: 'worktree_archived' as const, message, messageId: id });
+    }
     waitForLane(lane.id, readiness.until)
       .then(async () => {
         // Re-read: the item's path moved to the checkout while we waited.

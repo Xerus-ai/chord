@@ -1,9 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo, useState } from 'react';
+import type { ArtifactRow, ArtifactStatus } from '@shared/artifacts';
 import type { GitAiAgent } from '@shared/git-ai';
-import type { ArtifactStatus } from '@main/core/artifacts/artifact-utils';
-import type { ArtifactRow } from '@main/db/schema-artifacts';
-import type { WorkItemRow } from '@main/db/schema-work-items';
+import type { WorkItemRow } from '@shared/work-item-rows';
 import {
   invalidateWorkItemArtifacts,
   useWorkItemArtifacts,

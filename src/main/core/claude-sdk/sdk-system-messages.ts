@@ -1,5 +1,5 @@
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
-import type { AgentOutputEvent } from '@shared/events/agentOutputEvents';
+import type { AgentOutputEvent, UsageInfo } from '@shared/events/agentOutputEvents';
 
 export function translateSystemMessage(
   msg: Extract<SDKMessage, { type: 'system' }>
@@ -123,8 +123,12 @@ export function translateResultMessage(
   historyRef: string | undefined
 ): AgentOutputEvent[] {
   const events: AgentOutputEvent[] = [];
-  const usage = {
-    inputTokens: msg.usage.input_tokens,
+  const usage: UsageInfo = {
+    // The API counts input a prompt cache wrote or served apart from `input_tokens`.
+    inputTokens:
+      msg.usage.input_tokens +
+      msg.usage.cache_creation_input_tokens +
+      msg.usage.cache_read_input_tokens,
     outputTokens: msg.usage.output_tokens,
     totalCostUsd: msg.total_cost_usd,
   };
@@ -134,7 +138,8 @@ export function translateResultMessage(
     events.push({ type: 'error', message: `Session ended: ${detail}` });
   }
 
-  // One result ends every turn, a failed or interrupted one included.
+  // One result ends every turn, a failed or interrupted one included: what waited inside it can no
+  // longer be answered.
   events.push({ type: 'usage', ...usage });
   events.push({ type: 'turn_completed', usage, ...(historyRef ? { historyRef } : {}) });
 
