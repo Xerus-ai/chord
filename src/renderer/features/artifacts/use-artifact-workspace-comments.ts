@@ -88,15 +88,14 @@ export function useArtifactWorkspaceComments({
     onFilterChange: card.setFilter,
     selected: card.selected,
     onSelect: card.select,
-    loading: comments.loading,
+    loading: comments.loading && !comments.loaded,
     error: comments.loadError,
     emptyHint,
     onClose: closeCard,
-    onReply: (parentId, body, mentionedUserIds) =>
-      void handleReply(parentId, body, mentionedUserIds),
+    onReply: handleReply,
     onResolve: (commentId) => void comments.resolveComment(commentId),
     onUnresolve: (commentId) => void comments.unresolveComment(commentId),
-    onAddComment: (body, mentionedUserIds) => void handleAddComment(body, mentionedUserIds),
+    onAddComment: handleAddComment,
     onAddAllToChat: agentActions ? () => void comments.addAllToChat() : undefined,
     onSendThreadToAgent: agentActions
       ? (thread) => void comments.sendThreadToAgent(thread)
@@ -115,7 +114,7 @@ export function useArtifactWorkspaceComments({
     PreviewBodyProps['document'],
     'onCommentCreate' | 'onAskAgent' | 'commentBadges'
   > = {
-    onCommentCreate: enabled ? (comment) => void handleCommentCreate(comment) : undefined,
+    onCommentCreate: enabled ? handleCommentCreate : undefined,
     onAskAgent: agentActions ? (request) => void sendSelectionToAgent(request) : undefined,
     commentBadges: card.documentBadges,
   };

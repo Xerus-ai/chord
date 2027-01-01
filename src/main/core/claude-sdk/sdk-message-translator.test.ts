@@ -177,14 +177,23 @@ describe('createSDKMessageTranslator', () => {
         type: 'result',
         subtype: 'error_during_execution',
         errors: ['interrupted'],
+        usage: {
+          input_tokens: 10,
+          cache_creation_input_tokens: 0,
+          cache_read_input_tokens: 90,
+          output_tokens: 3,
+        },
+        total_cost_usd: 0.01,
         session_id: 'sess',
         uuid: 'uuid-result',
       })
     );
 
+    const counted = { inputTokens: 100, outputTokens: 3, totalCostUsd: 0.01 };
     expect(events).toEqual([
       { type: 'error', message: 'Session ended: interrupted' },
-      { type: 'turn_completed' },
+      { type: 'usage', ...counted },
+      { type: 'turn_completed', usage: counted },
     ]);
   });
 

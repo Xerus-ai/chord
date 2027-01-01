@@ -120,6 +120,19 @@ describe('readWorktreeDiffStats', () => {
     expect(stats).toEqual({ added: 8, removed: 0 });
   });
 
+  // devstation-tv8n.269: the nested repository's folder read as a file made the
+  // whole lane's count unknown.
+  it('counts the lane when it holds an untracked repository', async () => {
+    fs.writeFileSync(path.join(lane, 'new.txt'), 'a\nb\n');
+    git(lane, 'init', '-q', 'vendored');
+    fs.writeFileSync(path.join(lane, 'vendored', 'inner.txt'), 'theirs\n');
+    const ctx = await readBranchInfo(lane);
+
+    const stats = await readWorktreeDiffStats(lane, 'chord/lane', TARGET, ctx);
+
+    expect(stats).toEqual({ added: 5, removed: 0 });
+  });
+
   it('measures the root checkout of the default branch by its working tree alone', async () => {
     const ctx = await readBranchInfo(clone);
 

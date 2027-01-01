@@ -1,4 +1,5 @@
 import type { Configuration } from 'electron-builder';
+import { requirePatchedNodePty } from './scripts/release/lib/win-native-module';
 import {
   APP_ID,
   ARTIFACT_PREFIX,
@@ -69,6 +70,8 @@ const config: Configuration = {
     ],
   },
   win: {
+    // node-pty would run these unpatched binaries whenever its own build does not load.
+    files: ['!node_modules/node-pty/prebuilds'],
     icon: 'src/assets/images/chord/app-icon.png',
     target: [
       { target: 'nsis', arch: ['x64'] },
@@ -85,6 +88,7 @@ const config: Configuration = {
     allowToChangeInstallationDirectory: true,
     perMachine: false,
   },
+  afterPack: requirePatchedNodePty,
   npmRebuild: false,
 };
 

@@ -50,7 +50,7 @@ teamPulseRouter.get('/:org_id/activity', requireOrgMembership, async (req, res) 
   const { user } = req as unknown as AuthenticatedRequest;
 
   // Presence has no org_id column, so scope it to the requesting org's
-  // membership roster instead — same shape as presence.ts's orgTeammateIds,
+  // membership roster instead — same shape as access/org-teammates.ts's orgTeammateIds,
   // narrowed to the single :org_id already verified by requireOrgMembership
   // rather than every org the caller belongs to.
   const orgMemberIds = db

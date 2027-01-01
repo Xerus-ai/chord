@@ -7,8 +7,7 @@ const sessionArgs = z.tuple([z.strictObject({ sessionId: z.string() })]);
 /** `rpc.agentSessions`, the composer's `chatControlProcedures` included. */
 export const agentSessionsArgSchemas = {
   listRunningWorkItemIds: z.tuple([]),
-  listRunningSessions: z.tuple([]),
-  listPendingInputSessions: z.tuple([]),
+  getLiveStatus: z.tuple([]),
   setChatPermissionMode: z.tuple([
     z.strictObject({
       workItemId: z.string(),

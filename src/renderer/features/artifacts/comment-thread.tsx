@@ -16,7 +16,7 @@ type CommentLike = { author_name: string; body: string; created_at: string };
 interface CommentThreadViewProps {
   workItemId: string;
   thread: CommentThread;
-  onReply: (parentId: string, body: string, mentionedUserIds: string[]) => void;
+  onReply: (parentId: string, body: string, mentionedUserIds: string[]) => Promise<boolean>;
   onResolve: (commentId: string) => void;
   onUnresolve: (commentId: string) => void;
   onSendToAgent?: (thread: CommentThread) => void;
@@ -33,15 +33,10 @@ export function CommentThreadView({
   onSendToAgent,
 }: CommentThreadViewProps) {
   const replyRef = useRef<MentionTextareaHandle>(null);
-  const [replyEmpty, setReplyEmpty] = useState(true);
+  const [canSubmitReply, setCanSubmitReply] = useState(false);
   const [showReply, setShowReply] = useState(false);
   const { root, replies } = thread;
   const resolved = root.resolved;
-
-  const submitReply = (body: string, mentionedUserIds: string[]) => {
-    onReply(root.id, body, mentionedUserIds);
-    setShowReply(false);
-  };
 
   return (
     <div className={resolved ? 'opacity-55' : ''}>
@@ -85,9 +80,10 @@ export function CommentThreadView({
             workItemId={workItemId}
             placeholder="Reply…"
             autoFocus
-            onSubmit={submitReply}
+            onSubmit={(body, mentionedUserIds) => onReply(root.id, body, mentionedUserIds)}
+            onPosted={() => setShowReply(false)}
             onCancel={() => setShowReply(false)}
-            onEmptyChange={setReplyEmpty}
+            onCanSubmitChange={setCanSubmitReply}
             className="w-full resize-none rounded-md border border-border bg-surface-raised px-2 py-2 text-body tracking-body text-text outline-none transition-colors placeholder:text-text-passive focus:border-border-strong"
           />
           <div className="flex items-center justify-end gap-2">
@@ -101,7 +97,7 @@ export function CommentThreadView({
             <button
               type="button"
               onClick={() => replyRef.current?.submit()}
-              disabled={replyEmpty}
+              disabled={!canSubmitReply}
               className="rounded-lg bg-action-bg px-3 py-1 text-tiny tracking-tiny font-semibold text-action-fg transition-colors hover:bg-action-bg-hover disabled:bg-action-bg-disabled disabled:text-action-fg-disabled"
             >
               Reply
