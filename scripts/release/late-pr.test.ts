@@ -122,3 +122,33 @@ describe('a PR merged while the release PR is open', () => {
     });
   });
 });
+
+describe('a commit git revert made', () => {
+  const REVERT = 'Revert "fix(main): undone (t-7)"';
+
+  it('is told beside the commit it undoes, and the release goes out', async () => {
+    const { fix, git, cut, trial, ship } = repoWithReleases();
+    fix('undone');
+    git('revert', '--no-edit', 'HEAD');
+
+    const written = cut('1.1.0-canary.1');
+
+    expect(written).toContain('- **main:** undone (t-7)\n');
+    expect(written).toContain(`- ${REVERT}\n`);
+    expect(trial('1.1.0-canary.1')).toMatchObject({ code: 0 });
+    await ship('1.1.0-canary.1');
+  });
+
+  it('merged after the section was written is named, though the commit it undoes is told', () => {
+    const { fix, git, cut, trial } = repoWithReleases();
+    fix('undone');
+    cut('1.1.0-canary.1');
+    git('revert', '--no-edit', 'HEAD');
+
+    const refused = trial('1.1.0-canary.1');
+
+    expect(refused.code).toBe(1);
+    expect(refused.out).toContain('has no line for 1 commits');
+    expect(refused.out).toContain(REVERT);
+  });
+});
