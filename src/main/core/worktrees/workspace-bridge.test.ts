@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -14,8 +14,12 @@ vi.mock('electron', () => import('@main/core/account/_testing/test-keychain-elec
 vi.mock('@main/db/client', () => import('@main/db/_testing/test-db-client'));
 
 const { db } = await import('@main/db/client');
+const { LocalExecutionContext } = await import(
+  '@main/core/execution-context/local-execution-context'
+);
 const { repos, workItems, workItemWorktrees } = await import('@main/db/schema-work-items');
-const { addLane, createLaneRepo, insertRepoAndItems, readLaneRow, removeLaneRepo, REPO_ID } =
+const { hangNextCommand } = await import('@main/core/execution-context/_testing/hung-command');
+const { addLane, createLaneRepo, git, insertRepoAndItems, readLaneRow, removeLaneRepo, REPO_ID } =
   await import('@main/core/lane-runs/_testing/lane-run-fixture');
 const { gitController } = await import('@main/core/git/controller');
 const { filesController } = await import('@main/core/fs/controller');
@@ -144,6 +148,12 @@ describe('a lane that must not be registered', () => {
     expect((await readLog(LAST)).success).toBe(true);
   });
 
+  it('says that its folder is not a git checkout, when it is there without .git', async () => {
+    fs.rmSync(path.join(lastPath, '.git'));
+
+    expect((await readRefusal(LAST)).message).toBe(`Its folder is not a git checkout: ${lastPath}`);
+  });
+
   // Its row still points at the user's repository: registered now, the lane
   // would serve that folder for good.
   it('says that it is still being created, and reads its own checkout once it is', async () => {
@@ -221,6 +231,21 @@ describe('a lane that goes while it is being read', () => {
     expect(workspaceRegistry.get(LAST)).toBeUndefined();
   });
 
+  // "Point this lane at the folder" releases the lane while the rail polls it.
+  it('keeps one registration when it is read again during its teardown', async () => {
+    await readLog(LAST);
+    const release = releaseWorktreeWorkspace(LAST);
+    while (workspaceRegistry.get(LAST)) await new Promise((r) => setImmediate(r));
+    const read = readLog(LAST);
+    await release;
+
+    expect((await read).success).toBe(true);
+    expect(workspaceRegistry.refCount(LAST)).toBe(1);
+    expect(repoFetchRegistry.refCount(REPO_ID)).toBe(1);
+    await releaseWorktreeWorkspace(LAST);
+    expect(repoFetchRegistry.refCount(REPO_ID)).toBe(0);
+  });
+
   it('is read again after Restore', async () => {
     await archiveWorktree(LAST);
     await readRefusal(LAST);
@@ -240,43 +265,121 @@ describe('a registration that fails', () => {
   const breakRepository = () => setRepository(path.join(repo.root, 'gone'), null);
   const mendRepository = () => setRepository(repo.repoDir, 'main');
 
-  it('is not repeated on the next reads, and is tried again a minute later', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
+  // A pass at boot can meet a failure that is over by the time a person opens the lane.
+  it.each([
+    ['another read', async () => void (await readRefusal(LAST))],
+    [
+      'the boot pass',
+      async () =>
+        expect(await acquireActiveWorktreeWorkspaces()).toEqual({
+          acquired: 2,
+          skipped: 0,
+          failed: 1,
+        }),
+    ],
+  ])('does not refuse the next read after it failed for %s', async (_who, meetFailure) => {
     breakRepository();
-    const first = await readRefusal(LAST);
-    expect(first.message).toMatch(/^Chord could not open its folder: /);
+    await meetFailure();
+    expect((await readRefusal(LAST)).message).toMatch(/^Chord could not open its folder: /);
 
-    // The cause is gone, so a read that went through would have tried again.
     mendRepository();
-    expect(await readRefusal(LAST)).toEqual(first);
-
-    vi.setSystemTime(Date.now() + 61_000);
     expect((await readLog(LAST)).success).toBe(true);
   });
 
-  // The Files list asks again after 1, 2 and 4 s and then not until it is reopened.
-  it('is tried again within seconds the first time, and later each time it fails again', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    breakRepository();
-    await readRefusal(LAST);
-    vi.setSystemTime(Date.now() + 3_000);
-    await readRefusal(LAST);
+  it('is told in words when the database fails, and does not stop the boot pass', async () => {
+    const boot = acquireActiveWorktreeWorkspaces();
+    while (!workspaceRegistry.get('lane-1')) await new Promise((r) => setImmediate(r));
+    db.run(sql`ALTER TABLE work_item_worktrees RENAME TO work_item_worktrees_away`);
+    try {
+      expect(await boot).toEqual({ acquired: 1, skipped: 0, failed: 2 });
+      const commit = await gitController.commit(REPO_ID, LAST, 'message');
+      expect(commit.success ? null : commit.error.type).toBe('workspace_failed');
+    } finally {
+      db.run(sql`ALTER TABLE work_item_worktrees_away RENAME TO work_item_worktrees`);
+    }
+  });
+});
 
-    mendRepository();
-    vi.setSystemTime(Date.now() + 3_000);
-    await readRefusal(LAST);
-    vi.setSystemTime(Date.now() + 2_000);
-    expect((await readLog(LAST)).success).toBe(true);
+describe('a git command that never ends while a lane is being registered', () => {
+  let hung: ReturnType<typeof hangNextCommand>;
+  const hangOn = (first: string, cutLimitTo?: number) => {
+    hung = hangNextCommand((args) => args.join(' ').startsWith(first), { cutLimitTo });
+  };
+
+  afterEach(() => hung.end());
+
+  it.each([
+    ['archive', () => archiveWorktree(LAST)],
+    ['delete', () => deleteWorktree(LAST)],
+  ])('does not hold up %s', async (_what, remove) => {
+    hangOn('ls-tree');
+    const read = readLog(LAST);
+    await hung.started;
+
+    expect((await remove()).success).toBe(true);
+    expect((await read).success).toBe(false);
+    hung.end();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(workspaceRegistry.refCount(LAST)).toBe(0);
+    expect(repoFetchRegistry.refCount(REPO_ID)).toBe(0);
   });
 
-  it('is forgotten once the lane is registered another way', async () => {
-    breakRepository();
-    await readRefusal(LAST);
-    mendRepository();
+  // A work item from before repositories were kept asks its lane's own folder which repository it
+  // is of. On Windows a process in a folder keeps it, and the archive stopped halfway.
+  it('lets go of the folder when the lane is archived', async () => {
+    db.update(workItems).set({ repoId: null }).where(eq(workItems.id, ITEM_ID)).run();
+    hangOn('rev-parse --git-common-dir');
+    const read = readLog(LAST);
+    await hung.started;
 
-    await acquireWorktreeWorkspace(readLaneRow(LAST));
-    await releaseWorktreeWorkspace(LAST);
+    expect((await archiveWorktree(LAST)).success).toBe(true);
+    expect((await read).success).toBe(false);
+    expect(fs.existsSync(lastPath)).toBe(false);
+    expect(readLaneRow(LAST).archivedAt).not.toBeNull();
+  });
 
+  it('is stopped after 30 seconds and told in words, and the next read tries again', async () => {
+    hangOn('ls-tree', 300);
+    const read = readRefusal(LAST);
+    expect((await hung.started).limit).toBe(30_000);
+
+    expect((await read).message).toBe(
+      'Chord could not open its folder: git did not answer in time.'
+    );
     expect((await readLog(LAST)).success).toBe(true);
+  });
+});
+
+describe('a lane whose default branch only its remote knows', () => {
+  // From before target refs were kept, in a repository whose remote was added by hand.
+  it('asks a remote that does not answer once for many polls, and again half a minute later', async () => {
+    await git(['remote', 'add', 'origin', 'http://127.0.0.1:9/repo.git'], repo.repoDir);
+    db.update(workItemWorktrees)
+      .set({ targetRef: null })
+      .where(eq(workItemWorktrees.id, LAST))
+      .run();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const exec = vi.spyOn(LocalExecutionContext.prototype, 'exec');
+    const asked = () => exec.mock.calls.filter(([, args]) => args?.[1] === 'set-head').length;
+    try {
+      const first = await readRefusal(LAST);
+      expect(first.message).toMatch(/Could not find origin's default branch/);
+      expect(await readRefusal(LAST)).toEqual(first);
+      expect(asked()).toBe(1);
+
+      vi.setSystemTime(Date.now() + 31_000);
+      await readRefusal(LAST);
+      expect(asked()).toBe(2);
+
+      // The branch became known here: nothing is left to ask, so nothing to wait for.
+      await git(['update-ref', 'refs/remotes/origin/main', 'main'], repo.repoDir);
+      await git(
+        ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main'],
+        repo.repoDir
+      );
+      expect((await readLog(LAST)).success).toBe(true);
+    } finally {
+      exec.mockRestore();
+    }
   });
 });

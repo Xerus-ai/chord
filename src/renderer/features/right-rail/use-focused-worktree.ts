@@ -1,10 +1,9 @@
-import { useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import type { Worktree } from '@shared/worktrees';
 import { getFocusedPane } from '@renderer/features/work-list/center-layout';
 import { useCenterLayout } from '@renderer/features/work-list/center-tabs-store';
 import { useWorkItemWorktrees } from '@renderer/features/work-list/use-work-item-worktrees';
-import { rpc } from '@renderer/lib/ipc';
+import { useAgentSessions } from '@renderer/lib/hooks/use-agent-sessions';
 
 /** The work item's live worktrees, primary first (`worktrees.list` order). */
 export function useLiveWorktrees(workItemId: string): Worktree[] {
@@ -30,11 +29,7 @@ export function useFocusedWorktreeId(workItemId: string, layoutKey: string): str
   const active = getFocusedPane(layout).active;
   const live = useLiveWorktrees(workItemId);
 
-  const { data: sessions } = useQuery({
-    queryKey: ['agentSessions', workItemId],
-    queryFn: async () => (await rpc.agentSessions.getAll(workItemId)).data.sessions,
-    refetchInterval: 5000,
-  });
+  const { data: sessions } = useAgentSessions(workItemId);
 
   return useMemo(() => {
     const primaryId = live.find((worktree) => worktree.isPrimary)?.id ?? live[0]?.id ?? null;

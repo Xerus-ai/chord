@@ -111,6 +111,19 @@ describe('buildGitStateSnapshot over readGitStateInputs', () => {
     expect(body.contents.map((c) => c.path)).toEqual(['notes.md']);
   });
 
+  // devstation-tv8n.269: git names a nested repository once, as `vendored/`,
+  // even with --untracked-files=all; every capture failed on it (EISDIR).
+  it('carries the other files when the checkout holds an untracked repository', async () => {
+    write(repo, 'notes.md', 'one\n');
+    write(repo, 'vendored/inner.txt', 'theirs\n');
+    git(repo, 'init', '-q', 'vendored');
+
+    const { body } = await capture();
+
+    expect(body.files.map((f) => [f.path, f.status])).toEqual([['notes.md', 'added']]);
+    expect(body.contents.map((c) => c.path)).toEqual(['notes.md']);
+  });
+
   it('carries a staged rename as a delete and an add', async () => {
     git(repo, 'mv', 'tracked.txt', 'renamed.txt');
 

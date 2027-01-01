@@ -11,6 +11,7 @@ import { resolveSessionLaneEnv } from '@main/core/work-items/session-task-env';
 import { laneSessionCwd } from '@main/core/worktrees/worktree-lookup';
 import { db } from '@main/db/client';
 import { agentSessions, type WorkItemWorktreeRow } from '@main/db/schema-work-items';
+import { startAnnouncedTerminal } from './announce-sessions-changed';
 
 function resolveInstalledShell(shellId: string): TerminalShell | undefined {
   return findTerminalShell(
@@ -51,11 +52,13 @@ export async function createShellTerminalSession(args: {
     lastActiveAt: now,
   });
 
-  startShellSession(id, args.workItemId, {
-    cwd,
-    shell,
-    taskEnvVars: await resolveSessionLaneEnv(id),
-  });
+  await startAnnouncedTerminal(args.workItemId, async () =>
+    startShellSession(id, args.workItemId, {
+      cwd,
+      shell,
+      taskEnvVars: await resolveSessionLaneEnv(id),
+    })
+  );
 
   const [row] = await db.select().from(agentSessions).where(eq(agentSessions.id, id)).limit(1);
   return ok({ session: row });

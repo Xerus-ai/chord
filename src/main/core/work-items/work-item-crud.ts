@@ -10,9 +10,8 @@ import { deleteWorkItemCheckpoints } from '@main/core/checkpoints/checkpoint-ser
 import { readDefaultAgent } from '@main/core/settings/default-agent';
 import { releaseWorkItemSoloForRemoval } from '@main/core/solo/solo-lane-removal';
 import { releaseArchiveRefs } from '@main/core/worktrees/lane-archive-git';
-import { cancelLaneWaiters } from '@main/core/worktrees/lane-readiness';
-import { isRegisteredRepo, removeLaneCheckout } from '@main/core/worktrees/remove-lane-checkout';
-import { releaseWorktreeWorkspace, withLanesGoing } from '@main/core/worktrees/workspace-bridge';
+import { whileRemovingLanes } from '@main/core/worktrees/lane-removal';
+import { isRegisteredRepo } from '@main/core/worktrees/remove-lane-checkout';
 import { db } from '@main/db/client';
 import {
   repos,
@@ -34,9 +33,9 @@ import type { LanePreflightError, LanePreflightRequest } from './lane-preflight'
 import { planProvisionRetry } from './provision-retry-plan';
 import { checkOutPullRequestBranch } from './pull-request-checkout';
 import type { RemoteTrackingBranchError } from './remote-tracking-branch';
+import { removeWorkItemCheckouts } from './remove-work-item-checkouts';
 import { repoIsOnDisk } from './repo-on-disk';
 import { resolveBranchPrefix } from './resolve-branch-prefix';
-import { stopWorkItemSessions } from './stop-checkout-sessions';
 import { syncQueueService } from './sync-queue-service';
 import type {
   DeleteWorkItemError,
@@ -322,9 +321,7 @@ export async function deleteWorkItem(id: string): Promise<Result<void, DeleteWor
     const laneIds = worktreeRows.map((lane) => lane.id);
     // A lane never checked out holds the user's repository, itself maybe a linked worktree: never
     // removed here. Compared before anything goes, because a folder that cannot be read throws.
-    const holdRepository = new Set(
-      worktreeRows.filter((lane) => isRegisteredRepo(lane.path)).map((lane) => lane.id)
-    );
+    const checkedOut = worktreeRows.filter((lane) => !isRegisteredRepo(lane.path));
     // No lane's companion half may hold what a removal would lose.
     const removable = await checkLanesRemovable(worktreeRows);
     if (!removable.success) return removable;
@@ -344,51 +341,13 @@ export async function deleteWorkItem(id: string): Promise<Result<void, DeleteWor
       return err({ type: 'checkpoint_cleanup_failed' as const, message: String(error) });
     }
 
-    // After the checkpoint refs are released, never before — the refs live in
-    // the worktree's repo and releasing them needs the checkout still present.
-    //
-    // A failure here must not block the deletion the user asked for: the row is
-    // already past the point of no return, and a leftover worktree directory is
-    // recoverable with `git worktree prune`. Work items created before
-    // worktrees shipped hold the repo root here, which `removeLaneCheckout`
-    // leaves in place.
-    //
-    // Every worktree row is released, including already-archived ones — their
-    // checkout is already gone, so `removeWorkItemWorktree` no-ops for them —
-    // and the primary is released last so a mid-loop failure leaves the
-    // work item's own `repoPath` checkout intact as long as possible. An
-    // adopted checkout is the user's and stays (`removeLaneCheckout`); its
-    // rows and checkpoint refs go like any other.
-    // Its sessions first: a terminal still open in a checkout keeps it from
-    // being removed on Windows, and the folder would outlive the item.
-    await stopWorkItemSessions(id);
-
-    const nonPrimaryFirst = [...worktreeRows].sort((a, b) => a.isPrimary - b.isPrimary);
-    const [deleted] = await withLanesGoing(laneIds, async () => {
-      for (const worktreeRow of nonPrimaryFirst) {
-        if (holdRepository.has(worktreeRow.id)) continue;
-        try {
-          // Before removing the checkout: on Windows, `git worktree remove`
-          // fails while a lifecycle terminal or any other process still has
-          // its cwd inside the checkout, which is exactly what an acquired
-          // workspace holds open.
-          cancelLaneWaiters(worktreeRow.id, 'work item deleted');
-          await releaseWorktreeWorkspace(worktreeRow.id);
-          await removeLaneCheckout(worktreeRow);
-        } catch (error) {
-          log.warn('[work-items] could not remove worktree; deleting the work item anyway', {
-            workItemId: id,
-            worktreeId: worktreeRow.id,
-            path: worktreeRow.path,
-            error: String(error),
-          });
-        }
-      }
-      return db.delete(workItems).where(eq(workItems.id, id)).returning();
+    await whileRemovingLanes(laneIds, async () => {
+      await removeWorkItemCheckouts(id, checkedOut);
+      // The row as it goes: a create can be answered while the checkouts are removed.
+      // An overlapping delete leaves none, and the first read stands in.
+      const [deleted] = await db.delete(workItems).where(eq(workItems.id, id)).returning();
+      gone = deleted ?? row;
     });
-    // The row as it goes: a create can be answered while the checkouts are removed.
-    // An overlapping delete leaves none, and the first read stands in.
-    gone = deleted ?? row;
   }
 
   syncQueueService.enqueueDelete(id, gone);

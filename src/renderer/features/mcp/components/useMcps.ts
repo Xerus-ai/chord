@@ -4,6 +4,7 @@ import type { McpCatalogEntry, McpProvidersResponse, McpServer } from '@shared/m
 import { useToast } from '@renderer/lib/hooks/use-toast';
 import { rpc } from '@renderer/lib/ipc';
 import { captureTelemetry } from '@renderer/utils/telemetryClient';
+import { McpSaveError } from './mcp-modal-state';
 
 const MCP_QUERY_KEY = ['mcp', 'all'] as const;
 const PROVIDERS_QUERY_KEY = ['mcp', 'providers'] as const;
@@ -46,16 +47,27 @@ export function useMcps() {
 
   // ── Mutations ────────────────────────────────────────────────────────
 
+  // A save or remove that failed for one agent has still changed the others, so the list is
+  // read again whatever the outcome.
+  const refreshInstalled = () => {
+    void queryClient.invalidateQueries({ queryKey: MCP_QUERY_KEY });
+  };
+
   const saveMutation = useMutation({
-    mutationFn: async (payload: { server: McpServer; source: 'catalog' | 'custom' | null }) => {
-      const result = await rpc.mcp.saveServer(payload.server);
-      if (!result.success) throw new Error(result.error ?? 'Failed to save server');
+    mutationFn: async (payload: {
+      server: McpServer;
+      deselected: string[];
+      source: 'catalog' | 'custom' | null;
+    }) => {
+      const result = await rpc.mcp.saveServer(payload.server, payload.deselected);
+      if (!result.success) {
+        throw new McpSaveError(result.error ?? 'Failed to save server', result.updated ?? []);
+      }
     },
     onSuccess: (_, payload) => {
       if (payload.source) {
         captureTelemetry('mcp_server_added', { source: payload.source });
       }
-      void queryClient.invalidateQueries({ queryKey: MCP_QUERY_KEY });
     },
     onError: (error) => {
       toast({
@@ -64,11 +76,12 @@ export function useMcps() {
         variant: 'destructive',
       });
     },
+    onSettled: refreshInstalled,
   });
 
   const saveServer = useCallback(
-    async (server: McpServer, source: 'catalog' | 'custom' | null = null) => {
-      await saveMutation.mutateAsync({ server, source });
+    async (server: McpServer, deselected: string[], source: 'catalog' | 'custom' | null = null) => {
+      await saveMutation.mutateAsync({ server, deselected, source });
     },
     [saveMutation]
   );
@@ -80,7 +93,6 @@ export function useMcps() {
     },
     onSuccess: () => {
       captureTelemetry('mcp_server_removed');
-      void queryClient.invalidateQueries({ queryKey: MCP_QUERY_KEY });
     },
     onError: (error) => {
       toast({
@@ -89,12 +101,11 @@ export function useMcps() {
         variant: 'destructive',
       });
     },
+    onSettled: refreshInstalled,
   });
 
   const removeServer = useCallback(
-    async (serverName: string) => {
-      await removeMutation.mutateAsync(serverName);
-    },
+    (serverName: string) => removeMutation.mutate(serverName),
     [removeMutation]
   );
 
