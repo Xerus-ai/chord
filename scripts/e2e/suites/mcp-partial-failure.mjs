@@ -7,6 +7,8 @@
  *   2. Removing that server fails for Cursor the same way, and the server leaves the list.
  *   3. Codex holds an HTTP server written by hand. Chord cannot add one there, but takes it off:
  *      Codex can be deselected and selected again, and the save removes it from Codex alone.
+ *      Cursor has that server too, but its file could not be read when the list was loaded, so the
+ *      list does not show it there. Readable again, it keeps its own entry (devstation-tv8n.257).
  *
  * The app runs on a throw-away HOME (USERPROFILE/HOME), so every config it reads and writes is the
  * suite's own. Claude Code and Codex must be installed: only installed agents are offered.
@@ -191,7 +193,13 @@ async function checkRemove(page) {
 }
 
 async function checkCodexOff(page) {
-  writeFileSync(cursorConfig, '{ "mcpServers": {} }');
+  const unseen = JSON.stringify({
+    mcpServers: { remote: { url: URL, headers: { 'X-Own': 'mine' } } },
+  });
+  writeFileSync(cursorConfig, unseen);
+  const listed = await card(page, 'remote')
+    .locator('[aria-label="Cursor"], [alt="Cursor"]')
+    .count();
   await card(page, 'remote').click();
   const codex = agentButton(page, 'Codex');
   const states = [await codex.getAttribute('aria-pressed')];
@@ -217,6 +225,12 @@ async function checkCodexOff(page) {
     'the save takes it off Codex alone',
     only && !codexHolds('remote') && claudeServers().remote.url === URL,
     `list: ${(await agentsOn(page, 'remote')).join(', ')}, Codex: ${codexHolds('remote')}`
+  );
+  const kept = JSON.parse(readFileSync(cursorConfig, 'utf8')).mcpServers.remote;
+  verdict(
+    'Cursor keeps the server the list did not show there',
+    listed === 0 && kept?.headers?.['X-Own'] === 'mine',
+    `listed on Cursor before the save: ${listed > 0}, its entry: ${JSON.stringify(kept)}`
   );
 }
 
