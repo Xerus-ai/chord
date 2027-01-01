@@ -44,7 +44,12 @@ it('a failed result ends the turn', async () => {
     type: 'result',
     subtype: 'error_during_execution',
     errors: [],
-    usage: { input_tokens: 10, output_tokens: 20 },
+    usage: {
+      input_tokens: 10,
+      cache_creation_input_tokens: 200,
+      cache_read_input_tokens: 3000,
+      output_tokens: 20,
+    },
     total_cost_usd: 0.01,
   });
   expect(bridge.hasTurnInFlight()).toBe(false);
@@ -52,7 +57,7 @@ it('a failed result ends the turn', async () => {
   // Its own usage: without it the turn was saved with the previous turn's.
   const [saved] = await db.select().from(chatMessages);
   expect(JSON.parse(saved.metadata!).usage).toEqual({
-    inputTokens: 10,
+    inputTokens: 3210,
     outputTokens: 20,
     totalCostUsd: 0.01,
   });

@@ -1,5 +1,5 @@
 /**
- * An agent without hooks (Gemini here) is read from its terminal output. The bug this catches
+ * An agent without hooks (Cursor here) is read from its terminal output. The bug this catches
  * (devstation-tv8n.215): its approval prompt reached the renderer but not main's own record, so
  * main's next snapshot said nobody was waiting and the needs-input dot went out.
  */
@@ -31,13 +31,13 @@ const { events } = await import('@main/lib/events');
 
 const emit = vi.spyOn(events, 'emit');
 
-const REF = { sessionId: 's-gemini', workItemId: 'wi-gemini', worktreeId: 'wt-gemini' };
+const REF = { sessionId: 's-cursor', workItemId: 'wi-cursor', worktreeId: 'wt-cursor' };
 
 beforeAll(async () => {
-  await db.insert(repos).values({ id: 'r-gemini', alias: 'chord', path: '/tmp/chord' });
+  await db.insert(repos).values({ id: 'r-cursor', alias: 'chord', path: '/tmp/chord' });
   await db
     .insert(workItems)
-    .values({ id: REF.workItemId, repoId: 'r-gemini', repoPath: '/tmp/chord', name: 'Gemini' });
+    .values({ id: REF.workItemId, repoId: 'r-cursor', repoPath: '/tmp/chord', name: 'Cursor' });
   await db
     .insert(workItemWorktrees)
     .values({ id: REF.worktreeId, workItemId: REF.workItemId, path: '/tmp/chord', isPrimary: 1 });
@@ -77,26 +77,26 @@ const idleNotices = () =>
   ).length;
 
 const waiting = () =>
-  collectLiveSessionStatus([{ ...REF, providerId: 'gemini', kind: 'terminal', mode: 'pty' }])
+  collectLiveSessionStatus([{ ...REF, providerId: 'cursor', kind: 'terminal', mode: 'pty' }])
     .pendingInput;
 
 it('main reports a prompt read from the terminal until the agent moves on', () => {
   const terminal = createTerminal();
   wireAgentClassifier({
     pty: terminal.pty,
-    providerId: 'gemini',
-    projectId: 'r-gemini',
+    providerId: 'cursor',
+    projectId: 'r-cursor',
     taskId: REF.workItemId,
     conversationId: REF.sessionId,
   });
 
-  terminal.print('Action Required: run npm test?');
+  terminal.print('Allow this command: npm test?');
   vi.advanceTimersByTime(3000);
   expect(waiting()).toEqual([REF]);
 
-  // Past the classifier's cooldown, back at Gemini's own input line.
+  // Past the classifier's cooldown, back at Cursor's own input line.
   vi.advanceTimersByTime(10_000);
-  terminal.print(`${'done '.repeat(120)}[INSERT]`);
+  terminal.print(`${'done '.repeat(120)}Add a follow-up`);
   vi.advanceTimersByTime(3000);
   expect(waiting()).toEqual([]);
 });
@@ -109,8 +109,8 @@ it('a prompt answered or asked right after another event is not held back', () =
   const terminal = createTerminal();
   wireAgentClassifier({
     pty: terminal.pty,
-    providerId: 'gemini',
-    projectId: 'r-gemini',
+    providerId: 'cursor',
+    projectId: 'r-cursor',
     taskId: REF.workItemId,
     conversationId: REF.sessionId,
   });
@@ -120,9 +120,9 @@ it('a prompt answered or asked right after another event is not held back', () =
     return waiting();
   };
 
-  expect(settleAfter('Action Required: run npm test?')).toEqual([REF]);
-  expect(settleAfter(`${'done '.repeat(120)}[INSERT]`)).toEqual([]);
-  expect(settleAfter('Action Required: run npm install?')).toEqual([REF]);
+  expect(settleAfter('Allow this command: npm test?')).toEqual([REF]);
+  expect(settleAfter(`${'done '.repeat(120)}Add a follow-up`)).toEqual([]);
+  expect(settleAfter('Allow this command: npm install?')).toEqual([REF]);
   // Output that says nothing about the agent's state has still pushed the prompt away.
   expect(settleAfter('building '.repeat(80))).toEqual([]);
 });
@@ -132,20 +132,20 @@ it('an agent that finishes right after its prompt was answered still reports it'
   const terminal = createTerminal();
   wireAgentClassifier({
     pty: terminal.pty,
-    providerId: 'gemini',
-    projectId: 'r-gemini',
+    providerId: 'cursor',
+    projectId: 'r-cursor',
     taskId: REF.workItemId,
     conversationId: REF.sessionId,
   });
 
-  terminal.print('Action Required: run npm test?');
+  terminal.print('Allow this command: npm test?');
   vi.advanceTimersByTime(30_000);
   terminal.print('building '.repeat(80));
   vi.advanceTimersByTime(3000);
   expect(waiting()).toEqual([]);
 
   const before = idleNotices();
-  terminal.print('[INSERT]');
+  terminal.print('Add a follow-up');
   vi.advanceTimersByTime(60_000);
   expect(idleNotices() - before).toBe(1);
 });
