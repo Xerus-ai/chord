@@ -14,11 +14,16 @@ import {
   type LaneRemovalRefusal,
 } from '@main/core/work-items/work-item-worktree-git';
 import { db } from '@main/db/client';
-import { agentSessions, workItemWorktrees } from '@main/db/schema-work-items';
+import {
+  agentSessions,
+  workItemWorktrees,
+  type WorkItemWorktreeRow,
+} from '@main/db/schema-work-items';
 import { log } from '@main/lib/logger';
 import { planWorktreeDelete, type DeleteWorktreeDecisionError } from './decisions';
 import { releaseArchiveRefs } from './lane-archive-git';
 import { cancelLaneWaiters } from './lane-readiness';
+import { whileRemovingLanes } from './lane-removal';
 import { isRepoCheckout, removeLaneCheckout } from './remove-lane-checkout';
 import { releaseWorktreeWorkspace } from './workspace-bridge';
 import { scheduleWorktreeCloudSync } from './worktree-cloud-sync';
@@ -39,7 +44,8 @@ export type DeleteWorktreeError =
  *
  * 0. A companion checkout the lane is nested in must hold nothing a removal
  *    would lose (`checkLaneRemovable`), checked before anything changes.
- * 1. Waiters are cancelled, sessions stopped and the workspace released
+ * 1. The lane is closed to new sessions and reads until the end (`whileRemovingLanes`),
+ *    waiters are cancelled, sessions stopped and the workspace released
  *    first. On Windows `git worktree remove` fails while a terminal or a
  *    lifecycle process has its cwd inside the checkout, and releasing the
  *    workspace is what runs the teardown script, under the trust rules
@@ -71,8 +77,40 @@ export async function deleteWorktree(
   const solo = await releaseLaneSoloForRemoval(worktreeId);
   if (!solo.success) return solo;
 
+  return whileRemovingLanes([worktreeId], () => deleteLane(row));
+}
+
+/** The deletion itself, once nothing refuses it and the lane is closed to new sessions. */
+async function deleteLane(
+  row: WorkItemWorktreeRow
+): Promise<Result<{ workItemId: string }, DeleteWorktreeError>> {
+  const worktreeId = row.id;
   cancelLaneWaiters(worktreeId, 'lane deleted');
   await stopWorktreeSessions(worktreeId);
+  const removed = await removeLaneAndRows(row);
+  if (!removed.success) return removed;
+  const { sessionIds } = removed.data;
+  for (const sessionId of sessionIds) forgetEndedSession(sessionId);
+
+  log.info('[worktrees] deleted lane', {
+    workItemId: row.workItemId,
+    worktreeId,
+    branchName: row.branchName,
+    sessions: sessionIds.length,
+  });
+  scheduleWorktreeCloudSync(row.workItemId);
+  if (sessionIds.length > 0) {
+    scheduleSessionCloudSync(row.workItemId);
+    announceSessionsChanged(row.workItemId);
+  }
+  return ok({ workItemId: row.workItemId });
+}
+
+/** Steps 1 (the workspace) to 4 of `deleteWorktree`; the ids of the sessions that went with the lane. */
+async function removeLaneAndRows(
+  row: WorkItemWorktreeRow
+): Promise<Result<{ sessionIds: string[] }, DeleteWorktreeError>> {
+  const worktreeId = row.id;
   await releaseWorktreeWorkspace(worktreeId);
 
   // Refs live in the repo's shared object store, so the primary — which is
@@ -111,18 +149,5 @@ export async function deleteWorktree(
     tx.delete(agentSessions).where(eq(agentSessions.worktreeId, worktreeId)).run();
     tx.delete(workItemWorktrees).where(eq(workItemWorktrees.id, worktreeId)).run();
   });
-  for (const sessionId of sessionIds) forgetEndedSession(sessionId);
-
-  log.info('[worktrees] deleted lane', {
-    workItemId: row.workItemId,
-    worktreeId,
-    branchName: row.branchName,
-    sessions: sessionIds.length,
-  });
-  scheduleWorktreeCloudSync(row.workItemId);
-  if (sessionIds.length > 0) {
-    scheduleSessionCloudSync(row.workItemId);
-    announceSessionsChanged(row.workItemId);
-  }
-  return ok({ workItemId: row.workItemId });
+  return ok({ sessionIds });
 }

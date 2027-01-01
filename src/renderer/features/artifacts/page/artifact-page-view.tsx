@@ -29,7 +29,7 @@ interface ArtifactPageViewProps {
   onTextEdited: (content: string) => void;
   /** Absent when the viewer cannot have the agent edit this page. */
   onAskAgent?: (element: PickedElement, instruction: string) => void;
-  onComment: (element: PickedElement, body: string) => void;
+  onComment: (element: PickedElement, body: string) => Promise<boolean>;
   /** The comments card's pins on the live page (shared-items step 1, S6). */
   pins: PagePin[];
   selectedPin: number | null;
@@ -128,50 +128,39 @@ export function ArtifactPageView({
     [artifactId, onTextEdited, reload]
   );
 
-  if (error) {
-    return (
-      <div className="flex min-h-0 flex-1 flex-col">
-        <ArtifactLoadError message={error} onRetry={handleReload} />
-        <div className="flex flex-1 items-center justify-center px-8 text-center text-body tracking-body text-text-passive">
-          The page could not be built. Fix the source and retry.
-        </div>
-      </div>
-    );
-  }
-
-  if (loading || !url) {
-    return (
-      <div className="flex min-h-0 flex-1 flex-col">
-        <div className="flex flex-1 items-center justify-center text-body tracking-body text-text-passive">
-          Preparing page…
-        </div>
-      </div>
-    );
-  }
-
+  // The card stays in one place in the tree: a page prepared again, or one
+  // that no longer builds, must not take a comment being written with it.
+  const shownUrl = error || loading ? null : url;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {pageError && (
+      {error && <ArtifactLoadError message={error} onRetry={handleReload} />}
+      {shownUrl && pageError && (
         <ArtifactLoadError message={`Page error: ${pageError}`} onRetry={handleReload} />
       )}
       <div className="relative flex min-h-0 flex-1 flex-col">
-        <PageFrame
-          key={url}
-          url={url}
-          theme={effectiveTheme}
-          title={title}
-          sizing="fill"
-          onPageError={handlePageError}
-          onNavigationBlocked={handleReload}
-          mode={frameMode}
-          modeEpoch={modeEpoch}
-          editableIds={editableIds}
-          onTextEdit={handleTextEdit}
-          onElementPicked={onElementPicked}
-          pins={previewVersion ? NO_PINS : pins}
-          selectedPin={previewVersion ? null : selectedPin}
-          onPinSelected={onPinSelected}
-        />
+        {shownUrl ? (
+          <PageFrame
+            key={shownUrl}
+            url={shownUrl}
+            theme={effectiveTheme}
+            title={title}
+            sizing="fill"
+            onPageError={handlePageError}
+            onNavigationBlocked={handleReload}
+            mode={frameMode}
+            modeEpoch={modeEpoch}
+            editableIds={editableIds}
+            onTextEdit={handleTextEdit}
+            onElementPicked={onElementPicked}
+            pins={previewVersion ? NO_PINS : pins}
+            selectedPin={previewVersion ? null : selectedPin}
+            onPinSelected={onPinSelected}
+          />
+        ) : (
+          <div className="flex flex-1 items-center justify-center px-8 text-center text-body tracking-body text-text-passive">
+            {error ? 'The page could not be built. Fix the source and retry.' : 'Preparing page…'}
+          </div>
+        )}
         {picked && (
           <PagePickCard
             picked={picked}

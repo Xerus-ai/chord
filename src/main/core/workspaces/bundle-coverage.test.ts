@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { isBundleCoveredBy, type BundleContent } from './executable-bundle';
+import type { BundleContent } from '@shared/executable-bundle';
+import { isBundleCoveredBy } from './executable-bundle';
 
 /**
  * An approval covers what was approved and anything that runs less of it:

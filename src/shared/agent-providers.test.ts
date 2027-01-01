@@ -15,7 +15,6 @@ describe('AGENT_PROVIDERS', () => {
       'claude',
       'devin',
       'cursor',
-      'gemini',
       'qwen',
       'droid',
       'amp',

@@ -245,6 +245,22 @@ describe('deleteWorktree', () => {
     expect(sessionRow('s-secondary')).toBeDefined();
   });
 
+  // Windows reads the disk to compare a short name, so only there can the comparison fail.
+  it.runIf(process.platform === 'win32')(
+    'deletes nothing while a registered repository cannot be compared with the lane',
+    async () => {
+      const unreadable = path.join(root, 'LOOP~1');
+      fs.symlinkSync(unreadable, unreadable, 'junction');
+      db.insert(repos).values({ id: 'repo-lost', path: unreadable, alias: 'lost' }).run();
+
+      await expect(deleteWorktree(SECONDARY_ID)).rejects.toThrow(/ELOOP/);
+
+      expect(fs.existsSync(path.join(secondaryPath, '.git'))).toBe(true);
+      expect(laneRow(SECONDARY_ID)).toBeDefined();
+      expect(sessionRow('s-secondary')).toBeDefined();
+    }
+  );
+
   it("refuses a lane that holds a repository's main checkout, registered or not", async () => {
     const otherClone = path.join(root, 'other-clone');
     await git(['clone', '-q', repoDir, otherClone], root);

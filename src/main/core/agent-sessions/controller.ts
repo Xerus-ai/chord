@@ -3,7 +3,8 @@ import { asc, eq } from 'drizzle-orm';
 import { isValidProviderId, type AgentProviderId } from '@shared/agent-provider-registry';
 import { createRPCController } from '@shared/ipc/rpc';
 import { err, ok } from '@shared/result';
-import { claudeConversationExists } from '@main/core/agent-sessions/claude-conversation-store';
+import { describeRetiredAgent, getRetiredAgentName } from '@shared/retired-agents';
+import { makeClaudeResumable } from '@main/core/agent-sessions/claude-conversation-store';
 import { forgetEndedSession } from '@main/core/agent-sessions/forget-ended-session';
 import { collectPendingInputSessions } from '@main/core/agent-sessions/pending-input-sessions';
 import { selectRunningWorkItemIds } from '@main/core/agent-sessions/running-work-items';
@@ -12,6 +13,7 @@ import { createShellTerminalSession } from '@main/core/agent-sessions/shell-term
 import { listActiveSessions } from '@main/core/work-items/active-sessions';
 import { startSession, stopSession } from '@main/core/work-items/session-service';
 import { resolveSessionLaneEnv } from '@main/core/work-items/session-task-env';
+import { isLaneClosed } from '@main/core/worktrees/lane-removal';
 import {
   findWorktreeRow,
   getPrimaryWorktreeRow,
@@ -30,17 +32,18 @@ import { validateSessionWorktree, type WorktreeValidationError } from './session
 /**
  * Resolves the worktree a new session should run in: the caller's explicit
  * choice (validated against the work item and archive state) or the work
- * item's primary worktree.
+ * item's primary worktree. One being removed takes no new session either.
  */
 function resolveCreateWorktree(
   workItemId: string,
   worktreeId: string | undefined
 ): { ok: true; row: WorkItemWorktreeRow } | { ok: false; error: WorktreeValidationError } {
-  if (worktreeId === undefined) {
-    return { ok: true, row: getPrimaryWorktreeRow(workItemId) };
-  }
-  const result = validateSessionWorktree(findWorktreeRow(worktreeId), workItemId);
+  const result =
+    worktreeId === undefined
+      ? ok(getPrimaryWorktreeRow(workItemId))
+      : validateSessionWorktree(findWorktreeRow(worktreeId), workItemId);
   if (!result.success) return { ok: false, error: result.error };
+  if (isLaneClosed(result.data)) return { ok: false, error: { type: 'worktree_archived' } };
   return { ok: true, row: result.data };
 }
 
@@ -196,6 +199,8 @@ export const agentSessionsController = createRPCController(
       const id = randomUUID();
       const now = Math.floor(Date.now() / 1000);
       const requestedProvider = args.agentProviderId ?? item.agentProvider;
+      const retiredAgent = getRetiredAgentName(requestedProvider);
+      if (retiredAgent) return err(describeRetiredAgent(retiredAgent));
       if (!isValidProviderId(requestedProvider)) {
         return err({ type: 'no_agent_provider' as const });
       }
@@ -207,7 +212,7 @@ export const agentSessionsController = createRPCController(
       if (
         args.resumeExternalSessionId &&
         providerId === 'claude' &&
-        !claudeConversationExists(cwd, args.resumeExternalSessionId)
+        !makeClaudeResumable(cwd, args.resumeExternalSessionId)
       ) {
         return err({ type: 'conversation_not_found' as const });
       }

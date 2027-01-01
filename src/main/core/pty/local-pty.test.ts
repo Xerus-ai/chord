@@ -9,6 +9,11 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  isRunning,
+  runProcessOf,
+  type RunProcess,
+} from '@main/core/lane-runs/_testing/run-process';
 import { spawnLocalPty, type LocalPtySession } from './local-pty';
 import type { PtyExitInfo } from './pty';
 
@@ -26,16 +31,8 @@ import type { PtyExitInfo } from './pty';
  */
 
 const dirs: string[] = [];
-const strays: number[] = [];
-
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
+/** By pid and start time: once a stray is gone, Windows may give its pid to a process of another suite. */
+const strays: RunProcess[] = [];
 
 function makeDir(): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'chord-local-pty-')));
@@ -54,10 +51,10 @@ function exitOf(pty: LocalPtySession): Promise<PtyExitInfo> {
 }
 
 afterEach(async () => {
-  for (const pid of strays.splice(0)) {
-    if (!isAlive(pid)) continue;
-    process.kill(pid);
-    await vi.waitFor(() => expect(isAlive(pid)).toBe(false), { timeout: 5_000 });
+  for (const stray of strays.splice(0)) {
+    if (!(await isRunning(stray))) continue;
+    process.kill(stray.pid);
+    await vi.waitFor(async () => expect(await isRunning(stray)).toBe(false), { timeout: 5_000 });
   }
   // rmSync's maxRetries does not retry EPERM (Node 24), so a folder a process
   // just let go of is retried here.
@@ -77,9 +74,10 @@ describe('LocalPtySession', () => {
         [
           "const { spawn } = require('node:child_process');",
           "const { writeFileSync } = require('node:fs');",
+          // It ends by itself after a minute, should the test fail before it knows the child.
           'const child = spawn(process.execPath, [',
           "  '-e',",
-          "  \"require('node:fs').openSync('held.txt', 'w'); setInterval(() => {}, 1000);\",",
+          "  \"require('node:fs').openSync('held.txt', 'w'); setTimeout(() => {}, 60000);\",",
           "], { cwd: __dirname, detached: true, stdio: 'ignore' });",
           "writeFileSync(require('node:path').join(__dirname, 'child.pid'), String(child.pid));",
           'setInterval(() => {}, 1000);',
@@ -97,8 +95,8 @@ describe('LocalPtySession', () => {
       const exited = exitOf(pty);
       const pidFile = join(dir, 'child.pid');
       await vi.waitFor(() => expect(existsSync(pidFile)).toBe(true), { timeout: 10_000 });
-      const childPid = Number(readFileSync(pidFile, 'utf8'));
-      strays.push(childPid);
+      const child = await runProcessOf(Number(readFileSync(pidFile, 'utf8')));
+      strays.push(child);
       await vi.waitFor(() => expect(existsSync(join(dir, 'held.txt'))).toBe(true), {
         timeout: 10_000,
       });
@@ -107,8 +105,10 @@ describe('LocalPtySession', () => {
       await exited;
 
       expect(pty.killedBy()).toBe('tree');
-      expect(isAlive(childPid)).toBe(false);
+      // At once, before the slower look at the child: Windows removes no folder that is a live
+      // process's cwd, so the child's `cwd` is what makes this fail (its open file would not).
       expect(() => rmSync(dir, { recursive: true })).not.toThrow();
+      expect(await isRunning(child)).toBe(false);
     },
     30_000
   );

@@ -9,6 +9,11 @@ export type GitChange = {
   deletions: number;
 };
 
+export interface LineTotal {
+  added: number;
+  removed: number;
+}
+
 /** Result of a single coalesced workspace status refresh (staged + unstaged + untracked + branch). */
 export interface FullGitStatus {
   staged: GitChange[];
@@ -17,8 +22,14 @@ export interface FullGitStatus {
   /** Files git does not track yet (`??`). */
   untracked: GitChange[];
   currentBranch: string | null;
+  /** Staged lines only. */
   totalAdded: number;
   totalDeleted: number;
+  /**
+   * Every uncommitted line, counted once, from HEAD to disk. Not the lists' sum:
+   * a line staged and edited again is in both. Null when git could not say.
+   */
+  uncommitted: LineTotal | null;
 }
 
 export interface DiffResult {

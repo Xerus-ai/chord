@@ -37,8 +37,8 @@ export type RestoreWorktreeError =
 
 async function reopenLane(row: WorkItemWorktreeRow, runSetup: boolean): Promise<Worktree> {
   // The workspace first: the moment the lane reads as live, the rail reads its
-  // git state through it (devstation-b3d4). As at create, a lane with no
-  // workspace backend yet is still usable, and boot acquisition retries it.
+  // git state through it (devstation-b3d4). As at create, a failure
+  // does not undo the restore: the first read of the lane registers it again.
   try {
     await acquireWorktreeWorkspace(row);
   } catch (error) {

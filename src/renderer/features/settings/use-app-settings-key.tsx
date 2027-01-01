@@ -53,6 +53,7 @@ export function appSettingsMetaQuery<K extends AppSettingsKey>(key: K) {
     // A local IPC read that failed will fail again immediately — retrying only
     // multiplies the toast.
     retry: false,
+    networkMode: 'always' as const,
     staleTime: 5 * 60_000,
   };
 }
