@@ -92,7 +92,8 @@ export async function processSyncRow(
     // revert without consuming a retry and stop the cycle. Not for a row that was
     // attempted before and gets no reply again while the server does answer: put
     // back with no backoff it is first in line every cycle, and nothing behind it
-    // is ever sent (devstation-8ou1).
+    // is ever sent (devstation-8ou1). A row claimed but not sent, or revived, also
+    // counts as attempted: it may spend a retry on its first lost reply.
     const attemptedBefore = selected.lastAttemptedAt !== null;
     if (
       isNotSentError(error) ||

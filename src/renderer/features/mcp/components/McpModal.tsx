@@ -57,6 +57,7 @@ export const McpModal: React.FC<McpModalProps> = ({
     catalogEntry?.credentialKeys.map((c) => [c.key, c.required] as const) ?? []
   );
 
+  const nameId = useId();
   const nameErrorId = useId();
   const nextId = useRef(0);
   const makeId = () => nextId.current++;
@@ -150,8 +151,9 @@ export const McpModal: React.FC<McpModalProps> = ({
               const nameTaken = findNameTaken(mode, addedNames, field.state.value);
               return (
                 <Field>
-                  <FieldLabel>Server Name</FieldLabel>
+                  <FieldLabel htmlFor={nameId}>Server Name</FieldLabel>
                   <Input
+                    id={nameId}
                     value={field.state.value}
                     onChange={(e) => field.handleChange(e.target.value)}
                     // An agent has the server under this name, or is being given it.
