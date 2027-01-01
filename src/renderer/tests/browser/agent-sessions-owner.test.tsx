@@ -11,7 +11,7 @@ import { onlineManager } from '@tanstack/react-query';
 import { flushSync } from 'react-dom';
 import { Toaster } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AgentSessionRow } from '@main/db/schema-work-items';
+import type { AgentSessionRow } from '@shared/work-item-rows';
 import { mount, unmountAll } from './mount';
 
 type Answer = { success: boolean; data?: unknown; error?: unknown };

@@ -1,4 +1,5 @@
 import { eq } from 'drizzle-orm';
+import { announceSessionsChanged } from '@main/core/agent-sessions/announce-sessions-changed';
 import { isLaneClosed, LaneClosedError } from '@main/core/worktrees/lane-removal';
 import { resolveSessionWorktreeRow } from '@main/core/worktrees/worktree-lookup';
 import { db } from '@main/db/client';
@@ -18,12 +19,16 @@ export function refuseInClosedLane(sessionId: string): void {
 }
 
 /**
- * The session reads as stopped, since nothing runs. The refusal leaves
- * lastActiveAt alone: it is not a use of the session.
+ * The session reads as stopped, since nothing runs, and the renderer is told:
+ * the send that asked for the start had announced it as active. The refusal
+ * leaves lastActiveAt alone: it is not a use of the session.
  */
 export function suspendRefusedSession(sessionId: string): void {
-  db.update(agentSessions)
+  const row = db
+    .update(agentSessions)
     .set({ status: 'suspended' })
     .where(eq(agentSessions.id, sessionId))
-    .run();
+    .returning({ workItemId: agentSessions.workItemId })
+    .get();
+  if (row) announceSessionsChanged(row.workItemId);
 }

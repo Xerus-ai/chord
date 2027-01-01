@@ -13,8 +13,7 @@ import {
 export function useSidebarSummaries(workItemIds: string[]) {
   const stableKey = workItemIds.join(',');
   // The caller rebuilds its id array on every 5s poll. Deriving the ids from
-  // the key keeps the identity stable, so the session listeners below are
-  // registered once per real membership change instead of once per poll.
+  // the key keeps their identity stable between real membership changes.
   const ids = useMemo(() => (stableKey === '' ? [] : stableKey.split(',')), [stableKey]);
 
   // Each lane's +/− is counted against Settings › Git › Compare base, so a

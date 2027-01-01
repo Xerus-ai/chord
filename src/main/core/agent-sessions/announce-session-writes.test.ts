@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { removeDirSync } from '@main/lib/remove-dir-sync';
@@ -50,12 +50,17 @@ const { agentSessions, repos, workItems, workItemWorktrees } = await import(
 const { AgentEventBridge } = await import('@main/core/chat-messages/agent-event-bridge');
 const { sendMessageToAgent } = await import('@main/core/chat-messages/send-to-agent');
 const { listActiveSessions } = await import('@main/core/work-items/active-sessions');
+const { startSession } = await import('@main/core/work-items/session-service');
 const { detectTerminalShells } = await import('@main/core/terminal-shells/detect-terminal-shells');
 const { agentSessionsController } = await import('./controller');
 const { turnOffArtifactTools } = await import('@main/core/acp/_testing/acp-test-chat');
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'chord-announce-writes-')));
 const WORK_ITEM_ID = 'wi-announce';
+const gitFolder =
+  process.platform === 'win32'
+    ? dirname(execFileSync('where.exe', ['git'], { encoding: 'utf8' }).split(/\r?\n/)[0])
+    : '';
 
 function readRows(workItemId: string) {
   return db
@@ -112,11 +117,15 @@ async function insertChat(id: string, status: string): Promise<void> {
   });
 }
 
-/** No agent is on the PATH, so its start fails once the row is written. */
+/**
+ * No agent is on the PATH, so its start fails once the row is written. Windows finds git only
+ * there, and a terminal reads its lane with git before its agent starts. One name for the variable:
+ * on Windows `Path` is the same one, and restoring it under both would leave it empty.
+ */
 function withoutAgents(): void {
-  const empty = join(root, 'empty-bin');
-  mkdirSync(empty, { recursive: true });
-  for (const name of ['PATH', 'Path']) vi.stubEnv(name, empty);
+  const bin = join(root, 'empty-bin');
+  mkdirSync(bin, { recursive: true });
+  vi.stubEnv('PATH', process.platform === 'win32' ? gitFolder : bin);
 }
 
 describe('writes of a session row reach the renderer', () => {
@@ -168,6 +177,29 @@ describe('writes of a session row reach the renderer', () => {
 
     expect(sent.success).toBe(false);
     expect(announced.at(-1)?.rows).toEqual(readRows(WORK_ITEM_ID));
+  });
+
+  // A message marks the chat active before its start, which a lane being removed then refuses.
+  it('announces a chat that reads as stopped because its lane is being removed', async () => {
+    await insertChat('chat-refused', 'active');
+    await db.update(workItemWorktrees).set({ archivedAt: 1 });
+
+    await expect(
+      startSession('chat-refused', WORK_ITEM_ID, {
+        cwd: root,
+        providerId: 'opencode',
+        kind: 'chat',
+        taskEnvVars: {},
+      })
+    ).rejects.toThrow();
+
+    expect(announced).toEqual([
+      {
+        workItemId: WORK_ITEM_ID,
+        topic: undefined,
+        rows: [{ id: 'chat-refused', status: 'suspended', lastTurnStatus: null }],
+      },
+    ]);
   });
 
   // Its tab resumes a terminal that is not running, so a row shown before the
