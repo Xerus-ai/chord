@@ -37,6 +37,7 @@ import type {
   ChatMessageBulkQueuePayload,
   SyncEntityType,
 } from './sync-queue-entities';
+import { NonRetryableSyncError, RequestNotSentError } from './sync-queue-errors';
 import { markWorkItemOwnedByAnotherAccount } from './work-item-account-ownership';
 import { announceWorkItemCloudCreated } from './work-item-cloud-created';
 
@@ -49,15 +50,6 @@ import { announceWorkItemCloudCreated } from './work-item-cloud-created';
 const SYNC_STAMP_BATCH = 500;
 
 type SyncOperation = 'create' | 'update' | 'delete';
-
-// Thrown by sendSyncOperation for a row that can NEVER succeed — an unsupported
-// operation/entity combination, or a payload the client itself produced wrong.
-// The drain loop marks these 'failed' immediately instead of reverting them to
-// 'pending', which is what a genuine (transient) network throw does. Without
-// this split a single poison row — always eligible because a bare revert adds
-// no backoff, and always first because it sorts by ascending id —
-// re-throws every cycle and blocks every later op behind it forever.
-export class NonRetryableSyncError extends Error {}
 
 function nowSeconds(): number {
   return Math.floor(Date.now() / 1000);
@@ -176,9 +168,8 @@ export async function sendSyncOperation(
       if (!orgId) {
         // drainEligible never selects a work-item create without a
         // resolved org; reaching here is a filter bug, and the row itself
-        // is fine — throw plain Error so it defers as transient rather
-        // than failing out permanently.
-        throw new Error('work_item create drained without a resolved org');
+        // is fine — it waits for the org instead of failing out.
+        throw new RequestNotSentError('work_item create drained without a resolved org');
       }
       const payload = JSON.parse(row.payload) as Omit<CloudWorkItemCreateBody, 'id'>;
       const result = await createCloudWorkItem(orgId, { id: row.entityId, ...payload });

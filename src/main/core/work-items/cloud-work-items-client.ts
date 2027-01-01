@@ -12,6 +12,7 @@ import {
 } from '@main/core/account/services/chord-account-service';
 import { serverTraffic, ServerTrafficPausedError } from '@main/core/app/server-traffic';
 import { KV } from '@main/db/kv';
+import { NonRetryableSyncError, RequestNotSentError } from './sync-queue-errors';
 
 const REQUEST_TIMEOUT_MS = 10_000;
 
@@ -110,8 +111,19 @@ export function toCloudWorkItemPatchBody(updates: {
 
 export function cloudApiBase(): string {
   const base = process.env.CHORD_CLOUD_API_URL?.trim();
-  if (!base) throw new Error('CHORD_CLOUD_API_URL is not configured');
+  if (!base) throw new RequestNotSentError('CHORD_CLOUD_API_URL is not configured');
+  if (!URL.canParse(base)) throw new RequestNotSentError('CHORD_CLOUD_API_URL is not a URL');
   return base;
+}
+
+async function readAccessToken(): Promise<string | null> {
+  try {
+    return await chordAccountService.getAccessToken();
+  } catch (error) {
+    throw new RequestNotSentError(`The stored session could not be read: ${String(error)}`, {
+      cause: error,
+    });
+  }
 }
 
 /** `timeoutMs` is for the few requests that carry large bodies (a page view is up to 8 MiB). */
@@ -124,8 +136,8 @@ export async function cloudFetch(
   // senders' own checks do not cover (an agent's publish, an RPC) is refused too
   // while the server has turned this version away.
   if (!serverTraffic.isOpen()) throw new ServerTrafficPausedError(path);
-  const token = await chordAccountService.getAccessToken();
-  if (!token) throw new Error('Not signed in');
+  const token = await readAccessToken();
+  if (!token) throw new RequestNotSentError('Not signed in');
 
   return fetch(`${cloudApiBase()}${path}`, {
     ...init,
@@ -215,6 +227,32 @@ export async function fetchCloudWorkItemMemberSummary(): Promise<WorkItemMemberS
   return (await res.json()) as WorkItemMemberSummary[];
 }
 
+const AcceptedWorkItemSchema = z.object({ version_number: z.number().int() });
+
+/**
+ * The version of the row a 2xx reply says the server now holds. A body that is
+ * not that row fails the operation for good (NonRetryableSyncError); a
+ * connection lost while reading it is thrown as fetch threw it, to be retried.
+ */
+async function readAcceptedVersion(res: Response): Promise<number> {
+  let body: unknown;
+  try {
+    body = await res.json();
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    throw new NonRetryableSyncError(
+      `Unexpected server reply (HTTP ${res.status}): the body is not JSON: ${error.message}`
+    );
+  }
+  const row = AcceptedWorkItemSchema.safeParse(body);
+  if (!row.success) {
+    throw new NonRetryableSyncError(
+      `Unexpected server reply (HTTP ${res.status}): ${row.error.message}`
+    );
+  }
+  return row.data.version_number;
+}
+
 // Success carries the accepted row's version_number so the queue can stamp
 // the local row as synced (cloud_id, synced_at, cloud_version) — 201 for a
 // fresh insert, 200 when the server already held the caller's own id (its
@@ -234,8 +272,7 @@ export async function createCloudWorkItem(
     body: JSON.stringify({ ...body, org_id: orgId }),
   });
   if (res.ok) {
-    const row = (await res.json()) as { version_number: number };
-    return { ok: true, version_number: row.version_number };
+    return { ok: true, version_number: await readAcceptedVersion(res) };
   }
   const bodyText = await res.text();
   if (res.status === 409) {
@@ -281,8 +318,7 @@ export async function updateCloudWorkItem(
   });
 
   if (res.ok) {
-    const updated = (await res.json()) as { version_number: number };
-    return { ok: true, version_number: updated.version_number };
+    return { ok: true, version_number: await readAcceptedVersion(res) };
   }
 
   if (res.status === 409) {
