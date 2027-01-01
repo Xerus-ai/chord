@@ -21,8 +21,8 @@ const accountKV = new KV<{ profile: CachedProfile }>('account');
 // `terminal` (ARCH-3b, additive — every existing failure path leaves it
 // undefined and is handled exactly as before) marks a failure the normal
 // retry-with-backoff ladder must not run on: the operation already retried
-// as much as it usefully could and the outcome is final. Currently only
-// sendWorkItemUpdate's double-CAS-conflict case sets it.
+// as much as it usefully could and the outcome is final: sendWorkItemUpdate's
+// double CAS conflict, and a 409 whose current version cannot be read.
 export type SendResult =
   | { ok: true }
   | { ok: false; status: number; body: string; terminal?: boolean };
@@ -281,14 +281,32 @@ export async function createCloudWorkItem(
   return { ok: false, status: res.status, body: bodyText };
 }
 
-// Richer than SendResult on purpose: the CAS retry in sync-queue-service.ts
+// Richer than SendResult on purpose: the CAS retry in sync-queue-send.ts
 // needs the accepted version_number on success (to stamp WorkItemRow.
 // cloudVersion) and the server's current version_number on a 409 (to retry
 // once with a fresh expected_version) — plain {ok, status, body} can't carry
-// either.
+// either. `currentVersion` is set only on a 409 that names it; one that does
+// not is `terminal`, because a retry without a version is an overwrite.
 export type CloudWorkItemUpdateResult =
   | { ok: true; version_number: number }
-  | { ok: false; status: number; body: string; currentVersion?: number };
+  | { ok: false; status: number; body: string; currentVersion?: number; terminal?: boolean };
+
+/** What the sync server's 409 states (routes/work-items.ts); a proxy's 409 does not. */
+const versionConflictSchema = z.object({
+  current: z.object({ version_number: z.number().int() }),
+});
+
+const UNREADABLE_CONFLICT_QUOTE_LENGTH = 200;
+
+function readConflictVersion(text: string): number | undefined {
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  return versionConflictSchema.safeParse(body).data?.current.version_number;
+}
 
 export async function updateCloudWorkItem(
   id: string,
@@ -304,18 +322,19 @@ export async function updateCloudWorkItem(
   }
 
   if (res.status === 409) {
-    // Body is {error, current} (see routes/work-items.ts's PATCH CAS 409) —
-    // tolerate a malformed/empty body rather than throw, since this is
-    // already the error path.
-    const conflict = (await res.json().catch(() => null)) as {
-      current?: { version_number: number };
-    } | null;
-    return {
-      ok: false,
-      status: 409,
-      body: 'Version conflict',
-      currentVersion: conflict?.current?.version_number,
-    };
+    // The body is read outside the parse: a connection lost inside it throws,
+    // which the queue defers as a network failure.
+    const text = await res.text();
+    const currentVersion = readConflictVersion(text);
+    if (currentVersion === undefined) {
+      return {
+        ok: false,
+        status: 409,
+        body: `Conflict response unreadable; local changes were not applied. HTTP 409: ${text.slice(0, UNREADABLE_CONFLICT_QUOTE_LENGTH)}`,
+        terminal: true,
+      };
+    }
+    return { ok: false, status: 409, body: 'Version conflict', currentVersion };
   }
 
   const text = await res.text();
