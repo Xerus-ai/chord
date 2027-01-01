@@ -5,9 +5,10 @@ import type {
   Hocuspocus,
   onAuthenticatePayload,
   onUpgradePayload,
+  WebSocketLike,
 } from '@hocuspocus/server';
 import { ipKeyGenerator } from 'express-rate-limit';
-import { WebSocketServer } from 'ws';
+import { WebSocketServer, type WebSocket } from 'ws';
 import { CollabSocketBudget, MAX_FRAME_BYTES } from './collab-socket-budget.js';
 import { clientIp, readTrustedProxyHops } from './middleware/client-ip.js';
 
@@ -17,6 +18,10 @@ import { clientIp, readTrustedProxyHops } from './middleware/client-ip.js';
 const MAX_WAITING_SOCKETS_PER_IP = 50;
 // The same, counting the sockets that were refused a document and stay open.
 const MAX_UNJOINED_SOCKETS_PER_IP = 500;
+
+// Node cuts small Buffers from shared 8 KB blocks, and an answer of a few bytes that a
+// client leaves unread would keep a whole block. On its own it costs what is counted for it.
+Buffer.poolSize = 0;
 
 /**
  * The way into the collab server. Hocuspocus authenticates per document, after
@@ -34,6 +39,8 @@ export function createCollabGate<Context>(
     noServer: true,
     maxPayload: MAX_FRAME_BYTES,
     handleProtocols: () => false,
+    // The budget answers pings: `ws` would do it without looking at what is still unread.
+    autoPong: false,
   });
   // By the Request each socket is handed to Hocuspocus with, which every hook gets back.
   const budgets = new WeakMap<Request, CollabSocketBudget>();
@@ -67,12 +74,13 @@ export function createCollabGate<Context>(
         joinedOrClosed: unjoined.add(ip),
       });
       budgets.set(request, budget);
-      const connection = hocuspocus.handleConnection(ws, request);
+      const connection = hocuspocus.handleConnection(limitUnread(ws, budget), request);
       ws.on('message', (data) => {
         // `ws` hands a message over as one Buffer unless binaryType is changed.
         const frame = data as Buffer;
         if (budget.admits(frame)) connection.handleMessage(frame);
       });
+      ws.on('ping', (payload) => budget.pong(payload));
       ws.on('error', (err) => console.error('[hocuspocus] socket error:', err.message));
       ws.on('close', (code, reason) => {
         budget.release();
@@ -103,6 +111,17 @@ export function createCollabGate<Context>(
     async connected({ connection }: connectedPayload<Context>): Promise<void> {
       budgets.get(connection.request)!.documentJoined(connection);
     },
+  };
+}
+
+/** The socket as Hocuspocus sees it: it sends without looking at what is still unread. */
+function limitUnread(ws: WebSocket, budget: CollabSocketBudget): WebSocketLike {
+  return {
+    get readyState() {
+      return ws.readyState;
+    },
+    send: (message: Uint8Array) => budget.send(message),
+    close: (code, reason) => ws.close(code, reason),
   };
 }
 
