@@ -37,13 +37,14 @@ function isUnusableReply(cause: unknown): boolean {
   return code !== undefined && UNDECODABLE_BODY_CODE.test(code);
 }
 
-/** True when no request was made, so the error says nothing about the row or the server. */
-export function isNotSentError(error: unknown): boolean {
-  return error instanceof RequestNotSentError || error instanceof ServerTrafficPausedError;
-}
-
-/** True when a request was made and no reply came: a lost connection, or none in time. */
-export function isNoReplyError(error: unknown): boolean {
+/**
+ * True when the whole cycle must wait and the row keeps its retries: the server
+ * was not reached, did not answer in time, or was not asked.
+ */
+export function isDeferredSendError(error: unknown): boolean {
+  if (error instanceof RequestNotSentError || error instanceof ServerTrafficPausedError) {
+    return true;
+  }
   if (!(error instanceof Error)) return false;
   if (error.name === 'AbortError' || error.name === 'TimeoutError') return true;
   return (

@@ -8,9 +8,8 @@ import {
   WORK_ITEM_CHILD_ENTITIES,
   type SyncEntityType,
 } from './sync-queue-entities';
-import { isNoReplyError, isNotSentError, NonRetryableSyncError } from './sync-queue-errors';
+import { isDeferredSendError, NonRetryableSyncError } from './sync-queue-errors';
 import { purgeChildOperations } from './sync-queue-writes';
-import { syncServerAnswers } from './sync-server-health';
 
 /**
  * One sync-queue row through a drain (split from sync-queue-service.ts,
@@ -89,16 +88,8 @@ export async function processSyncRow(
 
     // The server was not reached, or not asked (signed out, or the version gate
     // closed between the claim and the send): every row would meet the same, so
-    // revert without consuming a retry and stop the cycle. Not for a row that was
-    // attempted before and gets no reply again while the server does answer: put
-    // back with no backoff it is first in line every cycle, and nothing behind it
-    // is ever sent (devstation-8ou1). A row claimed but not sent, or revived, also
-    // counts as attempted: it may spend a retry on its first lost reply.
-    const attemptedBefore = selected.lastAttemptedAt !== null;
-    if (
-      isNotSentError(error) ||
-      (isNoReplyError(error) && !(attemptedBefore && (await syncServerAnswers())))
-    ) {
+    // revert without consuming a retry and stop the cycle.
+    if (isDeferredSendError(error)) {
       db.update(syncQueue).set({ status: 'pending' }).where(eq(syncQueue.id, row.id)).run();
       log.warn('[sync-queue] transient send failure, deferring batch', {
         id: row.id,
