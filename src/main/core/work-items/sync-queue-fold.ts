@@ -1,7 +1,6 @@
 import { and, asc, count, eq, gt, inArray, sql } from 'drizzle-orm';
-import { db } from '@main/db/client';
+import type { db } from '@main/db/client';
 import { syncQueue, type SyncQueueRow } from '@main/db/schema-sync';
-import { workItems } from '@main/db/schema-work-items';
 import {
   ATTEMPTED_NO_BACKOFF,
   mergeQueuePayloads,
@@ -10,10 +9,11 @@ import {
 } from './sync-queue-entities';
 
 /**
- * One undelivered change per item (devstation-zb8y.14). A row in flight cannot
- * take a newer edit in, so that edit gets a row of its own; once the first
- * comes back undelivered the two are folded here, newer values over older ones.
- * Left apart, the older one backs off, is sent last and wins in the cloud.
+ * No undelivered change is sent over a newer one (devstation-zb8y.14). A row in
+ * flight cannot take a newer edit in, so that edit gets a row of its own; the
+ * first may come back undelivered, back off and be sent last. So whenever an
+ * item's rows are written, those at rest are folded: an older one never keeps a
+ * value that a newer one sets.
  */
 
 type Tx = Pick<typeof db, 'select' | 'update' | 'delete'>;
@@ -38,7 +38,7 @@ export function foldQueuedRows(tx: Tx, entityType: SyncEntityType, entityId: str
     .orderBy(asc(syncQueue.id))
     .all();
   if (rows.length < 2) return;
-  if (entityType === 'work_item') foldWorkItemRows(tx, entityId, rows);
+  if (entityType === 'work_item') foldWorkItemRows(tx, rows);
   else joinRows(tx, entityType, rows, rows.find(isPending) ?? rows.at(-1)!);
 }
 
@@ -55,66 +55,35 @@ export function foldAllQueuedRows(tx: Tx): void {
 }
 
 /**
- * A work item's create and its updates are different requests. The server
- * answers a repeated create with the item it stored and ignores what the repeat
- * carries, so a create takes edits in only while the cloud cannot have the item;
- * after that they wait behind it in one update.
+ * A create takes no update in: the server ignores what a repeated create
+ * carries, a create has no pull request fields, and its snapshot may have been
+ * read before an edit that is queued already. The updates wait behind it
+ * (sync-queue-eligible-rows.ts).
+ *
+ * Updates are not joined either: a field the server refuses would take the
+ * others down with it. An older one gives up what a newer one sets, so no two
+ * share a field and their order does not matter.
  */
-function foldWorkItemRows(tx: Tx, entityId: string, rows: SyncQueueRow[]): void {
-  dropReplacedFields(tx, rows);
-  const pending = rows.filter(isPending);
+function foldWorkItemRows(tx: Tx, rows: SyncQueueRow[]): void {
   const creates = rows.filter((row) => row.operation === 'create');
-  const updates = pending.filter((row) => row.operation === 'update');
-  const create = creates.find(isPending) ?? creates.at(-1);
-
-  if (create && isPending(create) && !mayBeInCloud(tx, entityId, creates)) {
-    joinRows(tx, 'work_item', pending, create);
-    return;
+  if (creates.length > 1) {
+    joinRows(tx, 'work_item', creates, creates.find(isPending) ?? creates.at(-1)!);
   }
-  if (create) joinRows(tx, 'work_item', creates, create);
-  if (updates.length > 0) joinRows(tx, 'work_item', updates, updates[0]);
+  dropReplacedFields(
+    tx,
+    rows.filter((row) => row.operation === 'update')
+  );
 }
 
-function mayBeInCloud(tx: Tx, entityId: string, creates: SyncQueueRow[]): boolean {
-  if (creates.some((row) => row.lastAttemptedAt !== null)) return true;
-  const inFlight = tx
-    .select({ id: syncQueue.id })
-    .from(syncQueue)
-    .where(
-      and(
-        eq(syncQueue.entityType, 'work_item'),
-        eq(syncQueue.entityId, entityId),
-        eq(syncQueue.operation, 'create'),
-        eq(syncQueue.status, 'processing')
-      )
-    )
-    .get();
-  if (inFlight) return true;
-  const item = tx
-    .select({ cloudId: workItems.cloudId })
-    .from(workItems)
-    .where(eq(workItems.id, entityId))
-    .get();
-  return item !== undefined && item.cloudId !== null;
-}
-
-/**
- * A failed update gives up what a newer waiting row sets, or "Retry all" would
- * send the older value last. The rest stays failed and is not added to the
- * newer row: a field the server refuses would fail that one too.
- */
-function dropReplacedFields(tx: Tx, rows: SyncQueueRow[]): void {
-  for (const failed of rows) {
-    if (isPending(failed) || failed.operation !== 'update') continue;
-    const replaced = new Set(
-      rows
-        .filter((row) => isPending(row) && row.id > failed.id)
-        .flatMap((row) => Object.keys(payloadOf(row)))
-    );
-    const fields = Object.entries(payloadOf(failed));
+/** Takes from each update the fields a newer one sets; deletes it when none is left. */
+function dropReplacedFields(tx: Tx, updates: SyncQueueRow[]): void {
+  const replaced = new Set<string>();
+  for (const update of [...updates].reverse()) {
+    const fields = Object.entries(payloadOf(update));
     const kept = fields.filter(([field]) => !replaced.has(field));
+    for (const [field] of fields) replaced.add(field);
     if (kept.length === fields.length) continue;
-    const row = eq(syncQueue.id, failed.id);
+    const row = eq(syncQueue.id, update.id);
     if (kept.length === 0) tx.delete(syncQueue).where(row).run();
     else {
       const payload = JSON.stringify(Object.fromEntries(kept));

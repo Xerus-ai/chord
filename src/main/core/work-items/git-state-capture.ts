@@ -243,12 +243,9 @@ export class GitStateCaptureService implements IInitializable, IDisposable {
   }
 
   private mostRecentGitStatePushStatus(workItemId: string): 'none' | 'in_flight' | 'failed' {
-    // Most recent by id, not "any row": a permanently-failed row is never
-    // deleted (only enqueueGitState's merge-into-pending can reuse a row,
-    // per sync-queue-service.ts's mergeOrInsert — a 'failed' row doesn't
-    // qualify, so the next push after a failure inserts a fresh one). Without
-    // ordering, a stale failed row from long ago would keep matching forever
-    // and permanently block promotion even after later pushes succeed.
+    // Most recent by id, not "any row": a push in flight takes no newer snapshot
+    // in, so an item can have two rows, and the later one decides. At rest they
+    // are folded into one (sync-queue-fold.ts).
     const [row] = db
       .select({ status: syncQueue.status })
       .from(syncQueue)

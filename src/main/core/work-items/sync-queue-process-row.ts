@@ -187,7 +187,7 @@ export async function processSyncRow(
   return { proceed: true, delivered: false };
 }
 
-/** Ends an undelivered row's send: newer edits that came meanwhile are folded into it. */
+/** Ends an undelivered row's send: it is folded with the newer edits that came meanwhile. */
 function putBack(row: SyncQueueRow, outcome: Partial<SyncQueueRow>): void {
   db.transaction((tx) => {
     tx.update(syncQueue).set(outcome).where(eq(syncQueue.id, row.id)).run();

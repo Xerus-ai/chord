@@ -18,8 +18,8 @@ const BACKOFF_BASE_SECONDS = 5;
  *   child whose orphan clock started on an earlier launch is failed out by
  *   that one 404 — a false "N failed" until the parent settles
  *   (devstation-as2).
- * - An update of a work item waits for that item's create too: a create that
- *   was sent does not take later edits in (sync-queue-fold.ts).
+ * - An update of a work item waits for that item's create too: a create takes
+ *   no edit in (sync-queue-fold.ts).
  * - With no resolvable org, work-item creates (the only org-scoped send) are
  *   held back too; their children then wait by the rule above. Everything
  *   else drains normally.

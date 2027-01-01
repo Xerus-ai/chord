@@ -1,7 +1,7 @@
 import { and, eq, inArray, or, sql } from 'drizzle-orm';
 import { chordAccountService } from '@main/core/account/services/chord-account-service';
 import { db } from '@main/db/client';
-import { syncQueue, type SyncQueueRow } from '@main/db/schema-sync';
+import { syncQueue } from '@main/db/schema-sync';
 import { log } from '@main/lib/logger';
 import {
   WORK_ITEM_CHILD_ENTITIES,
@@ -66,11 +66,6 @@ export function mergeOrInsertQueueRow<E extends SyncEntityType>(
   });
 }
 
-/** A create no drain has claimed: the cloud cannot have the item from it. */
-function isUntriedCreate(row: SyncQueueRow): boolean {
-  return row.operation === 'create' && row.lastAttemptedAt === null;
-}
-
 /**
  * Queues a work item's cloud delete in place of everything still queued for
  * it. Rows of every status go: a failed create left behind is revived by
@@ -78,8 +73,8 @@ function isUntriedCreate(row: SyncQueueRow): boolean {
  * records its outcome by row id, which does nothing once the row is gone.
  *
  * `cloudId` is the deleted row's cloud_id. Nothing is queued when the item
- * never left this machine: no cloud_id, and only an untried create to drop. A
- * create the server answered with an error does not prove that (a gateway's 504
+ * never left this machine: no cloud_id, and a create to drop that, like the
+ * edits waiting behind it, no drain has claimed. A create the server answered with an error does not prove that (a gateway's 504
  * can hide a stored item), and deleting an item the cloud lacks counts as
  * delivered, so after any attempt the delete is sent.
  */
@@ -97,7 +92,9 @@ export function insertWorkItemDeleteRow(entityId: string, cloudId: string | null
     purgeChildOperations(tx, entityId);
 
     const neverSent =
-      cloudId === null && superseded.length > 0 && superseded.every(isUntriedCreate);
+      cloudId === null &&
+      superseded.some((row) => row.operation === 'create') &&
+      superseded.every((row) => row.lastAttemptedAt === null);
     if (neverSent) return;
 
     tx.insert(syncQueue)
