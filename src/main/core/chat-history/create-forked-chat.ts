@@ -111,26 +111,31 @@ export async function createForkedChat(args: {
     cwd: args.lane.cwd,
     worktreeId: args.lane.id,
   });
-  const turnIds = copyThreadToSession({
-    workItemId,
-    sourceSessionId: session.id,
-    targetTurnId: turnId,
-    sessionId,
-    head: {
-      content: `Forked from ${sourceTitle}`,
-      metadata: {
-        event: FORKED_FROM_EVENT,
-        sourceSessionId: session.id,
-        sourceTurnId: turnId,
-        sourceTitle,
-        forkedAt: turnRow.createdAt,
+  try {
+    const turnIds = copyThreadToSession({
+      workItemId,
+      sourceSessionId: session.id,
+      targetTurnId: turnId,
+      sessionId,
+      head: {
+        content: `Forked from ${sourceTitle}`,
+        metadata: {
+          event: FORKED_FROM_EVENT,
+          sourceSessionId: session.id,
+          sourceTurnId: turnId,
+          sourceTitle,
+          forkedAt: turnRow.createdAt,
+        },
       },
-    },
-    mapRef: args.fork.mapRef,
-  });
-  await copyTurnCheckpoints(workItemId, turnIds, sessionId, args.lane.path, args.checkpointLane);
+      mapRef: args.fork.mapRef,
+    });
+    await copyTurnCheckpoints(workItemId, turnIds, sessionId, args.lane.path, args.checkpointLane);
+  } finally {
+    // Only now: its tab would otherwise open on a half-copied thread. A copy
+    // that fails leaves the row behind, so that is announced too.
+    announceSessionsChanged(workItemId);
+  }
 
   scheduleSessionCloudSync(workItemId);
-  announceSessionsChanged(workItemId);
   return sessionId;
 }

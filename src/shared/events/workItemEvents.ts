@@ -10,6 +10,9 @@ export const workItemProvisionChangedChannel = defineEvent<{
   error?: LaneProvisionError;
 }>('work-item:provision-changed');
 
+/** Main can serve a lane's git and file reads now; one that failed before is worth asking again. */
+export const laneRegisteredChannel = defineEvent<{ worktreeId: string }>('lane:registered');
+
 export type LaneSetupStatus = 'pending' | 'running' | 'ok' | 'failed' | 'skipped';
 
 /** A lane's `.chord.json` setup moved to a new state (worktrees/lane-setup.ts). */

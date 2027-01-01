@@ -269,11 +269,6 @@
       "count": 1
     }
   },
-  "src/main/core/pty/local-pty.test.ts": {
-    "chord/no-silent-catch": {
-      "count": 1
-    }
-  },
   "src/main/core/pty/ssh2-pty.ts": {
     "chord/no-silent-catch": {
       "count": 1
@@ -282,11 +277,6 @@
   "src/main/core/repo-config/read-team-config.test.ts": {
     "chord/no-silent-catch": {
       "count": 1
-    }
-  },
-  "src/main/core/repo-config/resolve-lane-base.ts": {
-    "chord/no-silent-catch": {
-      "count": 2
     }
   },
   "src/main/core/repos/detect-repo-icon-file.ts": {
@@ -465,11 +455,6 @@
     }
   },
   "src/renderer/features/work-list/use-owner-palette-listeners.ts": {
-    "chord/no-silent-catch": {
-      "count": 1
-    }
-  },
-  "src/renderer/features/work-list/use-work-item-sessions.ts": {
     "chord/no-silent-catch": {
       "count": 1
     }

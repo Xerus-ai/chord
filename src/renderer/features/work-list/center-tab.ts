@@ -7,9 +7,8 @@ export type CenterTab = StripTab;
 
 /**
  * A chat-agent or terminal session transcript. Session tabs are stored in the
- * strip alongside documents. Never a preview, and closing one is not this
- * module's job — the caller tells `rpc.agentSessions.markDone` first, then
- * calls `closeTab`.
+ * strip alongside documents. Never a preview, and ending the session behind a
+ * closed one is not this module's job (`useWorkItemSessions.closeSession`).
  */
 export type SessionTab = { kind: 'session'; sessionId: string };
 

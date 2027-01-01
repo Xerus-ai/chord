@@ -81,8 +81,8 @@ function restingSessionWord(session: AgentSessionRow): string {
  * "when did I last touch it" is the question a user brings to a session list.
  *
  * Ties fall back to creation time: `last_active_at` is second-granularity, so
- * two sessions touched in the same second would otherwise swap places between
- * the panel's five-second polls.
+ * two sessions touched in the same second would otherwise swap places from
+ * one read to the next.
  */
 export function orderSessionRows(sessions: readonly AgentSessionRow[]): AgentSessionRow[] {
   return [...sessions].sort(

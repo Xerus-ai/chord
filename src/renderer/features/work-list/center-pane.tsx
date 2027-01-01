@@ -1,3 +1,4 @@
+import { Button } from '@renderer/lib/ui/button';
 import { cn } from '@renderer/utils/utils';
 import type { CenterPane as CenterPaneNode } from './center-layout';
 import { isDocumentTab } from './center-tab';
@@ -49,6 +50,12 @@ export function CenterPane({ pane, showFocus, layout }: CenterPaneProps) {
         tab.kind === 'session' && sessionsById.has(tab.sessionId) ? [tab.sessionId] : []
       )
     : [];
+  const unread = host.sessions?.unread;
+  const activeIsUnread = active?.kind === 'session' && !sessionsById?.has(active.sessionId);
+  const isEmpty = pane.tabs.length === 0;
+  const shownUnread = isEmpty || activeIsUnread ? unread : undefined;
+  const placeholder =
+    shownUnread?.label ?? (isEmpty ? (host.sessions?.emptyLabel ?? 'Drag a tab here') : undefined);
   const focused = layout.layout.focusedPaneId === pane.id;
   const holdsWorkItemChat = useWorkItemChatPaneId() === pane.id;
 
@@ -83,9 +90,14 @@ export function CenterPane({ pane, showFocus, layout }: CenterPaneProps) {
               );
             },
           })}
-        {pane.tabs.length === 0 && !holdsWorkItemChat && (
-          <div className="flex flex-1 items-center justify-center text-body tracking-body text-text-passive">
-            {host.sessions?.emptyLabel ?? 'Drag a tab here'}
+        {placeholder && !holdsWorkItemChat && (
+          <div className="flex flex-1 flex-col items-center justify-center gap-2 px-4 text-center text-body tracking-body text-text-passive">
+            {placeholder}
+            {shownUnread?.onRetry && (
+              <Button variant="outline" size="sm" onClick={shownUnread.onRetry}>
+                Try again
+              </Button>
+            )}
           </div>
         )}
         {dropZone && (
