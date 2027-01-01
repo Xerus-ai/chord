@@ -20,6 +20,8 @@ export interface AcpTestAgent {
   pidFile: string;
   /** Where the agent appends each JSON-RPC message it receives, one per line. */
   logFile: string;
+  /** While this file exists, the agent leaves `session/new` unanswered: a launch that hangs. */
+  holdFile: string;
 }
 
 /** Prompts the agent acts on by name; any other prompt is answered with a text chunk. */
@@ -34,6 +36,8 @@ export const ACP_TEST_PROMPTS = {
   fail: 'fail',
   /** Ends the turn, then never reads its input again. */
   stopReading: 'stop reading',
+  /** Runs until `session/cancel` arrives, and stays when its input closes: only a kill ends it. */
+  outliveClose: 'outlive close',
   /** Exits with code 1 in the middle of the turn. */
   crash: 'crash',
 } as const;
@@ -125,11 +129,12 @@ export function writeAcpTestAgent(
   const script = join(dir, `${name}.cjs`);
   const pidFile = join(dir, `${name}.pids.json`);
   const logFile = join(dir, `${name}.received.jsonl`);
+  const holdFile = join(dir, `${name}.hold`);
   writeFileSync(
     script,
     [
       "const { spawn } = require('node:child_process');",
-      "const { appendFileSync, writeFileSync } = require('node:fs');",
+      "const { appendFileSync, existsSync, writeFileSync } = require('node:fs');",
       "const helper = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });",
       `writeFileSync(${JSON.stringify(pidFile)}, JSON.stringify({ agent: process.pid, helper: helper.pid }));`,
       `const failOn = ${JSON.stringify(failOn)};`,
@@ -155,6 +160,7 @@ export function writeAcpTestAgent(
       'let permissions = 0;',
       'let askingTurn = null;',
       'let runningTurn = null;',
+      'let outlivesClose = false;',
       'const prompt = (id, text) => {',
       '  if (text === prompts.fail) {',
       "    say('starting');",
@@ -167,7 +173,8 @@ export function writeAcpTestAgent(
       '    helper.kill();',
       "    endTurn(id, 'end_turn');",
       '    setTimeout(() => { while (true) {} }, 20);',
-      '  } else if (text === prompts.runUntilCancelled) {',
+      '  } else if (text === prompts.runUntilCancelled || text === prompts.outliveClose) {',
+      '    outlivesClose = text === prompts.outliveClose;',
       "    say('working');",
       '    runningTurn = id;',
       '  } else if (text === prompts.askPermission) {',
@@ -183,6 +190,10 @@ export function writeAcpTestAgent(
       "    endTurn(id, 'end_turn');",
       '  }',
       '};',
+      'const whenReleased = (reply) => {',
+      `  if (existsSync(${JSON.stringify(holdFile)})) setTimeout(whenReleased, 20, reply);`,
+      '  else reply();',
+      '};',
       'const answer = (message) => {',
       `  appendFileSync(${JSON.stringify(logFile)}, JSON.stringify(message) + '\\n');`,
       '  if (message.method === undefined) {',
@@ -195,6 +206,8 @@ export function writeAcpTestAgent(
       '    send({ id: message.id, error: { code: -32603, message: `test agent refused ${message.method}` } });',
       "  } else if (message.method === 'session/prompt') {",
       '    prompt(message.id, message.params.prompt[0].text);',
+      "  } else if (message.method === 'session/new') {",
+      '    whenReleased(() => send({ id: message.id, result: results[message.method](message.params) }));',
       '  } else {',
       '    send({ id: message.id, result: results[message.method](message.params) });',
       '  }',
@@ -206,10 +219,10 @@ export function writeAcpTestAgent(
       '  buffered = lines.pop();',
       '  for (const line of lines.filter(Boolean)) answer(JSON.parse(line));',
       '});',
-      "process.stdin.on('end', () => { helper.once('exit', () => process.exit(0)); helper.kill(); });",
+      "process.stdin.on('end', () => { if (outlivesClose) return; helper.once('exit', () => process.exit(0)); helper.kill(); });",
     ].join('\n')
   );
-  return { script, pidFile, logFile };
+  return { script, pidFile, logFile, holdFile };
 }
 
 /** What the agent has received so far, in order. */

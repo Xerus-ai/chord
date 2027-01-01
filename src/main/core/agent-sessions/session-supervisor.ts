@@ -77,15 +77,18 @@ export class SessionSupervisor {
     runtime.spawnInFlight = undefined;
   }
 
-  stop(sessionId: string): void {
+  /** Returns whether the session was running: its spawn accepted, its process not gone. */
+  stop(sessionId: string): boolean {
     const runtime = this.runtimes.get(sessionId);
-    if (!runtime) return;
+    if (!runtime) return false;
 
+    const wasRunning = runtime.active !== undefined;
     runtime.desired = false;
     runtime.spawnInFlight = undefined;
     this.clearRecoveryGraceTimer(runtime);
     runtime.active = undefined;
     runtime.consecutiveResumeExits = 0;
+    return wasRunning;
   }
 
   isDesired(sessionId: string): boolean {
