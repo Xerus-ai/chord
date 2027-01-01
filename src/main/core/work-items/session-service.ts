@@ -294,7 +294,9 @@ export function sendInput(sessionId: string, content: string): boolean {
 /**
  * Resolves once the session is gone and can be started again. A launch that
  * outlasts the wait for it (`waitForLaunchBeforeStop`) is ended when it comes
- * up; until then a start is refused.
+ * up; until then a start is refused. Only an ACP agent's process is sure to
+ * have exited by then; the others are told to go (`stop-checkout-sessions.ts`
+ * waits for the exit).
  */
 export function stopSession(sessionId: string): Promise<void> {
   return shareSessionStop(sessionId, () => endSession(sessionId));
