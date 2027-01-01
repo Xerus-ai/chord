@@ -1,4 +1,4 @@
-import { Github, Loader2, RefreshCw, Search, UserPlus } from 'lucide-react';
+import { Loader2, RefreshCw, Search, UserPlus } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { InlineNotice } from '@renderer/features/dashboard/dashboard-sections';
 import { InviteSection } from '@renderer/features/dashboard/invite-section';
@@ -20,13 +20,8 @@ import { describeLoadError } from '@renderer/lib/components/load-error-notice';
 import { rpc } from '@renderer/lib/ipc';
 import { cn } from '@renderer/utils/utils';
 
-/** 'unknown' = the team feed failed to load, so teammate presence is undetermined. */
-export type TeamPresenceStatus = 'has-team' | 'no-team' | 'unknown';
-
 interface TeamPulseSidebarProps {
   orgId: string | null;
-  githubConnected?: boolean;
-  onTeamStatus?: (status: TeamPresenceStatus) => void;
   onAction?: (key: string) => void;
 }
 
@@ -34,12 +29,7 @@ const AUTO_REFRESH_MS = 60_000;
 
 type PulseTab = 'summaries' | 'activity';
 
-export function TeamPulseSidebar({
-  orgId,
-  githubConnected,
-  onTeamStatus,
-  onAction,
-}: TeamPulseSidebarProps) {
+export function TeamPulseSidebar({ orgId, onAction }: TeamPulseSidebarProps) {
   const [summaries, setSummaries] = useState<TeamPulseSummary[]>([]);
   const [activity, setActivity] = useState<TeamActivity[]>([]);
   const [activeTab, setActiveTab] = useState<PulseTab>('summaries');
@@ -88,16 +78,6 @@ export function TeamPulseSidebar({
   useEffect(() => {
     void checkAiConnection();
   }, [checkAiConnection]);
-
-  useEffect(() => {
-    if (!initialLoadDone) return;
-    const hasTeammates = summaries.length > 0 || activity.length > 0;
-    if (fetchError && !hasTeammates) {
-      onTeamStatus?.('unknown');
-      return;
-    }
-    onTeamStatus?.(hasTeammates ? 'has-team' : 'no-team');
-  }, [initialLoadDone, summaries.length, activity.length, fetchError, onTeamStatus]);
 
   const handleGenerate = useCallback(async () => {
     if (generating) return;
@@ -272,13 +252,6 @@ export function TeamPulseSidebar({
       <div className="border-t border-border p-4">
         <h3 className="mb-2 section-header">Quick actions</h3>
         <div className="flex flex-col gap-0.5">
-          {!githubConnected && (
-            <QuickLink
-              icon={Github}
-              label="Connect GitHub"
-              onClick={() => onAction?.('connect-github')}
-            />
-          )}
           <QuickLink icon={UserPlus} label="Invite teammate" onClick={handleInviteClick} />
           <QuickLink
             icon={Search}

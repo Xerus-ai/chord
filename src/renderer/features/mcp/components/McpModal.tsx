@@ -65,6 +65,7 @@ export const McpModal: React.FC<McpModalProps> = ({
   const initial = getInitialState(mode);
   // The agents that have the server: those the form opened with and those a failed save wrote.
   const [agentsWithServer, setAgentsWithServer] = useState(initial.providers);
+  const httpHolders = isEdit && initial.transport === 'http' ? initial.providers : [];
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
@@ -280,6 +281,7 @@ export const McpModal: React.FC<McpModalProps> = ({
                       initial,
                       providers
                     )}
+                    httpHolders={httpHolders}
                     transport={transport}
                     onToggle={(id) => {
                       field.handleChange(

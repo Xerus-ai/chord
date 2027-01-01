@@ -23,7 +23,7 @@ vi.mock('@main/db/client', async () => {
   return { db: createMigratedTestDb() };
 });
 
-const root = realpathSync(mkdtempSync(join(tmpdir(), 'chord-import-session-')));
+const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'chord-import-session-')));
 const configDir = join(root, 'claude-config');
 mkdirSync(configDir, { recursive: true });
 const previousConfigDir = process.env.CLAUDE_CONFIG_DIR;
@@ -370,9 +370,9 @@ describe('importAgentSession', () => {
 
   it('refuses an agent that has no way to list or load its sessions', async () => {
     const outside = writeOutsideSession();
-    expect(await importInto(outside, { providerId: 'gemini' })).toEqual({
+    expect(await importInto(outside, { providerId: 'cursor' })).toEqual({
       success: false,
-      error: { type: 'provider_unsupported', providerId: 'gemini' },
+      error: { type: 'provider_unsupported', providerId: 'cursor' },
     });
   });
 });

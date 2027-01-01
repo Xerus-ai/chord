@@ -8,6 +8,13 @@ import type { ExecOptions, IExecutionContext } from '@main/core/execution-contex
  */
 export const QUEUED_TIMEOUT_MS = 5 * 60_000;
 
+/**
+ * How long git may take to answer from the local repository: a ref, a config
+ * file. It takes milliseconds; on a drive that stopped answering it never ends,
+ * and whoever asked would wait with it.
+ */
+export const LOCAL_READ_TIMEOUT_MS = 30_000;
+
 /** How long after its time limit a command that has not ended is given up on. */
 const GIVE_UP_AFTER_MS = 5_000;
 
@@ -29,6 +36,17 @@ function isTimeoutError(error: unknown): boolean {
 export function ranOutOfTime(error: unknown): boolean {
   const failure = error as { killed?: boolean; cause?: unknown } | undefined;
   return failure?.killed === true || isTimeoutError(error) || isTimeoutError(failure?.cause);
+}
+
+/**
+ * For a read whose failure is an answer ("there is no such ref"): `answer`,
+ * unless git never got to say so.
+ */
+export function unlessOutOfTime<T>(answer: T): (error: unknown) => T {
+  return (error) => {
+    if (ranOutOfTime(error)) throw error;
+    return answer;
+  };
 }
 
 /** `ctx` with that limit on each `exec`, for a queued operation that also reads. */

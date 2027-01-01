@@ -1,13 +1,8 @@
+import type { LiveSessionRef } from '@shared/live-session-status';
 import type { StreamItem } from '@shared/stream-items';
 import { listPendingHookPrompts } from '@main/core/agent-hooks/pending-hook-prompts';
 import type { ActiveSession } from '@main/core/work-items/active-sessions';
 import { resolveSessionWorktreeRow } from '@main/core/worktrees/worktree-lookup';
-
-export interface PendingInputSession {
-  sessionId: string;
-  workItemId: string;
-  worktreeId: string;
-}
 
 /**
  * Whether a session's live turn has a permission, question or plan card the user
@@ -30,9 +25,7 @@ function hasPendingInputItem(items: readonly StreamItem[]): boolean {
  * turn snapshot has an unanswered card, plus any live session (PTY chat or
  * terminal agent) with an unanswered hook prompt. One row per session.
  */
-export function collectPendingInputSessions(
-  active: readonly ActiveSession[]
-): PendingInputSession[] {
+export function collectPendingInputSessions(active: readonly ActiveSession[]): LiveSessionRef[] {
   const fromTurns = active
     .filter((s) => s.kind === 'chat' && s.bridge)
     .flatMap((s) => {

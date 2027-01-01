@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm';
 import type { AgentProviderId } from '@shared/agent-provider-registry';
 import { isPublishToolAvailable } from '@main/core/agent-artifact-tools/artifact-tool-availability';
 import { getAgentControlCatalog } from '@main/core/agent-catalog/catalog-service';
-import { claudeConversationExists } from '@main/core/agent-sessions/claude-conversation-store';
+import { makeClaudeResumable } from '@main/core/agent-sessions/claude-conversation-store';
 import { forgetEndedSession } from '@main/core/agent-sessions/forget-ended-session';
 import {
   launchConfigChanged,
@@ -13,9 +13,10 @@ import { prependPlatformContext } from '@main/core/artifacts/platform-instructio
 import type * as ActiveSessions from '@main/core/work-items/active-sessions';
 import type * as SessionService from '@main/core/work-items/session-service';
 import type * as SessionTaskEnv from '@main/core/work-items/session-task-env';
+import { LaneClosedError } from '@main/core/worktrees/lane-removal';
 import { laneSessionCwd, resolveSessionWorktreeRow } from '@main/core/worktrees/worktree-lookup';
 import { db } from '@main/db/client';
-import { agentSessions, type AgentSessionRow, type workItems } from '@main/db/schema-work-items';
+import { agentSessions, type workItems } from '@main/db/schema-work-items';
 import { log } from '@main/lib/logger';
 import { noteMessageDelivered } from './note-message-delivered';
 import {
@@ -25,15 +26,7 @@ import {
 } from './resolve-chat-session';
 import { runExclusivePerSession, runExclusivePerWorkItem } from './send-locks';
 import type { ThreadDigest } from './thread-digest';
-
-/** Thrown to signal `worktree_archived` out of a deep, lock-scoped callback
-    without smuggling the type through a generic Error message string. */
-export class WorktreeArchivedError extends Error {
-  constructor(sessionId: string) {
-    super(`Worktree for session ${sessionId} is archived`);
-    this.name = 'WorktreeArchivedError';
-  }
-}
+import { validateTargetSession, type TargetSessionError } from './validate-target-session';
 
 /**
  * The chat is registered but takes no input: it is being stopped. The sender is
@@ -44,6 +37,14 @@ export class ChatStoppingError extends Error {
   constructor() {
     super('This chat is still stopping. Your message was saved — send it again in a moment.');
     this.name = 'ChatStoppingError';
+  }
+}
+
+/** The targeted chat ended, or was removed, while the message waited for it. */
+export class TargetSessionRefusedError extends Error {
+  constructor(readonly refusal: TargetSessionError) {
+    super(refusal.message);
+    this.name = 'TargetSessionRefusedError';
   }
 }
 
@@ -112,17 +113,20 @@ export async function deliverToLiveSession(
  * exact row in its own worktree). Locked per SESSION id: two sends to the
  * same suspended session must not both start a process for it, but a send to
  * a DIFFERENT session on the same work item must not wait behind it.
+ *
+ * Takes the session's id, not its row: a Reset holds the same lock and gives the
+ * chat another conversation, so the row is read once the lock is held.
  */
 export async function deliverToTargetSession(
   sessionService: SessionServiceModule,
-  targetRow: AgentSessionRow,
+  sessionId: string,
   providerId: AgentProviderId,
   item: WorkItemRow,
   digest: ThreadDigest,
   content: string,
   isSlashCommand: boolean
 ): Promise<void> {
-  const live = sessionService.getActiveSession(targetRow.id);
+  const live = sessionService.getActiveSession(sessionId);
   if (live) {
     const sent = await deliverToLiveSession(
       sessionService,
@@ -136,13 +140,13 @@ export async function deliverToTargetSession(
     if (sent) return;
   }
 
-  await runExclusivePerSession(targetRow.id, async () => {
+  await runExclusivePerSession(sessionId, async () => {
     // Re-check under the lock: a concurrent call (or the stop above) may
     // already have a fresh process running for this session id.
-    const nowLive = sessionService.getActiveSession(targetRow.id);
+    const nowLive = sessionService.getActiveSession(sessionId);
     if (nowLive) {
       const sent = sessionService.sendInput(
-        targetRow.id,
+        sessionId,
         isSlashCommand ? content : digest.wrap(content)
       );
       if (!sent) throw new ChatStoppingError();
@@ -150,8 +154,18 @@ export async function deliverToTargetSession(
       return;
     }
 
-    const cwdResult = resolveTargetSessionCwd(targetRow.id);
-    if (!cwdResult.success) throw new WorktreeArchivedError(targetRow.id);
+    const [row] = await db
+      .select()
+      .from(agentSessions)
+      .where(eq(agentSessions.id, sessionId))
+      .limit(1);
+    // Checked again: the chat may have ended or been removed during the wait.
+    const target = validateTargetSession(row, item.id);
+    if (!target.success) throw new TargetSessionRefusedError(target.error);
+    const { externalSessionId } = target.data;
+
+    const cwdResult = resolveTargetSessionCwd(sessionId);
+    if (!cwdResult.success) throw new LaneClosedError();
     const cwd = cwdResult.data;
 
     const enrichedPrompt = isSlashCommand
@@ -163,21 +177,21 @@ export async function deliverToTargetSession(
     const now = Math.floor(Date.now() / 1000);
     log.info('sendToAgent: resuming explicitly targeted chat session', {
       workItemId: item.id,
-      sessionId: targetRow.id,
+      sessionId,
     });
     await db
       .update(agentSessions)
       .set({ status: 'active', lastActiveAt: now })
-      .where(eq(agentSessions.id, targetRow.id));
+      .where(eq(agentSessions.id, sessionId));
 
-    await sessionService.startSession(targetRow.id, item.id, {
+    await sessionService.startSession(sessionId, item.id, {
       cwd,
       providerId,
       kind: 'chat',
       initialPrompt: enrichedPrompt,
-      isResuming: targetRow.externalSessionId != null,
-      externalSessionId: targetRow.externalSessionId ?? undefined,
-      taskEnvVars: await sessionService.resolveSessionLaneEnv(targetRow.id),
+      isResuming: externalSessionId != null,
+      externalSessionId: externalSessionId ?? undefined,
+      taskEnvVars: await sessionService.resolveSessionLaneEnv(sessionId),
     });
     if (!isSlashCommand) digest.commit();
   });
@@ -250,7 +264,7 @@ export async function deliverToDefaultSession(
       resumable &&
       cwd &&
       providerId === 'claude' &&
-      !claudeConversationExists(cwd, resumable.externalSessionId as string)
+      !makeClaudeResumable(cwd, resumable.externalSessionId as string)
     ) {
       log.info('sendToAgent: retiring chat row with unresumable external id', {
         workItemId,

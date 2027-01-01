@@ -1,8 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo } from 'react';
-import type { FullGitStatus, GitChange } from '@shared/git';
+import { laneRegisteredChannel } from '@shared/events/workItemEvents';
 import { describeRpcFailure } from '@renderer/features/work-list/describe-action-failure';
-import { rpc } from '@renderer/lib/ipc';
+import { events, rpc } from '@renderer/lib/ipc';
+import { queryClient } from '@renderer/lib/query-client';
+import { refetchFailedLaneReads } from './lane-read-recovery';
+import { separateConflicts } from './worktree-status';
 
 /**
  * The rail's git layer: one query per read, keyed by worktree id, so the five
@@ -27,8 +30,11 @@ export function useWorktreeProject(worktreeId: string | null) {
   });
 }
 
-export interface WorktreeStatus extends FullGitStatus {
-  conflicts: GitChange[];
+/** Main says when it can serve a lane; until then the lane's reads fail. */
+export function wireLaneReadRecovery(): void {
+  events.on(laneRegisteredChannel, ({ worktreeId }) => {
+    void refetchFailedLaneReads(queryClient, worktreeId);
+  });
 }
 
 /** Staged, unstaged, untracked and conflicted changes plus the branch, in one refresh. */
@@ -44,16 +50,7 @@ export function useWorktreeStatus(projectId: string | undefined, worktreeId: str
     refetchInterval: 5000,
   });
 
-  const status = useMemo<WorktreeStatus | null>(() => {
-    if (!query.data) return null;
-    const isConflict = (change: GitChange) => change.status === 'conflicted';
-    return {
-      ...query.data,
-      staged: query.data.staged.filter((change) => !isConflict(change)),
-      unstaged: query.data.unstaged.filter((change) => !isConflict(change)),
-      conflicts: [...query.data.staged, ...query.data.unstaged].filter(isConflict),
-    };
-  }, [query.data]);
+  const status = useMemo(() => (query.data ? separateConflicts(query.data) : null), [query.data]);
 
   return { status, isPending: query.isPending, error: query.error };
 }

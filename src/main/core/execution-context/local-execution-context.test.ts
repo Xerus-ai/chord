@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -52,5 +52,45 @@ describe('LocalExecutionContext', () => {
     const { stdout } = await ctx.exec(GIT_EXECUTABLE, ['--version']);
 
     expect(stdout).toMatch(/^git version /);
+  });
+
+  // Git for Windows puts a small launcher on the PATH that starts the real git. Ending only the
+  // launcher let a commit Chord had reported as stopped be made seconds later (devstation-tv8n.281).
+  describe.runIf(process.platform === 'win32')('a command that starts another process', () => {
+    /** `cmd.exe`, waiting for a process that writes `file` after 1.5 s: ending it ends no child. */
+    const launcherOf = (file: string): [string, string[]] => {
+      writeFileSync(
+        join(scratch, `${file}.cjs`),
+        `setTimeout(() => require('fs').writeFileSync(${JSON.stringify(file)}, ''), 1500);`
+      );
+      return ['cmd.exe', ['/d', '/c', process.execPath, `${file}.cjs`]];
+    };
+    const afterItWouldHaveWritten = () => new Promise((resolve) => setTimeout(resolve, 2_500));
+
+    it('is stopped whole when its time runs out', async () => {
+      const file = 'after-timeout';
+      const ctx = new LocalExecutionContext({ root: scratch });
+
+      await expect(ctx.exec(...launcherOf(file), { timeout: 500 })).rejects.toMatchObject({
+        killed: true,
+      });
+
+      await afterItWouldHaveWritten();
+      expect(existsSync(join(scratch, file))).toBe(false);
+    });
+
+    it('is stopped whole when its signal says so', async () => {
+      const file = 'after-signal';
+      const ctx = new LocalExecutionContext({ root: scratch });
+
+      const signal = AbortSignal.timeout(500);
+      await expect(ctx.exec(...launcherOf(file), { signal })).rejects.toMatchObject({
+        name: 'AbortError',
+        cause: { name: 'TimeoutError' },
+      });
+
+      await afterItWouldHaveWritten();
+      expect(existsSync(join(scratch, file))).toBe(false);
+    });
   });
 });

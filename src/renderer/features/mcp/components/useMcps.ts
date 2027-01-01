@@ -47,6 +47,12 @@ export function useMcps() {
 
   // ── Mutations ────────────────────────────────────────────────────────
 
+  // A save or remove that failed for one agent has still changed the others, so the list is
+  // read again whatever the outcome.
+  const refreshInstalled = () => {
+    void queryClient.invalidateQueries({ queryKey: MCP_QUERY_KEY });
+  };
+
   const saveMutation = useMutation({
     mutationFn: async (payload: {
       server: McpServer;
@@ -62,7 +68,6 @@ export function useMcps() {
       if (payload.source) {
         captureTelemetry('mcp_server_added', { source: payload.source });
       }
-      void queryClient.invalidateQueries({ queryKey: MCP_QUERY_KEY });
     },
     onError: (error) => {
       toast({
@@ -71,6 +76,7 @@ export function useMcps() {
         variant: 'destructive',
       });
     },
+    onSettled: refreshInstalled,
   });
 
   const saveServer = useCallback(
@@ -87,7 +93,6 @@ export function useMcps() {
     },
     onSuccess: () => {
       captureTelemetry('mcp_server_removed');
-      void queryClient.invalidateQueries({ queryKey: MCP_QUERY_KEY });
     },
     onError: (error) => {
       toast({
@@ -96,12 +101,11 @@ export function useMcps() {
         variant: 'destructive',
       });
     },
+    onSettled: refreshInstalled,
   });
 
   const removeServer = useCallback(
-    async (serverName: string) => {
-      await removeMutation.mutateAsync(serverName);
-    },
+    (serverName: string) => removeMutation.mutate(serverName),
     [removeMutation]
   );
 

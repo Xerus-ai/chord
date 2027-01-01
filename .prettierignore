@@ -30,3 +30,6 @@ src/main/core/codex-app-server/protocol
 
 # .command-center holds docs, plans and design prototypes, not app code
 .command-center
+
+# written by eslint (--suppress-rule, --prune-suppressions), without a final newline
+eslint-suppressions.json
