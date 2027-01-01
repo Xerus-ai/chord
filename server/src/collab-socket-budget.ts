@@ -58,6 +58,9 @@ class Spending {
  * Until the first sign-in the raw bytes count too: a frame still arriving
  * takes memory before it is a message. What the socket does not read is held
  * too, for as long as it is open, so that has a limit of its own.
+ *
+ * Every limit here is one socket's. What all the joined sockets of one user
+ * hold together has none yet (devstation-zb8y.13).
  */
 export class CollabSocketBudget {
   /** Documents signed in to and still loading. */
