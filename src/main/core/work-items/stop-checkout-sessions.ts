@@ -20,9 +20,9 @@ const LAUNCH_WAIT_MS = 30_000;
  * worktree 67 ms before the agent's process exited — "Permission denied",
  * folder left behind.
  *
- * An agent still launching is waited for as well: the stop makes `startSession`
- * end it as soon as it is up, and a launch that fails leaves nothing to wait
- * for. A session that is neither is still stopped, which cancels the restart a
+ * An agent still launching is waited for as well, for longer than the stop
+ * waits: one that outlasts the stop is ended by `startSession` once it is up,
+ * and a launch that fails leaves nothing to wait for. A session that is neither is still stopped, which cancels the restart a
  * crashed chat may have pending.
  */
 async function stopAndAwaitExit(sessionId: string): Promise<void> {
