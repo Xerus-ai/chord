@@ -65,4 +65,41 @@ describe('McpService.saveServer when the transport stays', () => {
       });
     }
   );
+
+  it('keeps an SSE server SSE together with the fields the form does not show', async () => {
+    const claude = path.join(home, '.claude.json');
+    const qwen = path.join(home, '.qwen', 'settings.json');
+    const own = { url: 'https://example.com/sse', timeout: 9000 };
+    await write(claude, JSON.stringify({ mcpServers: { docs: { type: 'sse', ...own } } }));
+    await write(qwen, JSON.stringify({ mcpServers: { docs: own } }));
+    const [loaded] = (await service.loadAll()).installed;
+
+    await service.saveServer({ ...loaded, headers: { 'X-Key': 'k' } });
+
+    const saved = { ...own, headers: { 'X-Key': 'k' } };
+    expect(JSON.parse(await fs.readFile(claude, 'utf-8')).mcpServers.docs).toEqual({
+      type: 'sse',
+      ...saved,
+    });
+    expect(JSON.parse(await fs.readFile(qwen, 'utf-8')).mcpServers.docs).toEqual(saved);
+  });
+
+  it('keeps no sse type on an entry that becomes an HTTP one', async () => {
+    const claude = path.join(home, '.claude.json');
+    const cursor = path.join(home, '.cursor', 'mcp.json');
+    const url = 'https://example.com/mcp';
+    const old = { type: 'sse', url: 'https://example.com/sse', timeout: 9000 };
+    await write(claude, JSON.stringify({ mcpServers: { docs: { type: 'http', url } } }));
+    await write(cursor, JSON.stringify({ mcpServers: { docs: old } }));
+    const [loaded] = (await service.loadAll()).installed;
+    expect(loaded.url).toBe(url);
+
+    await service.saveServer(loaded);
+
+    expect(JSON.parse(await fs.readFile(cursor, 'utf-8')).mcpServers.docs).toEqual({
+      url,
+      headers: {},
+      timeout: 9000,
+    });
+  });
 });
