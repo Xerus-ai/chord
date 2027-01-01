@@ -311,6 +311,7 @@ export async function updateWorkItem(args: UpdateWorkItemArgs): Promise<{ item: 
  */
 export async function deleteWorkItem(id: string): Promise<Result<void, DeleteWorkItemError>> {
   const [row] = await db.select().from(workItems).where(eq(workItems.id, id)).limit(1);
+  let gone = row;
 
   if (row) {
     const worktreeRows = await db
@@ -342,10 +343,13 @@ export async function deleteWorkItem(id: string): Promise<Result<void, DeleteWor
 
     await whileRemovingLanes(laneIds, async () => {
       await removeWorkItemCheckouts(id, checkedOut);
-      await db.delete(workItems).where(eq(workItems.id, id));
+      // The row as it goes: a create can be answered while the checkouts are removed.
+      // An overlapping delete leaves none, and the first read stands in.
+      const [deleted] = await db.delete(workItems).where(eq(workItems.id, id)).returning();
+      gone = deleted ?? row;
     });
   }
 
-  syncQueueService.enqueueDelete(id, row?.ownerAccountId ?? null);
+  syncQueueService.enqueueDelete(id, gone);
   return ok();
 }
