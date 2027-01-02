@@ -355,19 +355,18 @@ describe('the create of an item', () => {
   });
 });
 
-describe('two edits an older build left queued for one item', () => {
-  it('leave only the newer one at startup', async () => {
-    const left = (name: string, lastAttemptedAt: number | null) => ({
+describe('an edit in flight when the app quit, with a newer one queued', () => {
+  it('is given up at the next start', async () => {
+    const left = (name: string, status: string) => ({
       entityType: 'work_item',
       operation: 'update',
       entityId: STORED,
       payload: JSON.stringify({ name }),
-      retryCount: lastAttemptedAt === null ? 0 : 3,
-      lastAttemptedAt,
+      status,
+      lastAttemptedAt: status === 'processing' ? 0 : null,
     });
-    const now = Math.floor(Date.now() / 1000);
     db.insert(syncQueue)
-      .values([left('older', now), left('newer', null)])
+      .values([left('older', 'processing'), left('newer', 'pending')])
       .run();
 
     syncQueueService.initialize();

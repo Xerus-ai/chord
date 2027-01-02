@@ -189,10 +189,11 @@ describe('work item provisioning lifecycle', () => {
     // The create enqueued at completion reads the row fresh — rename included.
     expect(queuedSync(id)).toMatchObject([{ operation: 'create', payload: { name: 'new name' } }]);
 
-    // Once ready an edit is queued, merged into the create still waiting to send.
+    // Once ready an edit is queued, to be sent after the create that still waits.
     await updateWorkItem({ id, name: 'renamed again' });
     expect(queuedSync(id)).toMatchObject([
-      { operation: 'create', payload: { name: 'renamed again' } },
+      { operation: 'create', payload: { name: 'new name' } },
+      { operation: 'update', payload: { name: 'renamed again' } },
     ]);
   });
 

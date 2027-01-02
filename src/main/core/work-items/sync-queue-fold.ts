@@ -42,7 +42,7 @@ export function foldQueuedRows(tx: Tx, entityType: SyncEntityType, entityId: str
   else joinRows(tx, entityType, rows, rows.find(isPending) ?? rows.at(-1)!);
 }
 
-/** Folds every item that has several rows: what an older build left, or "Retry all" revived. */
+/** Folds every item with several rows: after "Retry all", or a quit in the middle of a send. */
 export function foldAllQueuedRows(tx: Tx): void {
   const items = tx
     .select({ entityType: syncQueue.entityType, entityId: syncQueue.entityId })

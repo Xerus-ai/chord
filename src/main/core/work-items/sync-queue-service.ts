@@ -24,7 +24,7 @@ import {
   type CloudWorkItemPatchBody,
 } from './cloud-work-items-client';
 import { drainEligibleRows } from './sync-queue-drain';
-import { ATTEMPTED_NO_BACKOFF, REVIVED } from './sync-queue-entities';
+import { REVIVED } from './sync-queue-entities';
 import {
   assertNoFailedWritesOfDeletedWorkItems,
   replaceWritesOfDeletedWorkItems,
@@ -98,8 +98,7 @@ export class SyncQueueService implements IInitializable, IDisposable {
     if (revived > 0) {
       log.info('[sync-queue] revived rows an older build failed on a 409 create', { revived });
     }
-    // Older builds left several rows per item: one more failed create per launch,
-    // or an edit beside the one that replaced it.
+    // What was in flight when the app quit may have a newer edit beside it.
     db.transaction((tx) => foldAllQueuedRows(tx));
     this.timer = setInterval(() => {
       void this.processQueue();
@@ -303,14 +302,7 @@ export class SyncQueueService implements IInitializable, IDisposable {
   }
 
   private resetInterruptedOperations(): void {
-    // A row an older build claimed carries no record of the attempt.
-    db.update(syncQueue)
-      .set({
-        status: 'pending',
-        lastAttemptedAt: sql`coalesce(${syncQueue.lastAttemptedAt}, ${ATTEMPTED_NO_BACKOFF})`,
-      })
-      .where(eq(syncQueue.status, 'processing'))
-      .run();
+    db.update(syncQueue).set({ status: 'pending' }).where(eq(syncQueue.status, 'processing')).run();
   }
 
   private scheduleProcessing(): void {
