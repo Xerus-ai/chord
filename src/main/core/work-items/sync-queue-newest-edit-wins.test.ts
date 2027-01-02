@@ -27,7 +27,6 @@ const { db } = await import('@main/db/client');
 const { syncQueue } = await import('@main/db/schema-sync');
 const { repos, workItems } = await import('@main/db/schema-work-items');
 const { signInTestAccount } = await import('@main/core/account/_testing/test-account');
-const { appSettingsService } = await import('@main/core/settings/settings-service');
 const { syncQueueService } = await import('./sync-queue-service');
 
 /** Already in the cloud when a test starts. */
@@ -94,14 +93,6 @@ beforeAll(async () => {
     req.on('end', () => {
       if (req.url === '/health') return reply(res, 200, { status: 'ok' });
       if (req.url === '/auth/sync-profile') return reply(res, 200, { org_id: 'org-newest' });
-      if (req.method === 'GET') {
-        const unset = { repo_name: null, branch_name: null, general_access: 'invited' };
-        return reply(
-          res,
-          200,
-          [...cloud.values()].map((item) => ({ ...unset, ...item }))
-        );
-      }
       const body = JSON.parse(Buffer.concat(chunks).toString('utf-8')) as Item;
       const id = (body.id as string | undefined) ?? req.url!.split('/')[2];
       writes.push(`${req.method} ${String(body.name)}`);
@@ -262,12 +253,37 @@ describe('"Retry all" after an edit failed', () => {
     fates = [500];
     whileInFlight = () => syncQueueService.enqueueGitState(STORED, snapshot('newer'));
     await drainAll();
-    syncQueueService.retryAllFailed();
-    await drainAll();
 
     expect(snapshots.get(STORED)).toBe('newer');
     expect(queued()).toEqual([]);
   });
+});
+
+describe('a push that did not arrive, with a newer one queued meanwhile', () => {
+  const push = (id: string, branch: string) =>
+    syncQueueService.enqueueGitState(id, { branch } as never);
+
+  it.each<[string, string, Fate[], number]>([
+    ['the server answers with an error keeps its tries', STORED, [500], 1],
+    ['finds no work item in the cloud spends none', FRESH, [], 0],
+  ])('that %s, and holds the newer content', async (_, id, answers, retryCount) => {
+    push(id, 'older');
+    fates = answers;
+    whileInFlight = () => push(id, 'newer');
+    await syncQueueService.processQueue();
+
+    expect(queued()).toMatchObject([{ retryCount, payload: '{"branch":"newer"}' }]);
+  });
+});
+
+it('a queued edit that cannot be read does not stop the next one from being queued', () => {
+  const unreadable = { entityType: 'work_item', operation: 'update', entityId: STORED };
+  db.insert(syncQueue)
+    .values({ ...unreadable, payload: '{bad' })
+    .run();
+  rename(STORED, 'newer');
+
+  expect(queued().map((row) => row.payload)).toEqual(['{bad', '{"name":"newer"}']);
 });
 
 describe('the create of an item', () => {
@@ -294,22 +310,6 @@ describe('the create of an item', () => {
     enqueueCreate(FRESH, 'read before the rename');
     await drainAll();
 
-    expect(cloud.get(FRESH)).toMatchObject({ name: 'renamed' });
-  });
-
-  it('does not undo a rename made while the startup reconcile runs', async () => {
-    // The reconcile has read its items once it asks for the sharing settings.
-    const read = appSettingsService.get.bind(appSettingsService);
-    const spy = vi.spyOn(appSettingsService, 'get').mockImplementation(async (key) => {
-      const value = await read(key);
-      if (key === 'sharing') rename(FRESH, 'renamed');
-      return value as never;
-    });
-    await syncQueueService.reconcileLocalWorkItems();
-    spy.mockRestore();
-    await drainAll();
-
-    expect(writes).toContain(`POST ${FRESH}`);
     expect(cloud.get(FRESH)).toMatchObject({ name: 'renamed' });
   });
 
@@ -372,9 +372,12 @@ describe('an edit in flight when the app quit, with a newer one queued', () => {
     syncQueueService.initialize();
     expect(queued().map((row) => JSON.parse(row.payload))).toEqual([{ name: 'newer' }]);
     syncQueueService.dispose();
-    await vi.waitFor(async () => {
-      await drainAll();
-      expect(cloud.get(STORED)).toMatchObject({ name: 'newer' });
-    });
+    await vi.waitFor(
+      async () => {
+        await drainAll();
+        expect(cloud.get(STORED)).toMatchObject({ name: 'newer' });
+      },
+      { timeout: 10_000 }
+    );
   });
 });

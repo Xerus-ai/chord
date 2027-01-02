@@ -158,6 +158,18 @@ describe('a 2xx reply that is not a work item row', () => {
     expect(queueRow(B)).toBeUndefined();
   });
 
+  it('leaves nothing of an update answered so while a newer one is queued', async () => {
+    replies.set(A, (res) => {
+      syncQueueService.enqueueUpdate(A, { name: 'Newer' });
+      return json(200, { id: A })(res);
+    });
+    syncQueueService.enqueueUpdate(A, { name: 'Older' });
+    await syncQueueService.processQueue();
+
+    expect(queueRow(A)).toMatchObject({ status: 'pending', payload: '{"name":"Newer"}' });
+    expect(syncQueueService.getFailedOperations()).toEqual([]);
+  });
+
   it('fails a create answered 201 with a body that is not JSON, naming the 201', async () => {
     replies.set(A, (res) => {
       res.writeHead(201, { 'Content-Type': 'text/plain' });

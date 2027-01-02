@@ -153,6 +153,13 @@ describe('after a create failed for good', () => {
 });
 
 describe('an edit made while the startup reconcile runs', () => {
+  it('is not undone by the create the reconcile queues after it', async () => {
+    await reconcileWhile(() => syncQueueService.enqueueUpdate(ITEM, { name: 'renamed' }));
+    await drainAll();
+
+    expect(cloud.get(ITEM)).toMatchObject({ name: 'renamed' });
+  });
+
   it('is not undone by the branch the reconcile read before it', async () => {
     enqueueCreate();
     await drainAll();
