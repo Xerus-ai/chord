@@ -31,8 +31,7 @@ export interface ArtifactCommentImportQueuePayload {
 /**
  * Payload shape per queue entity type — mergeOrInsert is generic over this so
  * a payload can never be enqueued under the wrong entity. Work-item payloads
- * are stored in WIRE SHAPE (snake_case): an update spread-merged into a
- * pending create must produce keys the send path actually transmits.
+ * are stored in WIRE SHAPE (snake_case), the keys the send path transmits.
  */
 export interface SyncPayloadByEntity {
   work_item: Omit<CloudWorkItemCreateBody, 'id'> | CloudWorkItemPatchBody;
@@ -106,10 +105,10 @@ export function mergeQueuePayloads<E extends SyncEntityType>(
     // upserts).
     return incoming;
   }
-  // work_item and permission_request both WANT the spread: an update merged
-  // into a pending create yields one request — for permission_request that
+  // permission_request WANTS the spread: an update merged into a pending create
   // is a terminal-status create, which is how a request resolved before its
-  // create ever reached the cloud arrives as a single settled upsert.
+  // create ever reached the cloud arrives as a single settled upsert. Of
+  // work_item only creates are merged, a newer snapshot over an older one.
   return { ...existing, ...incoming };
 }
 

@@ -18,6 +18,8 @@ const BACKOFF_BASE_SECONDS = 5;
  *   child whose orphan clock started on an earlier launch is failed out by
  *   that one 404 — a false "N failed" until the parent settles
  *   (devstation-as2).
+ * - An update of a work item waits for that item's create too: a create takes
+ *   no edit in (sync-queue-fold.ts).
  * - With no resolvable org, work-item creates (the only org-scoped send) are
  *   held back too; their children then wait by the rule above. Everything
  *   else drains normally.
@@ -30,6 +32,7 @@ export function selectEligibleSyncRows(orgId: string | null, limit: number): Syn
   const queuedParentCreates = sql`(SELECT wi.entity_id FROM sync_queue wi WHERE wi.entity_type = 'work_item' AND wi.operation = 'create' AND wi.status IN ('pending', 'processing'))`;
   const eligible = sql`${pastBackoff}
     AND NOT (${syncQueue.entityType} IN ('artifact_version_upload', 'artifact_comment_import') AND COALESCE(json_extract(${syncQueue.payload}, '$.artifact_id'), '') IN ${queuedArtifactCreates})
+    AND NOT (${syncQueue.entityType} = 'work_item' AND ${syncQueue.operation} = 'update' AND ${syncQueue.entityId} IN ${queuedParentCreates})
     AND NOT (${syncQueue.entityType} IN ('chat_message_bulk', 'git_state', 'worktrees', 'sessions') AND ${syncQueue.entityId} IN ${queuedParentCreates})
     AND NOT (${syncQueue.entityType} IN ('artifact', 'artifact_version_upload', 'artifact_comment_import', 'permission_request', 'plan_request') AND COALESCE(json_extract(${syncQueue.payload}, '$.work_item_id'), '') IN ${queuedParentCreates})`;
 

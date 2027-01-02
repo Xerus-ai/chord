@@ -24,13 +24,13 @@ import {
   type CloudWorkItemPatchBody,
 } from './cloud-work-items-client';
 import { drainEligibleRows } from './sync-queue-drain';
-import { ATTEMPTED_NO_BACKOFF, REVIVED } from './sync-queue-entities';
+import { REVIVED } from './sync-queue-entities';
 import {
   assertNoFailedWritesOfDeletedWorkItems,
-  collapseDuplicateFailedCreates,
   replaceWritesOfDeletedWorkItems,
   reviveCreatesFailedOnConflict,
 } from './sync-queue-failed-rows';
+import { foldAllQueuedRows } from './sync-queue-fold';
 import { syncQueueHealth } from './sync-queue-health';
 import { OwedReconciles } from './sync-queue-owed-reconciles';
 import {
@@ -59,8 +59,8 @@ function nowSeconds(): number {
 /**
  * Durable, retrying replacement for fire-and-forget cloud sync. Work item
  * mutations are persisted to the `sync_queue` table and drained against the
- * cloud API with exponential backoff. Pending operations for the same work
- * item are deduplicated so a create+update collapses into a single request.
+ * cloud API with exponential backoff. What one item has waiting is folded so
+ * that an older change is never sent over a newer one (sync-queue-fold.ts).
  */
 export class SyncQueueService implements IInitializable, IDisposable {
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -94,14 +94,12 @@ export class SyncQueueService implements IInitializable, IDisposable {
     if (replaced > 0) {
       log.info('[sync-queue] replaced queued writes of deleted work items', { items: replaced });
     }
-    const collapsed = collapseDuplicateFailedCreates();
-    if (collapsed > 0) {
-      log.info('[sync-queue] collapsed duplicate failed create rows', { removed: collapsed });
-    }
     const revived = reviveCreatesFailedOnConflict();
     if (revived > 0) {
       log.info('[sync-queue] revived rows an older build failed on a 409 create', { revived });
     }
+    // What was in flight when the app quit may have a newer edit beside it.
+    db.transaction((tx) => foldAllQueuedRows(tx));
     this.timer = setInterval(() => {
       void this.processQueue();
     }, PROCESS_INTERVAL_MS);
@@ -301,14 +299,7 @@ export class SyncQueueService implements IInitializable, IDisposable {
   }
 
   private resetInterruptedOperations(): void {
-    // A row an older build claimed carries no record of the attempt.
-    db.update(syncQueue)
-      .set({
-        status: 'pending',
-        lastAttemptedAt: sql`coalesce(${syncQueue.lastAttemptedAt}, ${ATTEMPTED_NO_BACKOFF})`,
-      })
-      .where(eq(syncQueue.status, 'processing'))
-      .run();
+    db.update(syncQueue).set({ status: 'pending' }).where(eq(syncQueue.status, 'processing')).run();
   }
 
   private scheduleProcessing(): void {

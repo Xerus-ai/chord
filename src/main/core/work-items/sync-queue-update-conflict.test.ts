@@ -176,6 +176,15 @@ describe('a 409 that names the current version', () => {
     expect(queueRows()).toMatchObject([{ status: 'failed', retryCount: 1 }]);
     expect(queueRows()[0]?.errorMessage).toContain('twice in a row');
   });
+
+  it('leaves nothing of an edit that conflicts twice while a newer one is queued', async () => {
+    await sendRename((res) => {
+      syncQueueService.enqueueUpdate(ITEM_ID, { name: 'newer edit' });
+      conflictAt(5)(res);
+    }, conflictAt(7));
+
+    expect(queueRows()).toMatchObject([{ status: 'pending', payload: '{"name":"newer edit"}' }]);
+  });
 });
 
 it('a connection lost inside the 409 body leaves the row to be sent again, with its version', async () => {

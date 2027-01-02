@@ -245,6 +245,16 @@ describe('whether the cloud is asked to delete', () => {
     expect(requests).toEqual([]);
   });
 
+  it('is not, when an edit waits behind a create no drain tried', async () => {
+    enqueueCreate(ITEM);
+    syncQueueService.enqueueUpdate(ITEM, { name: 'Renamed' });
+    await deleteWorkItem(ITEM);
+
+    expect(queue()).toEqual([]);
+    await drain();
+    expect(requests).toEqual([]);
+  });
+
   it('is, when a create is queued again for an item the cloud already has', async () => {
     enqueueCreate(ITEM);
     await drain();

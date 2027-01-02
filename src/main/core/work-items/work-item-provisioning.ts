@@ -87,7 +87,7 @@ export async function runWorkItemProvisioning(
     }
     const lane = worktree.data;
     // Read before the row turns ready: an edit made once it is ready is
-    // patched, and must find this create already queued to merge into. The
+    // patched, and must find this create already queued to wait behind. The
     // checkout shares its repo's remotes.
     const repoRemoteUrl = await readRepoOrigin(lane.worktreePath);
 

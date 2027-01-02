@@ -72,15 +72,6 @@ export async function sendSyncOperation(
       throw new NonRetryableSyncError(`Unsupported artifact sync operation: ${row.operation}`);
     }
     const payload = JSON.parse(row.payload) as CloudArtifactCreatePayload;
-    // A row queued before render classes existed would register a page as a
-    // document and hand it a Yjs room. Fail it out; the next startup
-    // reconcileLocalArtifacts re-enqueues the still-unsynced artifact with
-    // its render class.
-    if (!payload.render_class) {
-      throw new NonRetryableSyncError(
-        `Artifact create payload has no render_class: ${row.entityId}`
-      );
-    }
     return deliverArtifactCreate(row.entityId, payload, () =>
       onArtifactRegistered(payload.work_item_id, row.entityId)
     );

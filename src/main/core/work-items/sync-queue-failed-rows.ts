@@ -1,4 +1,4 @@
-import { and, eq, inArray, like, notExists, sql } from 'drizzle-orm';
+import { and, eq, inArray, like, notExists } from 'drizzle-orm';
 import { db } from '@main/db/client';
 import { syncQueue, type SyncQueueRow } from '@main/db/schema-sync';
 import { workItems } from '@main/db/schema-work-items';
@@ -84,29 +84,6 @@ export function assertNoFailedWritesOfDeletedWorkItems(): void {
   if (orphans.length === 0) return;
   const rows = orphans.map((row) => `${row.operation} ${row.entityId} (row ${row.id})`).join(', ');
   throw new Error(`Failed sync operations of deleted work items cannot be retried: ${rows}`);
-}
-
-/**
- * One failed create row per entity. Builds before devstation-as2 inserted a
- * fresh work-item create on every startup reconcile once the previous one
- * had failed (mergeOrInsert only merged into PENDING rows), so a single
- * unsyncable item stacked one failed row per launch — 132 rows for 13 items
- * in the field. mergeOrInsert now revives the failed row in place; this
- * removes the stacks those builds left behind, keeping the newest row of
- * each (its payload is the most recent snapshot). Runs at startup, idempotent.
- */
-export function collapseDuplicateFailedCreates(): number {
-  const result = db.run(sql`
-    DELETE FROM ${syncQueue}
-    WHERE ${syncQueue.status} = 'failed'
-      AND ${syncQueue.operation} = 'create'
-      AND ${syncQueue.id} NOT IN (
-        SELECT MAX(newest.id) FROM sync_queue AS newest
-        WHERE newest.status = 'failed' AND newest.operation = 'create'
-        GROUP BY newest.entity_type, newest.entity_id
-      )
-  `);
-  return Number(result.changes);
 }
 
 /**

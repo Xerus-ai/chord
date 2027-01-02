@@ -105,10 +105,17 @@ async function drain(times = 1): Promise<void> {
   }
 }
 
-/** A row an older build left for a work item that is gone, no attempt recorded. */
+/** A queued row as a drain's claim marks it, whatever became of it since. */
 function insertLeftover(operation: string, status: string): void {
   db.insert(syncQueue)
-    .values({ entityType: 'work_item', operation, entityId: ITEM, payload: '{}', status })
+    .values({
+      entityType: 'work_item',
+      operation,
+      entityId: ITEM,
+      payload: '{}',
+      status,
+      lastAttemptedAt: 0,
+    })
     .run();
 }
 

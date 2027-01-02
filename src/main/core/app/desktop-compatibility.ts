@@ -26,7 +26,7 @@ const HEALTH_READER_TIMEOUT_MS = 5_000;
 type HealthReading = { health: ServerHealth } | { reason: string };
 
 /** Reads the sync server's /health once. */
-async function readServerHealth(baseUrl: string, timeoutMs: number): Promise<HealthReading> {
+export async function readServerHealth(baseUrl: string, timeoutMs: number): Promise<HealthReading> {
   let res: Response;
   try {
     // Relative to the base with a trailing slash, so a path prefix in it is kept.
