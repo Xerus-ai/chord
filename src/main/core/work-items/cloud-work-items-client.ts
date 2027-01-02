@@ -28,9 +28,8 @@ export type SendResult =
   | { ok: false; status: number; body: string; terminal?: boolean };
 
 // Queue payloads are stored in WIRE SHAPE (snake_case) at the enqueue
-// boundary: the queue spread-merges an update into a pending create, and
-// mixed-casing payloads would silently drop fields at send time. Only these
-// named mappers translate from local camelCase rows.
+// boundary, the keys the send path transmits: a payload in mixed casing would
+// silently drop fields at send time. Only these named mappers translate from local camelCase rows.
 export interface CloudWorkItemCreateBody {
   id: string;
   name: string;

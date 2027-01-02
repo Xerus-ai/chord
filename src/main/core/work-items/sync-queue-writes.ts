@@ -4,6 +4,7 @@ import { db } from '@main/db/client';
 import { syncQueue } from '@main/db/schema-sync';
 import { log } from '@main/lib/logger';
 import {
+  REVIVED,
   WORK_ITEM_CHILD_ENTITIES,
   type SyncEntityType,
   type SyncPayloadByEntity,
@@ -59,6 +60,21 @@ export function mergeOrInsertQueueRow<E extends SyncEntityType>(
   }
 
   db.transaction((tx) => {
+    if (entityType === 'work_item' && operation === 'create') {
+      // Edits behind a create that failed for good failed with it: the cloud
+      // did not have the item. They get another go behind this one.
+      tx.update(syncQueue)
+        .set(REVIVED)
+        .where(
+          and(
+            eq(syncQueue.entityType, entityType),
+            eq(syncQueue.entityId, entityId),
+            eq(syncQueue.operation, 'update'),
+            eq(syncQueue.status, 'failed')
+          )
+        )
+        .run();
+    }
     tx.insert(syncQueue)
       .values({ entityType, operation, entityId, payload: JSON.stringify(payload) })
       .run();
@@ -73,10 +89,11 @@ export function mergeOrInsertQueueRow<E extends SyncEntityType>(
  * records its outcome by row id, which does nothing once the row is gone.
  *
  * `cloudId` is the deleted row's cloud_id. Nothing is queued when the item
- * never left this machine: no cloud_id, and a create to drop that, like the
- * edits waiting behind it, no drain has claimed. A create the server answered with an error does not prove that (a gateway's 504
- * can hide a stored item), and deleting an item the cloud lacks counts as
- * delivered, so after any attempt the delete is sent.
+ * never left this machine: it has no cloud_id, a create is among the dropped
+ * rows, and no drain claimed any of them. A create the server answered with an
+ * error does not prove that (a gateway's 504 can hide a stored item), and
+ * deleting an item the cloud lacks counts as delivered, so after any attempt
+ * the delete is sent.
  */
 export function insertWorkItemDeleteRow(entityId: string, cloudId: string | null = null): void {
   db.transaction((tx) => {

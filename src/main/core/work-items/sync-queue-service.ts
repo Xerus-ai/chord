@@ -293,10 +293,7 @@ export class SyncQueueService implements IInitializable, IDisposable {
     const failed = this.getFailedOperations();
     if (failed.length === 0) return 0;
     assertNoFailedWritesOfDeletedWorkItems();
-    db.transaction((tx) => {
-      tx.update(syncQueue).set(REVIVED).where(eq(syncQueue.status, 'failed')).run();
-      foldAllQueuedRows(tx);
-    });
+    db.update(syncQueue).set(REVIVED).where(eq(syncQueue.status, 'failed')).run();
     this.scheduleProcessing();
     return failed.length;
   }

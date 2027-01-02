@@ -31,8 +31,8 @@ function nowSeconds(): number {
 }
 
 /**
- * Startup reconciliation: pushes every local work item the cloud does not
- * yet have into the queue as a create, and backfills repo/branch metadata
+ * Startup reconciliation: pushes every local work item that is ready and the
+ * cloud does not yet have into the queue as a create, and backfills repo/branch metadata
  * onto cloud rows created before the payloads were widened (diffed against
  * the fetched cloud rows — never a blind re-push). Runs once the account
  * token is loaded. No-op when signed out or the cloud is unreachable.
@@ -57,11 +57,12 @@ export async function reconcileLocalWorkItemRows(): Promise<boolean> {
 
   const userId = session.user!.userId;
   const cloudById = new Map(cloudRows.map((row) => [row.id, row]));
-  const localItems = db.select().from(workItems).all();
   const { defaultWorkItemAccess } = await appSettingsService.get('sharing');
-  const origins = await readRepoOriginsById(
-    localItems.flatMap((item) => (item.repoId ? [item.repoId] : []))
-  );
+  const repoIds = db.selectDistinct({ repoId: workItems.repoId }).from(workItems).all();
+  const origins = await readRepoOriginsById(repoIds.flatMap(({ repoId }) => repoId ?? []));
+  // Read after the last await: the queue takes the later row for the newer edit
+  // (sync-queue-fold.ts), so what is queued here must not predate one.
+  const localItems = db.select().from(workItems).all();
   let creates = 0;
   let backfills = 0;
   let skipped = 0;
@@ -84,6 +85,10 @@ export async function reconcileLocalWorkItemRows(): Promise<boolean> {
     } else if (isOwnedByAnotherAccount(item.ownerAccountId, userId)) {
       // Not this account's: nothing to send, nothing to fail.
       skipped += 1;
+      continue;
+    } else if (item.provisionStatus !== 'ready') {
+      // Its create is queued once its workspace is ready, with the edits made
+      // until then (updateWorkItem queues none of them).
       continue;
     } else {
       if (item.ownerAccountId === null) {

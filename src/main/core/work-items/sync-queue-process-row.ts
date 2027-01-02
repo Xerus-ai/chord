@@ -45,10 +45,11 @@ export async function processSyncRow(
   send: (row: SyncQueueRow) => Promise<SendResult>
 ): Promise<{ proceed: boolean; delivered: boolean }> {
   // Claim the row and read it back in one statement: the pass selected it
-  // earlier, and a payload merged into it since (mergeOrInsert merges into
-  // pending rows) must be what is sent — the row is deleted once it is
-  // delivered (devstation-83y). From here a merge lands in a new row. A row
-  // purged since it was selected is simply gone. The claim is where a row
+  // earlier, and since then a newer change may have been folded into it or
+  // taken fields from it (sync-queue-fold.ts). What it holds now must be what is
+  // sent — the row is deleted once it is delivered (devstation-83y). From here a
+  // newer change gets a row of its own. A row purged or wholly replaced since it
+  // was selected is simply gone. The claim is where a row
   // becomes attempted: whatever becomes of the answer, the server may act on it.
   const row = db
     .update(syncQueue)
